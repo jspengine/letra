@@ -503,12 +503,23 @@ export interface FlowDefinitionWarning {
 	artifactRef?: string;
 }
 
+/**
+ * Who may act inside a stage (ADR workflow-como-fonte-unica-de-politica).
+ * `any` (default): humans and agents alike, within roles and capabilities.
+ * `human-only`: only a verified local human identity. The gate still governs
+ * only how the stage is left.
+ */
+export type StageActors = "any" | "human-only";
+export const STAGE_ACTORS: readonly StageActors[] = ["any", "human-only"];
+
 export interface ResolvedFlowStage {
 	id: string;
 	name: string;
 	order: number;
 	zone?: "todo" | "doing" | "done";
 	description?: string;
+	/** Absent means `any`. */
+	actors?: StageActors;
 	roleIds: string[];
 	roles: ResolvedFlowRole[];
 	/** @deprecated Use roleIds and roles. */

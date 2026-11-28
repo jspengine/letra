@@ -1,5 +1,6 @@
 import { loadWorkflow } from "../commands/flow-init.js";
 import type { Stage, Workflow } from "../commands/flow-init.js";
+import type { StageActors } from "@letra/types";
 import { DEFAULT_HARNESS_VERSION, loadHarness, resolveHarnessRoot } from "../harness/loader.js";
 import type {
 	ActivityHintConfig,
@@ -325,6 +326,7 @@ function mergeTemplateStage(
 		order: stageDef.order ?? workflowStage?.order ?? index,
 		zone: stageDef.zone ?? workflowStage?.zone,
 		description: stageDef.description,
+		...(stageDef.actors ? { actors: stageDef.actors } : {}),
 		roleIds,
 		roles: resolveRoles(harness, roleIds, warnings, artifactRef),
 		agents: [...roleIds],
@@ -503,6 +505,7 @@ export function resolveFromWorkflowVersion(
 				order: typeof stageDef.order === "number" ? stageDef.order : index,
 				zone,
 				description: stageDef.description,
+				...(stageDef.actors === "human-only" || stageDef.actors === "any" ? { actors: stageDef.actors as StageActors } : {}),
 				roleIds,
 				roles: resolveRoles(harness, roleIds, warnings, artifactRef),
 				agents: roleIds,

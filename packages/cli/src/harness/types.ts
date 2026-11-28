@@ -146,6 +146,8 @@ export interface StageDef {
 	order: number;
 	zone?: "todo" | "doing" | "done";
 	description: string;
+	/** Who may act inside the stage; absent means `any`. */
+	actors?: "any" | "human-only";
 	agents: string[];
 	gate: string | null;
 	preferredExecutor?: string;

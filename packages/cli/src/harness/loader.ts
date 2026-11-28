@@ -369,6 +369,7 @@ export function loadHarness(root: string): HarnessManifest | null {
 									.filter(Boolean)
 							: [],
 					gate: typeof s.gate === "string" && s.gate.trim() ? s.gate.trim() : null,
+					actors: s.actors === "human-only" || s.actors === "any" ? s.actors : undefined,
 					preferredExecutor:
 						typeof s.preferredExecutor === "string" ? s.preferredExecutor : undefined,
 					transitions: normalizeStageTransitions(s.transitions),

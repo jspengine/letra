@@ -15,6 +15,7 @@ import type {
   AgentRegistry,
   AgentRuntimeBinding,
   RunEntity,
+  StageActors,
 } from "@letra/types";
 import type { Item, Workflow } from "../commands/flow-init.js";
 import {
@@ -662,59 +663,6 @@ async function createItemOperationLocked(
       input,
       subject,
     );
-  if (input.actor.startsWith("mcp:")) {
-    const sourceItem = before.item;
-    const resolvedActor = sourceItem
-      ? resolveMcpActor(
-          workspaceRoot,
-          input.actor,
-          sourceItem.stage,
-          input.executorId,
-        )
-      : input.actor;
-    if (
-      !run ||
-      run.status !== "running" ||
-      run.binding.executorId !== input.executorId ||
-      run.itemId !== sourceItem?.id
-    ) {
-      return activeRunRequired(workspaceRoot, before, "Criação por agente exige a Run ativa do próprio executor.", input, subject);
-    }
-    const expires = sourceItem?.claimExpiresAt
-      ? Date.parse(sourceItem.claimExpiresAt)
-      : Number.NaN;
-    if (
-      !sourceItem ||
-      sourceItem.claimedBy !== resolvedActor ||
-      sourceItem.claimExecutorId !== input.executorId ||
-      !Number.isFinite(expires) ||
-      expires <= Date.now()
-    ) {
-      return rejected(
-        workspaceRoot,
-        before,
-        "CLAIM_REQUIRED",
-        "O agente precisa possuir um claim vigente na Run informada.",
-        input,
-        subject,
-      );
-    }
-  } else {
-    const humanCheck = requireLocalHumanStrict(
-      workspaceRoot,
-      input.actor,
-      "item.create",
-    );
-    if (humanCheck)
-      return rejected(
-        workspaceRoot,
-        before,
-        "HUMAN_ACTOR_REQUIRED",
-        humanCheck,
-        input,
-        subject,
-      );
-  }
   const workflow = loadWorkflow(workspaceRoot);
   if (!workflow)
     return rejected(
@@ -769,6 +717,36 @@ async function createItemOperationLocked(
       "O estágio solicitado não existe no workflow configurado.",
       input,
       subject,
+    );
+  // Creating an item is entering its stage: only the stage's `actors` decide
+  // who may do it, for humans and agents alike (ADR D1–D3).
+  const targetStage = resolveActiveFlow(workspaceRoot).flow?.stages.find(
+    (candidate) => candidate.id === stage,
+  );
+  const refusal = stageActorRefusal(
+    workspaceRoot,
+    targetStage?.actors ?? "any",
+    input.actor,
+    "item.create",
+  );
+  if (refusal)
+    return rejected(
+      workspaceRoot,
+      before,
+      refusal.reasonCode,
+      refusal.reason,
+      input,
+      subject,
+      // Retrying under the caller's own identity needs no human; the backlog
+      // command resolves that identity itself (it only creates in the first stage).
+      refusal.reasonCode === "ACTOR_IDENTITY_MISMATCH"
+        ? {
+            humanRequired: false,
+            ...(stage === workflow.stages[0]?.id
+              ? { nextCommand: `letra flow backlog add ${shellArg(input.description.trim())}` }
+              : {}),
+          }
+        : {},
     );
   const specId = input.spec?.trim() || undefined;
   if (specId) {
@@ -1569,7 +1547,39 @@ const HUMAN_ONLY_REFUSALS = new Set([
   "HUMAN_ACTOR_REQUIRED",
   // Signed operations (gate decision, Run migration) need the human's key.
   "SIGNED_OPERATION_REQUIRED",
+  // The workflow reserves the stage for humans.
+  "STAGE_HUMAN_ONLY",
 ]);
+
+/**
+ * ADR workflow-como-fonte-unica-de-politica (D1–D3): who may act in a stage is
+ * declared only by the stage's `actors`; the engine holds no rule of its own
+ * about humans versus agents. Returns the refusal, or null when the actor may
+ * act. A verified human is a `human:` actor matching the local identity.
+ */
+function stageActorRefusal(
+  workspaceRoot: string,
+  actors: StageActors,
+  actor: string,
+  operation: string,
+): { reasonCode: string; reason: string } | null {
+  const humanCheck = requireLocalHumanStrict(workspaceRoot, actor, operation);
+  const isVerifiedHuman = humanCheck === null;
+  // Identity before permission: a claimed human identity must be proven, even
+  // where the stage would admit anyone, or the audit would record a human who
+  // never acted. The caller fixes it alone by retrying under its own identity.
+  if (actor.startsWith("human:") && !isVerifiedHuman)
+    return {
+      reasonCode: "ACTOR_IDENTITY_MISMATCH",
+      reason: `O actor "${actor}" alega uma identidade humana que não corresponde à identidade local; repita a operação com a sua própria identidade, sem --actor human:...`,
+    };
+  if (actors === "human-only" && !isVerifiedHuman)
+    return {
+      reasonCode: "STAGE_HUMAN_ONLY",
+      reason: `O workflow reserva este estágio para humanos (actors: human-only); o actor "${actor}" não pode atuar nele.`,
+    };
+  return null;
+}
 
 /**
  * CLAIM_REQUIRED is raised by many operations; the claim to take follows from
@@ -1625,6 +1635,12 @@ function recoveryActionsFor(reasonCode: string): string[] {
     ],
     HUMAN_APPROVAL_REQUIRED: [
       "Aguarde a decisão humana autenticada no gate configurado.",
+    ],
+    STAGE_HUMAN_ONLY: [
+      "Peça ao humano que atue neste estágio, ou use um estágio que o workflow abre a agentes (actors: any).",
+    ],
+    ACTOR_IDENTITY_MISMATCH: [
+      "Repita a operação com a sua própria identidade, sem informar uma identidade humana que não é a sua.",
     ],
     DESTINATION_EXECUTOR_NOT_ELIGIBLE: [
       "Verifique bindings e disponibilidade de executores para o papel e estágio de destino.",
