@@ -169,6 +169,11 @@ export function validateWorkflowContent(
 			}
 		}
 
+		// Who may act inside the stage (ADR workflow-como-fonte-unica-de-politica).
+		if (stage.actors !== undefined && stage.actors !== "any" && stage.actors !== "human-only") {
+			errors.push({ code: "STAGE_ACTORS_INVALID", message: `actors on stage ${stage.id} must be "any" or "human-only"`, path: `stages.${index}.actors` });
+		}
+
 		// Validate preferred executor
 		if (stage.preferredExecutor !== undefined) {
 			if (typeof stage.preferredExecutor !== "string" || !stage.preferredExecutor.trim()) {

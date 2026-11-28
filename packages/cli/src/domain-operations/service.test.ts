@@ -249,6 +249,89 @@ describe("domain operations", () => {
 		);
 	});
 
+	describe("item creation is governed only by the stage's actors (ADR workflow-como-fonte-unica-de-politica)", () => {
+		/** Publishes a version where `code` is open to everyone and `review` is human-only. */
+		function stageActorsFixture(): string {
+			const root = fixture();
+			const created = createWorkflowDefinition(root, {
+				name: "Stage actors",
+				actor: "human:owner",
+				content: {
+					name: "Stage actors",
+					initialStageId: "code",
+					stages: [
+						{ id: "code", transitions: [{ target: "review" }] },
+						{ id: "review", actors: "human-only", final: true },
+					],
+				},
+			});
+			const draft = createWorkflowDraft(root, created.definition.id, "human:owner");
+			publishWorkflowDraft(root, created.definition.id, { expectedRevision: draft.revision, actor: "human:owner", reason: "Publish stage actors workflow." });
+			return root;
+		}
+
+		async function create(root: string, actor: string, stage: string, id: string, extra: Record<string, unknown> = {}) {
+			return createItemOperation(root, {
+				id,
+				description: `Created by ${actor} in ${stage}.`,
+				stage,
+				expectedRevision: resolveDirection(root).revision,
+				reason: "Create item through the canonical operation.",
+				actor,
+				...extra,
+			});
+		}
+
+		it("lets an agent on the CLI create an item in a stage open to everyone, auditing the agent", async () => {
+			const root = stageActorsFixture();
+			const result = await create(root, "agent:claude-code", "code", "ITEM-2");
+			expect(result).toMatchObject({ outcome: "accepted", reasonCode: "ITEM_CREATED" });
+			const audit = loadSessionLog(root).entries.find((entry) => entry.details?.reasonCode === "ITEM_CREATED");
+			expect(JSON.stringify(audit)).toContain("agent:claude-code");
+		});
+
+		it("lets an MCP agent create an item without an active Run or claim", async () => {
+			const root = stageActorsFixture();
+			const result = await create(root, "mcp:analyst", "code", "ITEM-3", { executorId: "claude-code" });
+			expect(result).toMatchObject({ outcome: "accepted", reasonCode: "ITEM_CREATED" });
+		});
+
+		it("refuses an agent in a human-only stage and asks for a human, leaving the workflow untouched", async () => {
+			const root = stageActorsFixture();
+			const workflowPath = join(root, ".letra", "workflow.json");
+			const itemsBefore = JSON.parse(readFileSync(workflowPath, "utf8")).items;
+			for (const actor of ["agent:claude-code", "mcp:analyst"]) {
+				const result = await create(root, actor, "review", "ITEM-4");
+				expect(result).toMatchObject({ outcome: "rejected", reasonCode: "STAGE_HUMAN_ONLY", humanRequired: true });
+			}
+			expect(JSON.parse(readFileSync(workflowPath, "utf8")).items).toEqual(itemsBefore);
+		});
+
+		it("lets the verified local human create an item in a human-only stage", async () => {
+			const root = stageActorsFixture();
+			const result = await create(root, "human:owner", "review", "ITEM-5");
+			expect(result).toMatchObject({ outcome: "accepted", reasonCode: "ITEM_CREATED" });
+		});
+
+		it("refuses a human identity that does not match the local one, even in a stage open to everyone", async () => {
+			const root = stageActorsFixture();
+			const workflowPath = join(root, ".letra", "workflow.json");
+			const itemsBefore = JSON.parse(readFileSync(workflowPath, "utf8")).items;
+			const open = await create(root, "human:someone-else", "code", "ITEM-6");
+			// The caller recovers alone, under its own identity: no human is needed.
+			expect(open).toMatchObject({
+				outcome: "rejected",
+				reasonCode: "ACTOR_IDENTITY_MISMATCH",
+				humanRequired: false,
+				nextCommand: expect.stringContaining("letra flow backlog add"),
+			});
+			// Identity is checked before permission, also in a human-only stage.
+			const reserved = await create(root, "human:someone-else", "review", "ITEM-7");
+			expect(reserved).toMatchObject({ outcome: "rejected", reasonCode: "ACTOR_IDENTITY_MISMATCH", humanRequired: false });
+			expect(JSON.parse(readFileSync(workflowPath, "utf8")).items).toEqual(itemsBefore);
+		});
+	});
+
 	it("reclaims an expired Run using the same item direction revision returned by get_direction", async () => {
 		const { root, pinnedVersionId } = authorizedPassageFixture();
 		const workflowPath = join(root, ".letra", "workflow.json");
