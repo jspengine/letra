@@ -1,15 +1,20 @@
 name: Letra CI
 
+# Só `push`, em qualquer branch: cada commit roda o CI uma única vez, com PR
+# aberto ou não. O PR mostra os checks do run de `push` do commit da ponta,
+# porque os checks ficam presos ao SHA. Sem `pull_request` de propósito: com ele,
+# o mesmo SHA rodava duas vezes e um run cancelava o outro (ITEM-61). Só o filtro
+# `branches` faz as tags não dispararem o CI (o publish.yml cuida delas).
 on:
   push:
-  pull_request:
-    branches: ["main", "development"]
+    branches: ["**"]
 
-# Um push novo cancela a execução anterior do mesmo branch. Push e PR do mesmo
-# branch caem no mesmo grupo (head_ref no PR, ref_name no push).
+# Um grupo por branch: um push novo cancela só o run de um commit anterior do
+# mesmo branch, que deixou de ser a ponta. Na `main` não cancela, para que cada
+# merge commit tenha resultado completo.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   package:
