@@ -18,7 +18,7 @@ describe("init command", () => {
 	});
 
 	it("should create .letra directory with required files", async () => {
-		await init(tmpDir);
+		await init(tmpDir, { local: true });
 
 		expect(existsSync(join(tmpDir, ".letra"))).toBe(true);
 		expect(existsSync(join(tmpDir, ".letra", "context.md"))).toBe(true);
@@ -36,21 +36,21 @@ describe("init command", () => {
 	}
 
 	it("should generate Cursor adapter", async () => {
-		await init(tmpDir);
+		await init(tmpDir, { local: true });
 		expect(existsSync(join(tmpDir, ".cursorrules"))).toBe(true);
 
 		expectBootstrap(readFileSync(join(tmpDir, ".cursorrules"), "utf-8"));
 	});
 
 	it("should generate Claude Code adapter", async () => {
-		await init(tmpDir);
+		await init(tmpDir, { local: true });
 		expect(existsSync(join(tmpDir, "CLAUDE.md"))).toBe(true);
 
 		expectBootstrap(readFileSync(join(tmpDir, "CLAUDE.md"), "utf-8"));
 	});
 
 	it("should generate Windsurf adapter", async () => {
-		await init(tmpDir);
+		await init(tmpDir, { local: true });
 		expect(existsSync(join(tmpDir, ".windsurfrules"))).toBe(true);
 
 		expectBootstrap(readFileSync(join(tmpDir, ".windsurfrules"), "utf-8"));
@@ -59,13 +59,13 @@ describe("init command", () => {
 	it("should generate VSCode adapter files for Node.js projects", async () => {
 		mkdirSync(tmpDir, { recursive: true });
 		writeFileSync(join(tmpDir, "package.json"), JSON.stringify({ name: "test" }));
-		await init(tmpDir);
+		await init(tmpDir, { local: true });
 		expect(existsSync(join(tmpDir, ".github", "copilot-instructions.md"))).toBe(true);
 		expect(existsSync(join(tmpDir, ".vscode", "settings.json"))).toBe(true);
 	});
 
 	it("should not generate VSCode settings for non-Node projects", async () => {
-		await init(tmpDir);
+		await init(tmpDir, { local: true });
 		expect(existsSync(join(tmpDir, ".vscode", "settings.json"))).toBe(false);
 	});
 });

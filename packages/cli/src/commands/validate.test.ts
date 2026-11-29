@@ -17,7 +17,7 @@ describe("validate - checkSpecContent", () => {
 
 	beforeEach(async () => {
 		tmpDir = join(tmpdir(), `letra-validate-test-${Date.now()}`);
-		await init(tmpDir);
+		await init(tmpDir, { local: true });
 		specDir = join(tmpDir, ".letra", "specs", "test-spec");
 		mkdirSync(specDir, { recursive: true });
 	});

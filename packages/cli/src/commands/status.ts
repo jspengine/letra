@@ -44,7 +44,7 @@ export async function status(cwd?: string): Promise<void> {
 		const workspaces = listWorkspaces();
 		if (workspaces.length === 0) {
 			console.log("  Nenhum workspace encontrado.");
-			console.log(`  Crie um com: ${chalk.cyan("letra init --workspace <nome>")}`);
+			console.log(`  Crie um com: ${chalk.cyan("letra init")} (nome da pasta) ou ${chalk.cyan("letra init --workspace <nome>")}`);
 		} else {
 			for (const ws of workspaces) {
 				console.log(`  ${chalk.green("●")} ${chalk.bold(ws.name)}`);
