@@ -31,7 +31,7 @@ export const missingSpecLinkDetector: Detector = {
 					id: `missing-spec-link_${item.id}`,
 					type: "info",
 					title: `${item.id}: sem spec linkada`,
-					description: `O item ${item.id} (${item.description}) está em "${item.stage}" mas não tem spec associada. Link usando: letra flow edit ${item.id} --spec <nome>`,
+					description: `O item ${item.id} (${item.description}) está em "${item.stage}" mas não tem spec associada. Link usando: letra operation link-item-spec ${item.id} --spec <nome> --run <run-id> --executor <executor-id> --expected-revision <revision> --reason <motivo>`,
 					certainty: 0.9,
 					detector: "missing-spec-link",
 					autoFix: async () => {

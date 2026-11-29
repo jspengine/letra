@@ -79,6 +79,8 @@ import { Orchestrator } from "../orchestrator/orchestrator.js";
 import { PersistentDispatcher } from "../orchestrator/dispatcher.js";
 import { createCodexExecutor } from "../orchestrator/codex-executor.js";
 import { HumanSessionGateway } from "../flow-serve/human-session.js";
+import { createMutationGuard } from "../flow-serve/mutation-guard.js";
+import { sendError } from "../flow-serve/http.js";
 import { resolveExecutionWorkspace } from "../orchestrator/execution-workspace.js";
 import type { AgenticExecutor } from "../executor/executor.js";
 import { loadRuntimeAgentRegistry } from "../agents/service.js";
@@ -197,6 +199,11 @@ export class FlowServer {
 		});
 		this.orchestrator.registerFromManifest();
 		if (this.autopilotEnabled) this.dispatcher = this.createDispatcher();
+		// ITEM-11 AC5: first handler, so no route can change state without the
+		// human session this server issued.
+		this.router.register(
+			createMutationGuard((req) => this.humanSessions.resolveHumanActor(req)),
+		);
 		this.router.register((context) => {
 			if (context.path !== "/events") return false;
 			this.events.handleSse(context.req, context.res);
@@ -572,6 +579,12 @@ export class FlowServer {
 			workflow: this.loadWorkflow(requestRoot),
 		});
 		if (await this.router.dispatch(context)) return;
+		// ITEM-11 AC4: an unknown API path is a 404, not the SPA page. Before,
+		// a removed route such as `/api/move` answered 200 with index.html.
+		if (path.startsWith("/api/")) {
+			sendError(res, 404, "API_ROUTE_NOT_FOUND");
+			return;
+		}
 
 		// Serve SPA (client/dist/) or proxy to Vite dev server
 		this.clientAssets.serve(path, req, res);

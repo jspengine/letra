@@ -90,7 +90,7 @@ stages:
           description: Create acceptance criteria
           actions:
             - type: command
-              cmd: "letra flow ac <ITEM-ID> <AC-NUMBER>"
+              cmd: "letra operation link-item-spec <ITEM-ID> --spec <SPEC-ID> --run <RUN-ID> --executor <EXECUTOR-ID> --expected-revision <REVISION> --reason <REASON>"
           transitions:
             - target: handoff
               gate: spec-approved

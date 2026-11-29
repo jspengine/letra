@@ -1,21 +1,49 @@
 import { resolve } from "node:path";
 import chalk from "chalk";
-import { type Item, type Workflow, loadWorkflow, writeWorkflow } from "./flow-init.js";
+import { createItemOperation, directionForOperation } from "../domain-operations/service.js";
+import { resolveCliActor } from "../identity/agent-runtime.js";
+import { type Workflow, loadWorkflow } from "./flow-init.js";
 
-function now(): string {
-	return new Date().toISOString();
+interface ImportEntry {
+	description: string;
+	source: "github" | "linear";
+	sourceUrl: string;
 }
 
-function nextItemId(workflow: Workflow): string {
-	let max = 0;
-	for (const item of workflow.items) {
-		const match = item.id.match(/^ITEM-(\d+)$/);
-		if (match) {
-			const num = Number.parseInt(match[1], 10);
-			if (num > max) max = num;
+/**
+ * ITEM-11 AC3: an import creates each item through `createItemOperation`,
+ * so the stage's policy and the real actor apply as for any other creation.
+ *
+ * It stops at the first refusal. A policy refusal (STAGE_HUMAN_ONLY,
+ * ACTOR_IDENTITY_MISMATCH) refuses the first entry already, so nothing is
+ * created; retrying the rest would only repeat it. Any other refusal stops
+ * with the count of what was created. The refusal and its next command are
+ * printed and the exit code is 1.
+ */
+async function createImportedItems(root: string, entries: ImportEntry[]): Promise<number> {
+	const actor = resolveCliActor(root);
+	let created = 0;
+	for (const entry of entries) {
+		const operation = await createItemOperation(root, {
+			description: entry.description,
+			source: entry.source,
+			sourceUrl: entry.sourceUrl,
+			// Each creation changes the revision, so it is read again per item,
+			// from the canonical direction the operation compares (ITEM-39).
+			expectedRevision: directionForOperation(root, {}).revision,
+			reason: `Importação de issue (${entry.source}): ${entry.sourceUrl}`,
+			actor,
+		});
+		if (operation.outcome !== "accepted") {
+			console.log(chalk.red(`  ${operation.reasonCode}: ${operation.reason}`));
+			if (operation.nextCommand) console.log(`  Próximo passo: ${operation.nextCommand}`);
+			console.log(chalk.yellow(`  Importação interrompida: ${created} de ${entries.length} itens criados.`));
+			process.exitCode = 1;
+			return created;
 		}
+		created++;
 	}
-	return `ITEM-${max + 1}`;
+	return created;
 }
 
 function ensureWorkflow(root: string): Workflow {
@@ -48,7 +76,7 @@ export async function backlogImportGitHub(
 	repo: string,
 	options?: { label?: string; limit?: number },
 ): Promise<ImportResult> {
-	const workflow = ensureWorkflow(root);
+	ensureWorkflow(root);
 	const limit = options?.limit ?? 50;
 	const token = process.env.GITHUB_TOKEN;
 
@@ -103,30 +131,18 @@ export async function backlogImportGitHub(
 		return { imported: 0, total: 0 };
 	}
 
-	const firstStage = workflow.stages[0].id;
-	let imported = 0;
-
-	for (const issue of issues) {
-		const labels = issue.labels?.map((l) => l.name).join(", ") || "";
-		const description = labels
-			? `[${issue.number}] ${issue.title} (${labels})`
-			: `[${issue.number}] ${issue.title}`;
-
-		const item: Item = {
-			id: nextItemId(workflow),
-			description,
-			stage: firstStage,
-			createdAt: now(),
-			source: "github",
-			sourceUrl: issue.html_url,
-		};
-
-		workflow.items.push(item);
-		imported++;
-	}
-
-	workflow.updatedAt = now();
-	writeWorkflow(root, { workflow, source: "flow-import", skipSitrep: true, quiet: true });
+	const imported = await createImportedItems(
+		root,
+		issues.map((issue) => {
+			const labels = issue.labels?.map((l) => l.name).join(", ") || "";
+			return {
+				description: labels ? `[${issue.number}] ${issue.title} (${labels})` : `[${issue.number}] ${issue.title}`,
+				source: "github" as const,
+				sourceUrl: issue.html_url,
+			};
+		}),
+	);
+	if (imported < issues.length) return { imported, total: issues.length };
 
 	console.log(
 		`  ${chalk.green("✓")} Imported ${chalk.cyan(String(imported))} issue${imported !== 1 ? "s" : ""} from ${chalk.cyan(repo)}`,
@@ -154,7 +170,7 @@ export async function backlogImportLinear(
 		process.exit(1);
 	}
 
-	const workflow = ensureWorkflow(root);
+	ensureWorkflow(root);
 	const limit = options?.limit ?? 50;
 
 	const query = `
@@ -218,25 +234,15 @@ export async function backlogImportLinear(
 		return { imported: 0, total: 0 };
 	}
 
-	const firstStage = workflow.stages[0].id;
-	let imported = 0;
-
-	for (const issue of issues) {
-		const description = `${issue.identifier} ${issue.title}`;
-		const item: Item = {
-			id: nextItemId(workflow),
-			description,
-			stage: firstStage,
-			createdAt: now(),
-			source: "linear",
+	const imported = await createImportedItems(
+		root,
+		issues.map((issue) => ({
+			description: `${issue.identifier} ${issue.title}`,
+			source: "linear" as const,
 			sourceUrl: issue.url,
-		};
-		workflow.items.push(item);
-		imported++;
-	}
-
-	workflow.updatedAt = now();
-	writeWorkflow(root, { workflow, source: "flow-import", skipSitrep: true, quiet: true });
+		})),
+	);
+	if (imported < issues.length) return { imported, total: issues.length };
 
 	console.log(
 		`  ${chalk.green("✓")} Imported ${chalk.cyan(String(imported))} issue${imported !== 1 ? "s" : ""} from Linear team ${chalk.cyan(team)}`,

@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { flowDiff, flowEdit } from "./flow-edit-diff.js";
-import { type Workflow, loadWorkflow, saveWorkflow } from "./flow-init.js";
+import { flowDiff } from "./flow-edit-diff.js";
+import { type Workflow, saveWorkflow } from "./flow-init.js";
 
 function createTestWorkflow(overrides?: Partial<Workflow>): Workflow {
 	return {
@@ -31,6 +31,13 @@ function createTestWorkflow(overrides?: Partial<Workflow>): Workflow {
 	};
 }
 
+// `flow edit` used to write these snapshots; it was removed (ITEM-11), and
+// `flow diff` keeps reading the ones that exist, so the tests write them.
+function writeSnapshot(root: string, workflow: Workflow, version: string): void {
+	mkdirSync(join(root, ".letra"), { recursive: true });
+	writeFileSync(join(root, ".letra", `workflow.v${version}.json`), JSON.stringify(workflow, null, 2));
+}
+
 describe("flow-edit-diff", () => {
 	let tmpDir: string;
 
@@ -45,72 +52,19 @@ describe("flow-edit-diff", () => {
 		if (existsSync(tmpDir)) rmSync(tmpDir, { recursive: true, force: true });
 	});
 
-	describe("flowEdit", () => {
-		it("should update workflow name", async () => {
-			const workflow = createTestWorkflow();
-			saveWorkflow(tmpDir, workflow);
-			await flowEdit(tmpDir, { name: "Novo Nome" });
-			const loaded = loadWorkflow(tmpDir);
-			expect(loaded?.name).toBe("Novo Nome");
-		});
-
-		it("should update workflow description", async () => {
-			const workflow = createTestWorkflow();
-			saveWorkflow(tmpDir, workflow);
-			await flowEdit(tmpDir, { desc: "Uma descricao" });
-			const loaded = loadWorkflow(tmpDir);
-			expect(loaded?.description).toBe("Uma descricao");
-		});
-
-		it("should update name and description together", async () => {
-			const workflow = createTestWorkflow();
-			saveWorkflow(tmpDir, workflow);
-			await flowEdit(tmpDir, { name: "Novo", desc: "Desc" });
-			const loaded = loadWorkflow(tmpDir);
-			expect(loaded?.name).toBe("Novo");
-			expect(loaded?.description).toBe("Desc");
-		});
-
-		it("should increment version on edit", async () => {
-			const workflow = createTestWorkflow({ version: "1.0" });
-			saveWorkflow(tmpDir, workflow);
-			await flowEdit(tmpDir, { name: "Novo" });
-			const loaded = loadWorkflow(tmpDir);
-			expect(loaded?.version).toBe("1.1.0");
-		});
-
-		it("should save backup of previous version", async () => {
-			const workflow = createTestWorkflow();
-			saveWorkflow(tmpDir, workflow);
-			await flowEdit(tmpDir, { name: "Novo" });
-			const backupPath = join(tmpDir, ".letra", "workflow.v1.0.0.json");
-			expect(existsSync(backupPath)).toBe(true);
-			const backup = JSON.parse(readFileSync(backupPath, "utf-8"));
-			expect(backup.name).toBe("test-project");
-			expect(backup.version).toBe("1.0");
-		});
-
-		it("should show warning when no workflow exists", async () => {
-			await flowEdit(tmpDir, { name: "Novo" });
-			expect(console.log).toHaveBeenCalledWith(expect.stringContaining("No workflow found"));
-		});
-	});
-
 	describe("flowDiff", () => {
 		it("should show diff between current and last backup", async () => {
-			const workflow = createTestWorkflow();
-			saveWorkflow(tmpDir, workflow);
-			await flowEdit(tmpDir, { name: "Novo Nome" });
+			writeSnapshot(tmpDir, createTestWorkflow(), "1.0.0");
+			saveWorkflow(tmpDir, createTestWorkflow({ version: "1.1.0", name: "Novo Nome" }));
 			flowDiff(tmpDir);
 			expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Novo Nome"));
 			expect(console.log).toHaveBeenCalledWith(expect.stringContaining("test-project"));
 		});
 
 		it("should show diff between specific versions", async () => {
-			const workflow = createTestWorkflow();
-			saveWorkflow(tmpDir, workflow);
-			await flowEdit(tmpDir, { name: "Edit 1" });
-			await flowEdit(tmpDir, { name: "Edit 2" });
+			writeSnapshot(tmpDir, createTestWorkflow(), "1.0.0");
+			writeSnapshot(tmpDir, createTestWorkflow({ version: "1.1.0", name: "Edit 1" }), "1.1.0");
+			saveWorkflow(tmpDir, createTestWorkflow({ version: "1.2.0", name: "Edit 2" }));
 			flowDiff(tmpDir, "1.0.0", "1.1.0");
 			expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Edit 1"));
 		});
@@ -121,8 +75,7 @@ describe("flow-edit-diff", () => {
 		});
 
 		it("should show message when no backup found", async () => {
-			const workflow = createTestWorkflow();
-			saveWorkflow(tmpDir, workflow);
+			saveWorkflow(tmpDir, createTestWorkflow());
 			flowDiff(tmpDir);
 			expect(console.log).toHaveBeenCalledWith(
 				expect.stringContaining("No backup versions found"),

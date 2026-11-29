@@ -1,7 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadSessionLog } from "../session-log.js";
+import { createWorkflowDefinition, createWorkflowDraft, publishWorkflowDraft } from "../workflow-versions/service.js";
 import { backlogImportGitHub, backlogImportLinear } from "./flow-import-issues.js";
 import { type Workflow, saveWorkflow } from "./flow-init.js";
 
@@ -191,6 +193,72 @@ describe("flow-import-issues", () => {
 
 			await expect(backlogImportLinear(tmpDir, "CI")).rejects.toThrow("process.exit");
 			expect(exitSpy).toHaveBeenCalledWith(1);
+		});
+	});
+
+	describe("creates through the canonical operation (ITEM-11 AC3)", () => {
+		const issues = [
+			{ title: "Fix login bug", html_url: "https://github.com/owner/repo/issues/1", number: 1, labels: [] },
+			{ title: "Add dark mode", html_url: "https://github.com/owner/repo/issues/2", number: 2, labels: [] },
+		];
+
+		/** Publishes a version whose first stage has the given `actors`. */
+		function publishFirstStage(actors: "any" | "human-only"): void {
+			saveWorkflow(tmpDir, createTestWorkflow());
+			mkdirSync(join(tmpDir, ".letra", "identity"), { recursive: true });
+			writeFileSync(
+				join(tmpDir, ".letra", "identity", "local.json"),
+				JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test-host", createdAt: new Date().toISOString() }),
+			);
+			const created = createWorkflowDefinition(tmpDir, {
+				name: "Import policy",
+				actor: "human:owner",
+				content: {
+					name: "Import policy",
+					initialStageId: "backlog",
+					stages: [
+						{ id: "backlog", actors, transitions: [{ target: "done" }] },
+						{ id: "done", final: true },
+					],
+				},
+			});
+			const draft = createWorkflowDraft(tmpDir, created.definition.id, "human:owner");
+			publishWorkflowDraft(tmpDir, created.definition.id, { expectedRevision: draft.revision, actor: "human:owner", reason: "Publish import policy." });
+		}
+
+		let previousExitCode: typeof process.exitCode;
+		beforeEach(() => {
+			previousExitCode = process.exitCode;
+			process.exitCode = undefined;
+			vi.spyOn(console, "log").mockImplementation(() => {});
+			// A deterministic agent caller, whatever runtime runs the suite.
+			vi.stubEnv("AI_AGENT", "claude-code");
+		});
+		afterEach(() => {
+			process.exitCode = previousExitCode;
+		});
+
+		it("audits each imported item under the real actor and keeps its source", async () => {
+			publishFirstStage("any");
+			vi.stubGlobal("fetch", mockFetch(200, issues));
+			const result = await backlogImportGitHub(tmpDir, "owner/repo");
+			expect(result).toEqual({ imported: 2, total: 2 });
+			const items = JSON.parse(readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf8")).items;
+			expect(items.map((item: { sourceUrl?: string }) => item.sourceUrl)).toEqual(issues.map((issue) => issue.html_url));
+			const audits = loadSessionLog(tmpDir).entries.filter((entry) => entry.details?.reasonCode === "ITEM_CREATED");
+			expect(audits).toHaveLength(2);
+			expect(JSON.stringify(audits)).toContain("agent:claude-code");
+			expect(process.exitCode).toBeUndefined();
+		});
+
+		it("refuses an agent when the first stage is human-only, creating no item and exiting 1", async () => {
+			publishFirstStage("human-only");
+			vi.stubGlobal("fetch", mockFetch(200, issues));
+			const result = await backlogImportGitHub(tmpDir, "owner/repo");
+			expect(result).toEqual({ imported: 0, total: 2 });
+			expect(JSON.parse(readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf8")).items).toEqual([]);
+			expect(console.log).toHaveBeenCalledWith(expect.stringContaining("STAGE_HUMAN_ONLY"));
+			expect(process.exitCode).toBe(1);
 		});
 	});
 });

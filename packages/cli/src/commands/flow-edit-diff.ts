@@ -1,24 +1,17 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
-import { type Workflow, loadWorkflow, writeWorkflow } from "./flow-init.js";
+import { type Workflow, loadWorkflow } from "./flow-init.js";
 import { getLetraDir } from "./../workspace/resolver.js";
 
-function now(): string {
-	return new Date().toISOString();
-}
+// ITEM-11 AC1: `flow edit` was removed (the workflow changes through a
+// published version). `flow diff` stays as a read over the existing
+// `workflow.v*.json` snapshots.
 
 function normalizeVersion(v: string): string {
 	const parts = v.split(".");
 	if (parts.length === 2) return `${v}.0`;
 	return v;
-}
-
-function incrementVersion(v: string): string {
-	const parts = normalizeVersion(v).split(".").map(Number);
-	parts[1] += 1;
-	parts[2] = 0;
-	return parts.join(".");
 }
 
 function loadBackup(root: string, version: string): Workflow | null {
@@ -56,48 +49,6 @@ function getLatestBackupVersion(root: string): string | null {
 	return versions[versions.length - 1];
 }
 
-function backupFilePath(root: string, version: string): string {
-	return join(getLetraDir(root), `workflow.v${version}.json`);
-}
-
-export async function flowEdit(
-	root: string,
-	options: { name?: string; desc?: string },
-): Promise<void> {
-	const workflow = loadWorkflow(root);
-	if (!workflow) {
-		console.log(chalk.yellow("No workflow found. Run 'letra flow init --quick' first"));
-		return;
-	}
-
-	const currentVersion = normalizeVersion(workflow.version);
-	const backupPath = backupFilePath(root, currentVersion);
-
-	if (!existsSync(backupPath)) {
-		writeFileSync(backupPath, JSON.stringify(workflow, null, 2));
-	}
-
-	if (options.name !== undefined) {
-		workflow.name = options.name;
-	}
-	if (options.desc !== undefined) {
-		workflow.description = options.desc;
-	}
-
-	workflow.version = incrementVersion(workflow.version);
-	workflow.updatedAt = now();
-	// writeWorkflow runs under the workspace transaction lock: only report
-	// success after it has actually persisted.
-	await writeWorkflow(root, { workflow, source: "flow-edit", skipSitrep: true });
-
-	console.log(`  ${chalk.green("✓")} Workflow updated to v${workflow.version}`);
-	if (options.name !== undefined) {
-		console.log(`    Name: ${chalk.cyan(options.name)}`);
-	}
-	if (options.desc !== undefined) {
-		console.log(`    Description: ${chalk.cyan(options.desc)}`);
-	}
-}
 
 interface DiffResult {
 	name: string | null;
@@ -235,14 +186,6 @@ export function flowDiff(root: string, v1?: string, v2?: string): void {
 		const lines = formatDiff(current.name, diff);
 		for (const line of lines) console.log(line);
 	}
-}
-
-export async function flowEditAction(
-	targetPath: string | undefined,
-	options: { name?: string; desc?: string },
-): Promise<void> {
-	const root = resolve(process.cwd(), targetPath || ".");
-	await flowEdit(root, options);
 }
 
 export function flowDiffAction(targetPath: string | undefined, v1?: string, v2?: string): void {

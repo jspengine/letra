@@ -19,7 +19,8 @@ import mcpCommand from "./commands/mcp.js";
 import operationCommand from "./commands/operation.js";
 import { init } from "./commands/init.js";
 import { lint } from "./commands/lint.js";
-import { specCatalog, specLink, specNew } from "./commands/spec.js";
+import { specCatalog, specNew } from "./commands/spec.js";
+import { LEGACY_REDIRECTS, redirectLegacyCommand } from "./commands/legacy-redirect.js";
 import { validate } from "./commands/validate.js";
 import { diagnose } from "./commands/diagnose.js";
 import { status } from "./commands/status.js";
@@ -131,10 +132,13 @@ specCmd
 	.description("Create a new spec from template")
 	.action((name, options) => specNew(name, { ...options }));
 
+// ITEM-11 AC1: linking writes through `operation link-item-spec` now.
 specCmd
-	.command("link <item-id> <spec-name>")
-	.description("Link an existing spec to an item")
-	.action((itemId, specName) => specLink(itemId, specName));
+	.command("link")
+	.description(`[redirecionado] use: ${LEGACY_REDIRECTS.specLink.nextCommand}`)
+	.allowUnknownOption()
+	.allowExcessArguments()
+	.action(() => redirectLegacyCommand(LEGACY_REDIRECTS.specLink));
 
 specCmd
 	.command("catalog [path]")

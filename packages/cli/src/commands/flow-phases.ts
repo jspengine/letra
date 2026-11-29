@@ -1,8 +1,7 @@
 import { resolve } from "node:path";
 import chalk from "chalk";
-import { loadWorkflow, saveWorkflow } from "../commands/flow-init.js";
-import { logEntry } from "../session-log.js";
-import { enterStage, transitionPhase, getStagePhases, getPhaseDef } from "../phases/engine.js";
+import { loadWorkflow } from "../commands/flow-init.js";
+import { getStagePhases } from "../phases/engine.js";
 
 export function flowPhasesAction(itemId: string): void {
 	const root = resolve(process.cwd());
@@ -45,37 +44,4 @@ export function flowPhasesAction(itemId: string): void {
 		}
 	}
 	console.log("");
-}
-
-export function flowPhaseTransitionAction(itemId: string, targetPhase: string): void {
-	const root = resolve(process.cwd());
-	const workflow = loadWorkflow(root);
-	if (!workflow) {
-		console.log(chalk.red("No workflow found"));
-		return;
-	}
-
-	const item = workflow.items.find((i) => i.id === itemId);
-	if (!item) {
-		console.log(chalk.red(`Item "${itemId}" not found`));
-		return;
-	}
-
-	const result = transitionPhase(root, workflow, item, targetPhase);
-	if (!result.ok) {
-		console.log(chalk.red(result.error));
-		return;
-	}
-
-	saveWorkflow(root, workflow);
-
-	logEntry(root, "system", `phase_transition: ${item.id} → ${targetPhase}` as const);
-
-	console.log(`  ${chalk.green("✓")} Phase transition: ${chalk.cyan(item.currentPhase || "")}`);
-	if (result.triggeredActions && result.triggeredActions.length > 0) {
-		console.log(`  ${chalk.gray("Actions:")} ${result.triggeredActions.join(", ")}`);
-	}
-	if (result.triggeredAutoTransition) {
-		console.log(`  ${chalk.yellow("↻ Auto-transition triggered")}`);
-	}
 }
