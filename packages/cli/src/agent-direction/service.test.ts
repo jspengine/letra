@@ -1,3 +1,4 @@
+import { publishSigned } from "../test/publish-signed.js";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -10,7 +11,7 @@ import { createExecutionRun } from "../execution-runs/store.js";
 import { readExecutionRuns } from "../execution-runs/store.js";
 import { writeFocusFile } from "../adapters/focus-sync.js";
 import { saveWorkflow } from "../commands/flow-init.js";
-import { createWorkflowDefinition, createWorkflowDraft, updateWorkflowDraft, publishWorkflowDraft } from "../workflow-versions/service.js";
+import { createWorkflowDefinition, createWorkflowDraft, updateWorkflowDraft } from "../workflow-versions/service.js";
 
 const roots: string[] = [];
 
@@ -137,7 +138,7 @@ function publishTestWorkflow(root: string, name: string) {
 		actor: "human:test",
 		content: { name, initialStageId: "design", stages: [{ id: "design", transitions: [{ target: "build" }] }, { id: "build", transitions: [{ target: "review" }] }, { id: "review", final: true }] },
 	});
-	const version = publishWorkflowDraft(root, created.definition.id, { expectedRevision: 1, actor: "human:test", reason: `Publish ${name}` });
+	const version = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:test", reason: `Publish ${name}` });
 	return { definitionId: created.definition.id, version };
 }
 
@@ -426,7 +427,7 @@ describe("AgentDirectionService", () => {
 		const pinnedBefore = resolveAgentDirection(root, undefined, { runId: "RUN-V1" });
 		const draft = createWorkflowDraft(root, definitionId, "human:test");
 		updateWorkflowDraft(root, definitionId, { expectedRevision: draft.revision, actor: "human:test", content: { name: "Version Two", initialStageId: "design", stages: [{ id: "design", transitions: [{ target: "build" }] }, { id: "build", transitions: [{ target: "review" }] }, { id: "review", final: true }] } });
-		const secondVersion = publishWorkflowDraft(root, definitionId, { expectedRevision: draft.revision + 1, actor: "human:test", reason: "Publish V2" });
+		const secondVersion = publishSigned(root, definitionId, { expectedRevision: draft.revision + 1, actor: "human:test", reason: "Publish V2" });
 		const pinnedAfter = resolveAgentDirection(root, undefined, { runId: "RUN-V1" });
 		createExecutionRun(root, makeRun("RUN-V2", secondVersion.id));
 		const newRun = resolveAgentDirection(root, undefined, { runId: "RUN-V2" });

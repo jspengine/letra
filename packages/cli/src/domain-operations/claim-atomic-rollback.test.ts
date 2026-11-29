@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backlogAdd } from "../commands/flow-backlog.js";
 import { init } from "../commands/init.js";
 import { resolveLocalIdentity } from "../identity/service.js";
+import { setHumanPresenceConfirmerForTests } from "../identity/presence.js";
 import { closeSessionLogHandles } from "../session-log.js";
 import { clearWorkspaceCache } from "../workspace/resolver.js";
 import { activateWorkOperation, claimOperation, directionForOperation } from "./service.js";
@@ -31,10 +32,13 @@ const roots: string[] = [];
 let previousCwd: string;
 beforeEach(() => {
 	previousCwd = process.cwd();
+	// ITEM-69 AC11: init's first publication is signed; the person confirms.
+	setHumanPresenceConfirmerForTests(async () => null);
 	vi.spyOn(console, "log").mockImplementation(() => undefined);
 	vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(() => {
+	setHumanPresenceConfirmerForTests(null);
 	process.chdir(previousCwd);
 	vi.restoreAllMocks();
 	closeSessionLogHandles();

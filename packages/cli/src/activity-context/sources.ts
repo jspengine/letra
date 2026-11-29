@@ -1,3 +1,4 @@
+import { normalizeStageZone } from "@letra/types";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadWorkflow } from "../commands/flow-init.js";
@@ -47,7 +48,7 @@ export function findCurrentItem(workflow: Workflow): Item | null {
 	const activeStages = workflow.stages
 		.filter(
 			(stage) =>
-				stage.zone === "doing" ||
+				normalizeStageZone(stage.zone) === "flow" ||
 				(!stage.zone && stage.order > 0 && stage.order < workflow.stages.length - 1),
 		)
 		.map((stage) => stage.id);

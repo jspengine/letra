@@ -21,6 +21,9 @@ describe("init keeps Letra data outside the project by default (ITEM-12)", () =>
 	async function loadInit() {
 		const actualOs = await vi.importActual<typeof import("node:os")>("node:os");
 		vi.doMock("node:os", () => ({ ...actualOs, homedir: () => homeDir }));
+		// ITEM-69 AC11: publishing the first version is signed; the person at the
+		// terminal confirms (same module instance init uses after resetModules).
+		(await import("../identity/presence.js")).setHumanPresenceConfirmerForTests(async () => null);
 		return import("./init.js");
 	}
 

@@ -4,6 +4,7 @@
  * refuse with DIRECTION_STALE and report, as the current direction, exactly
  * the canonical one, so a client that consults it once can retry correctly.
  */
+import { publishSigned } from "../test/publish-signed.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ import { resolveFallbackDirection } from "../agent-direction/fallback.js";
 import { resolveDirection, resolveOperationDirection } from "../agent-direction/service.js";
 import { withDirectionScope } from "../commands/direction.js";
 import { claimCanonically } from "../test/canonical-claim.js";
-import { createWorkflowDefinition, publishWorkflowDraft } from "../workflow-versions/service.js";
+import { createWorkflowDefinition } from "../workflow-versions/service.js";
 import { ensureSharedHarness } from "../workspace/resolution.js";
 import {
 	activateWorkOperation,
@@ -78,7 +79,7 @@ beforeAll(async () => {
 			],
 		},
 	});
-	publishWorkflowDraft(root, definition.id, { expectedRevision: draft.revision, actor: "human:owner", reason: "Publish contract flow." });
+	publishSigned(root, definition.id, { expectedRevision: draft.revision, actor: "human:owner", reason: "Publish contract flow." });
 	// An active Run is the case where the directions used to diverge.
 	await claimCanonically(root, { itemId: "ITEM-1", actor: "implementer", executorId: "codex", capability: "write_code" });
 });

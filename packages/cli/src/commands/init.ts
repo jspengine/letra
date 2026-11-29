@@ -18,18 +18,27 @@ import {
 } from "../workspace/index.js";
 import { LETRA_FOLDER, LINK_FILE, clearWorkspaceCache, getLetraDir } from "./../workspace/resolver.js";
 import { resolveCliActor } from "../identity/agent-runtime.js";
-import { PUBLISH_INITIAL_VERSION_COMMAND, publishInitialWorkflowVersion } from "../workflow-versions/bootstrap.js";
+import { PUBLISH_INITIAL_VERSION_COMMAND, prepareInitialWorkflowVersion, publishInitialWorkflowVersion } from "../workflow-versions/bootstrap.js";
+import { signWithHumanPresence } from "../identity/presence.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
 /**
  * ITEM-35: publishes version 1 of the template for a new workspace and
- * returns a line for the init summary. A failure (e.g. init run inside an
- * agent, where publishing is a human operation) never breaks the init.
+ * returns a line for the init summary. Publishing is signed (ITEM-69 AC11):
+ * the person confirms at the terminal; inside an agent, a pipe or a script no
+ * proof is issued, nothing is published and the line points to the command.
+ * A failure never breaks the init.
  */
-function publishInitialVersionForInit(workspaceDir: string): string | null {
+export async function publishInitialVersionForInit(workspaceDir: string): Promise<string | null> {
 	try {
-		const result = publishInitialWorkflowVersion(workspaceDir, resolveCliActor(workspaceDir));
+		const actor = resolveCliActor(workspaceDir);
+		const prepared = prepareInitialWorkflowVersion(workspaceDir);
+		if (prepared.status === "skipped") return null;
+		const proof = actor.startsWith("human:")
+			? (await signWithHumanPresence(workspaceDir, actor, "workflow.publish", prepared.details, { summary: "Publicar a versão 1 do workflow a partir do template.", expected: "publicar" })).proof
+			: undefined;
+		const result = publishInitialWorkflowVersion(workspaceDir, actor, proof);
 		return result.status === "published"
 			? `  ${chalk.gray("Workflow:")}  versão ${result.version.number} publicada a partir do template`
 			: null;
@@ -417,7 +426,9 @@ async function initExternal(
 			console.log(chalk.yellow(`  Arquivo de autoria humana preservado: ${path}`));
 		}
 		// ITEM-35: without a published version no Run is created on claim.
-		const initialVersion = publishInitialVersionForInit(workspaceDir);
+		// The publication asks the person to confirm; keep the spinner off the prompt.
+		spinner.stop();
+		const initialVersion = await publishInitialVersionForInit(workspaceDir);
 		spinner.succeed(chalk.green(`Workspace "${name}" created`));
 		if (initialVersion) console.log(initialVersion);
 		console.log(`  ${chalk.gray("Data dir:")}  ${workspaceDir}`);

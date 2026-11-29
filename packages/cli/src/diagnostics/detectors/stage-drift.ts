@@ -1,3 +1,4 @@
+import { normalizeStageZone } from "@letra/types";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Detector, DiagnosticResult } from "../types.js";
@@ -71,7 +72,7 @@ export const stageDriftDetector: Detector = {
 				});
 			} else if (pctDone > 0 && pctDone < 1 && isInBacklog) {
 				const doingStage =
-					stages.find((s: { zone?: string }) => s.zone === "doing") ??
+					stages.find((s: { zone?: string }) => normalizeStageZone(s.zone) === "flow") ??
 					stages.find((_s: unknown, i: number) => i > 0);
 				const stageHint = doingStage
 					? `"${doingStage.name || doingStage.id}"`

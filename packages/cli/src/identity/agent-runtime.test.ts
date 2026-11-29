@@ -105,13 +105,20 @@ describe("AC2 — the CLI records the agent as actor", () => {
 });
 
 describe("AC3 — human operations are refused inside an agent", () => {
-	it("activation, even with --actor human:..., exits 1 with humanRequired", async () => {
+	// ITEM-69 AC4: activation is no longer refused by a rule in the code; the
+	// workflow's `activate` policy decides. The agent is still the actor (an
+	// explicit human identity is never honoured), and this workspace has no
+	// stage with a role to receive the item.
+	it("activation, even with --actor human:..., is decided by the workflow as the agent", async () => {
 		asAgent();
 		const root = workspace({ stage: "backlog" });
 		const revision = directionForOperation(root, { itemId: "ITEM-1" }).revision;
 		const result = await operation(root, ["activate-work", "ITEM-1", "--actor", "human:owner", "--expected-revision", revision, "--reason", "Prioridade"]);
-		expect(result).toMatchObject({ outcome: "rejected", reasonCode: "HUMAN_ACTOR_REQUIRED", humanRequired: true });
+		expect(result).toMatchObject({ outcome: "rejected", reasonCode: "NO_INITIAL_STAGE" });
+		expect(result.reasonCode).not.toBe("HUMAN_ACTOR_REQUIRED");
 		expect(process.exitCode).toBe(1);
+		const refusal = loadSessionLog(root).entries.find((entry) => entry.details?.reasonCode === "NO_INITIAL_STAGE");
+		expect(refusal?.details?.by).toBe("agent:claude-code");
 		expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0].stage).toBe("backlog");
 	});
 

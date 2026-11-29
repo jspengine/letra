@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach } from "vitest";
 import { describe, expect, it, vi } from "vitest";
-import type { Workflow } from "../../commands/flow-init.js";
+import type { UpdateWorkflowConfigOptions, Workflow } from "../../commands/flow-init.js";
 import { createRequestContext } from "../request-context.js";
 import { createWorkflowRoutes, type WorkflowRouteDependencies } from "./workflow-routes.js";
 
@@ -59,9 +59,21 @@ function payload(res: ServerResponse): unknown {
 	return JSON.parse(String(end.mock.calls[0][0]));
 }
 
-function deps() {
+/** Applies the route's mutation to `stored`, standing in for the workflow re-read under the lock. */
+function fakeUpdate(stored: Workflow | null) {
+	return vi.fn(async (_root: string, options: UpdateWorkflowConfigOptions) => {
+		const current = stored ?? options.whenMissing?.() ?? null;
+		if (!current) return { ok: false as const, status: 404, error: "No workflow" };
+		const refusal = options.mutate(current);
+		if (refusal) return { ok: false as const, ...refusal };
+		current.updatedAt = "2026-08-02T00:00:00.000Z";
+		return { ok: true as const, workflow: current, filesUpdated: [] };
+	});
+}
+
+function deps(stored: Workflow | null = workflow()) {
 	return {
-		writeWorkflow: vi.fn(),
+		updateWorkflowConfig: fakeUpdate(stored),
 		resolveActiveFlow: vi.fn(),
 		detectWorkspaceName: vi.fn().mockReturnValue("Letra"),
 		loadHarness: vi.fn().mockReturnValue(null),
@@ -150,9 +162,10 @@ describe("workflow routes", () => {
 	it("preserves items and moves items from removed template stages to backlog", async () => {
 		const req = request("POST", '{"template":"review-only"}');
 		const res = response();
-		const writeWorkflow = vi.fn();
+		const stored = workflow();
+		const updateWorkflowConfig = fakeUpdate(stored);
 		const deps = {
-			writeWorkflow,
+			updateWorkflowConfig,
 			resolveActiveFlow: vi.fn(),
 			detectWorkspaceName: vi.fn().mockReturnValue("Letra"),
 			loadHarness: vi.fn().mockReturnValue(null),
@@ -187,7 +200,12 @@ describe("workflow routes", () => {
 
 		await expect(createWorkflowRoutes(deps)(context)).resolves.toBe(true);
 
-		const persisted = writeWorkflow.mock.calls[0]?.[1]?.workflow as Workflow;
+		expect(updateWorkflowConfig).toHaveBeenCalledTimes(1);
+		const persisted = stored;
+		expect(persisted.stages.map((stage) => stage.id)).toEqual(["backlog", "review"]);
+		expect(persisted.template).toBe("review-only");
+		// Fields the template does not own are kept (ITEM-79 AC4).
+		expect(persisted.description).toBe("Workspace settings");
 		expect(persisted.items).toEqual([
 			expect.objectContaining({ id: "ITEM-1", stage: "backlog" }),
 			expect.objectContaining({ id: "ITEM-2", stage: "backlog" }),
@@ -211,7 +229,7 @@ describe("workflow routes", () => {
 		writeFileSync(join(projectA, "README.md"), "keep me", "utf-8");
 		const wf = workflow();
 		wf.locations = [];
-		const dependencies = deps();
+		const dependencies = deps(wf);
 		const req = request(
 			"POST",
 			JSON.stringify({
@@ -252,7 +270,7 @@ describe("workflow routes", () => {
 				expect.objectContaining({ label: "Project B", adapters: [] }),
 			],
 		});
-		expect(dependencies.writeWorkflow).toHaveBeenCalled();
+		expect(dependencies.updateWorkflowConfig).toHaveBeenCalled();
 	});
 
 	it("repairs a missing location link and removes only the workspace link when deleting a location", async () => {
@@ -271,7 +289,7 @@ describe("workflow routes", () => {
 				adapters: [],
 			},
 		];
-		const dependencies = deps();
+		const dependencies = deps(wf);
 
 		const repairReq = request("POST");
 		const repairRes = response();
@@ -315,7 +333,7 @@ describe("workflow routes", () => {
 
 	describe("writes only through domain operations (ITEM-11)", () => {
 		async function call(method: string, path: string, wf: Workflow, body?: unknown) {
-			const dependencies = deps();
+			const dependencies = deps(wf);
 			const res = response();
 			const handled = await createWorkflowRoutes(dependencies)(
 				createRequestContext(
@@ -334,7 +352,7 @@ describe("workflow routes", () => {
 				const { handled, dependencies } = await call(method, "/api/move?item=ITEM-1&stage=code", wf);
 				// Not handled here: the request falls through to the SPA/404, not a move.
 				expect(handled).toBe(false);
-				expect(dependencies.writeWorkflow).not.toHaveBeenCalled();
+				expect(dependencies.updateWorkflowConfig).not.toHaveBeenCalled();
 				expect(wf.items.find((item) => item.id === "ITEM-1")?.stage).toBe("backlog");
 			}
 		});
@@ -345,7 +363,7 @@ describe("workflow routes", () => {
 			const { res, dependencies } = await call("PATCH", "/api/workflow", wf, { stages: [{ id: "done", name: "Done", order: 0 }] });
 			expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything());
 			expect(payload(res)).toMatchObject({ error: "STAGES_REQUIRE_PUBLISH", nextCommand: expect.stringContaining("letra flow workflow draft") });
-			expect(dependencies.writeWorkflow).not.toHaveBeenCalled();
+			expect(dependencies.updateWorkflowConfig).not.toHaveBeenCalled();
 			expect(wf.stages).toEqual(stagesBefore);
 		});
 
@@ -354,7 +372,7 @@ describe("workflow routes", () => {
 			const { res, dependencies } = await call("PATCH", "/api/workflow", wf, { name: "Renamed", description: "New description" });
 			expect(res.writeHead).toHaveBeenCalledWith(200, expect.anything());
 			expect(wf).toMatchObject({ name: "Renamed", description: "New description" });
-			expect(dependencies.writeWorkflow).toHaveBeenCalledTimes(1);
+			expect(dependencies.updateWorkflowConfig).toHaveBeenCalledTimes(1);
 		});
 	});
 });

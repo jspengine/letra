@@ -337,6 +337,18 @@ letra init
 
 To keep the data inside the project instead, in a `.letra/` folder, run `letra init --local`.
 
+`letra init` publishes version 1 of the workflow. Publishing a workflow version is signed: you confirm it at an interactive terminal. Inside an agent, a pipe or a script nothing is published, and `letra flow workflow publish-initial` does it later.
+
+### Who may act: the workflow's policy
+
+The published workflow decides who may create, change, activate, remove and move an item, and with what supervision. No operation refuses an actor by a rule of its own.
+
+- Each stage has a `zone`: `preparation`, `ready`, `flow` or `done` (`todo` and `doing` are still read, as `preparation` and `flow`).
+- A stage action (`actions.create`, `update`, `delete`, `activate`, `reorder`), a transition (`transitions[].policy`) or a gate decision (`gate.decisions.<decision>.policy`) may declare `{ actors: [human, agent], agent: on-request | autonomous, presence: none | required }`. Without a declaration, the stage's `actors` applies (`any` or `human-only`).
+- `presence: required` needs a signed proof: the CLI asks you to confirm at the terminal, the board signs with your session, and the MCP never signs. A `type: human` gate decision without a declaration means `presence: required`.
+- An item enters a `ready` stage only through a transition or decision with `commitment: true`.
+- `agent: on-request` records the agent as the actor and you as `onBehalfOf`. Letra checks that `onBehalfOf` is your local identity, but it cannot prove you asked: this guards against mistakes, not fraud.
+
 ---
 
 ## The long-term question

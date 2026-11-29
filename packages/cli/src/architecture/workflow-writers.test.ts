@@ -15,19 +15,23 @@ const ALLOWED_WRITERS: Record<string, string> = {
 	"domain-operations/passage-transaction.ts": "the passage transaction of the domain operations",
 	"domain-operations/orchestrator-gateway.ts":
 		"the orchestrator's gateway onto the domain operations",
-	"commands/flow-init.ts": "defines writeWorkflow/saveWorkflow and bootstraps a new workflow",
+	"commands/flow-init.ts":
+		"defines writeWorkflow/saveWorkflow and updateWorkflowConfig, and bootstraps a new workflow",
 	"commands/init.ts": "bootstraps a new workspace",
 	"diagnostics/engine.ts": "health auto-fix (stage drift), with a snapshot before the write",
-	"commands/flow-serve.ts": "webhook delivery status; touches no item",
+	"commands/flow-serve.ts":
+		"webhook delivery status, through updateWorkflowConfig matched by webhook id (ITEM-79); touches no item",
 	"commands/focus.ts": "focus.md pointer; removed by ITEM-78",
 	"flow-serve/routes/workflow-routes.ts":
-		"workspace configuration from the board (name, description, adapters, locations, template), behind the human session (AC5); stages are refused (AC6)",
+		"workspace configuration from the board (name, description, adapters, locations, template), through updateWorkflowConfig (ITEM-79), behind the human session (AC5); stages are refused (AC6)",
 	"flow-serve/routes/spec-routes.ts":
-		"spec files and their links from the board, behind the human session (AC5)",
+		"spec links from the board, through updateWorkflowConfig (ITEM-79), behind the human session (AC5)",
 };
 
 const SRC = join(fileURLToPath(new URL(".", import.meta.url)), "..");
-const WRITER_CALL = /\b(?:writeWorkflow|saveWorkflow)\(/;
+const WRITER_CALL = /\b(?:writeWorkflow|saveWorkflow|updateWorkflowConfig)\(/;
+/** A write of a whole workflow object the caller holds. */
+const SNAPSHOT_WRITE = /\b(?:writeWorkflow|saveWorkflow)\(/;
 
 function sourceFiles(dir: string): string[] {
 	return readdirSync(dir).flatMap((name) => {
@@ -39,10 +43,12 @@ function sourceFiles(dir: string): string[] {
 	});
 }
 
+const relativePath = (path: string) => relative(SRC, path).split(sep).join("/");
+
 describe("workflow writers (ITEM-11 AC7)", () => {
 	const writers = sourceFiles(SRC)
 		.filter((path) => WRITER_CALL.test(readFileSync(path, "utf8")))
-		.map((path) => relative(SRC, path).split(sep).join("/"))
+		.map(relativePath)
 		.sort();
 
 	it("writes the workflow only from the allowed modules", () => {
@@ -56,5 +62,32 @@ describe("workflow writers (ITEM-11 AC7)", () => {
 	it("keeps the allow list free of modules that no longer write", () => {
 		const stale = Object.keys(ALLOWED_WRITERS).filter((path) => !writers.includes(path));
 		expect(stale, "remove these from ALLOWED_WRITERS").toEqual([]);
+	});
+});
+
+describe("board writes no snapshot (ITEM-79 AC7)", () => {
+	// The board loads the workflow before a route reads its body (and before a
+	// webhook's fetch). Writing that object back undoes any item change made in
+	// between, so these files write only through updateWorkflowConfig, which
+	// re-reads under the lock and applies the route's field.
+	const boardFiles = [
+		...sourceFiles(join(SRC, "flow-serve", "routes")),
+		join(SRC, "commands", "flow-serve.ts"),
+	];
+
+	it("no board route nor flow-serve.ts calls writeWorkflow or saveWorkflow", () => {
+		const offenders = boardFiles
+			.filter((path) => SNAPSHOT_WRITE.test(readFileSync(path, "utf8")))
+			.map(relativePath);
+		expect(offenders, "write through updateWorkflowConfig instead").toEqual([]);
+	});
+
+	it("the board's configuration writers go through updateWorkflowConfig", () => {
+		for (const file of [
+			"commands/flow-serve.ts",
+			"flow-serve/routes/workflow-routes.ts",
+			"flow-serve/routes/spec-routes.ts",
+		])
+			expect(readFileSync(join(SRC, file), "utf8"), file).toMatch(/\bupdateWorkflowConfig\(/);
 	});
 });

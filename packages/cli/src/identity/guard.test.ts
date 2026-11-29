@@ -25,7 +25,8 @@ describe("guard — GAP 2 identity helpers", () => {
 			"workflow.transition.force": "local",
 			"workflow.activate": "local",
 			"gate.decision": "signed",
-			"workflow.publish": "local",
+			// ITEM-69 AC11: publishing decides the policy, so it is signed.
+			"workflow.publish": "signed",
 			"workflow.rollback": "signed",
 		});
 	});

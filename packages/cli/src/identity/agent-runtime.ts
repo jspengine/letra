@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { getLetraDir } from "../workspace/resolver.js";
 import { resolveLocalIdentity } from "./service.js";
 
 /**
@@ -47,4 +50,21 @@ export function resolveCliActor(root: string, explicit?: string, env: AgentEnv =
 	const runtime = detectAgentRuntime(env);
 	if (runtime) return requested && !requested.startsWith("human") ? requested : `agent:${runtime}`;
 	return requested ?? resolveLocalIdentity(root).id;
+}
+
+/**
+ * ITEM-69: under `agent: on-request` an agent acts as the delegate of a human,
+ * recorded as `onBehalfOf`. On the CLI that human is the local identity, read
+ * only when it already exists (never created here); a human actor has none.
+ * The engine checks it is the local identity, but cannot prove the human
+ * asked: this guards against mistakes, not fraud.
+ */
+export function resolveCliOnBehalfOf(root: string, actor: string): string | undefined {
+	if (actor.startsWith("human:")) return undefined;
+	if (!existsSync(join(getLetraDir(root), "identity", "local.json"))) return undefined;
+	try {
+		return resolveLocalIdentity(root).id;
+	} catch {
+		return undefined;
+	}
 }

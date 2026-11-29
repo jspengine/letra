@@ -1,6 +1,12 @@
+import { normalizeStageZone } from "@letra/types";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { Workflow, writeWorkflow } from "../../commands/flow-init.js";
+import type {
+	UpdateWorkflowConfigResult,
+	Workflow,
+	WorkflowLocation,
+	updateWorkflowConfig,
+} from "../../commands/flow-init.js";
 import type { HarnessManifest } from "../../harness/types.js";
 import type { resolveActiveFlowFor } from "../../flow-definition/resolve.js";
 import { HttpBodyError, readJson, sendError, sendJson } from "../http.js";
@@ -19,11 +25,12 @@ import {
 	type WorkflowDefinitionContent,
 	getActiveWorkflowVersion,
 	listWorkflowDraftRevisions,
+	workflowPublicationDetails,
 } from "../../workflow-versions/service.js";
 import { signLocalOperation } from "../../identity/signing.js";
 
 export interface WorkflowRouteDependencies {
-	writeWorkflow: typeof writeWorkflow;
+	updateWorkflowConfig: typeof updateWorkflowConfig;
 	resolveActiveFlow: typeof resolveActiveFlowFor;
 	detectWorkspaceName: (root: string) => string | null;
 	loadHarness: (root: string) => HarnessManifest | null;
@@ -41,6 +48,16 @@ function sendBodyError(error: unknown, res: Parameters<typeof sendError>[0]): vo
 	if (error instanceof HttpBodyError) sendError(res, error.status, error.message);
 	else sendError(res, 400, (error as Error).message);
 }
+
+/** ITEM-79: a refusal decided on the workflow re-read under the lock (404, busy lock 409). */
+function sendConfigRefusal(
+	result: Extract<UpdateWorkflowConfigResult, { ok: false }>,
+	res: Parameters<typeof sendError>[0],
+): void {
+	sendError(res, result.status, result.error);
+}
+
+const WEB_UI_WRITE = { source: "web-ui", skipSitrep: true, quiet: true } as const;
 
 function normalizedPath(path: string): string {
 	return path.replace(/\\/g, "/");
@@ -130,7 +147,7 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 					sendJson(res, 200, updateWorkflowDraft(workspaceRoot, workflowId, { ...data, actor }));
 				}
 				else if (action === "validate" && method === "POST") sendJson(res, 200, validateWorkflowContent(getWorkflowDraft(workspaceRoot, workflowId).content));
-				else if (action === "publish" && method === "POST") { const data = await readJson<{ expectedRevision: number; reason: string }>(req); const actor = dependencies.resolveHumanActor?.(req); if (!actor) { sendError(res, 403, "HUMAN_CONFIRMATION_REQUIRED"); return true; } sendJson(res, 201, publishWorkflowDraft(workspaceRoot, workflowId, { ...data, actor })); dependencies.broadcast(); }
+				else if (action === "publish" && method === "POST") { const data = await readJson<{ expectedRevision: number; reason: string }>(req); const actor = dependencies.resolveHumanActor?.(req); if (!actor) { sendError(res, 403, "HUMAN_CONFIRMATION_REQUIRED"); return true; } const proof = signLocalOperation(workspaceRoot, actor, "workflow.publish", workflowPublicationDetails(getWorkflowDraft(workspaceRoot, workflowId).content, data.reason)); sendJson(res, 201, publishWorkflowDraft(workspaceRoot, workflowId, { expectedRevision: data.expectedRevision, reason: data.reason, actor, proof })); dependencies.broadcast(); }
 				else if (action === "rollback" && method === "POST") { const data = await readJson<{ versionNumber: number; reason: string }>(req); const actor = dependencies.resolveHumanActor?.(req); if (!actor) { sendError(res, 403, "HUMAN_CONFIRMATION_REQUIRED"); return true; } const proof = signLocalOperation(workspaceRoot, actor, "workflow.rollback", { workflowId, versionNumber: data.versionNumber, reason: data.reason }); sendJson(res, 201, rollbackWorkflowVersion(workspaceRoot, workflowId, { ...data, actor, proof })); dependencies.broadcast(); }
 				else return false;
 			} catch (error) {
@@ -164,56 +181,72 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 						zone?: Workflow["stages"][number]["zone"];
 					}>;
 				}>(req);
-				let next: Workflow;
-				if (data.stages) {
-					next = {
-						version: "1.0",
-						name:
-							data.name ??
-							dependencies.detectWorkspaceName(workspaceRoot) ??
-							"Personalizado",
-						language: workflow?.language,
-						createdAt: workflow?.createdAt ?? new Date().toISOString(),
-						updatedAt: new Date().toISOString(),
-						stages: data.stages.map((stage, order) => ({ ...stage, order })),
-						items: workflow?.items ?? [],
-						specLinks: workflow?.specLinks,
-						tools: data.tools ?? workflow?.tools ?? [],
-					};
-				} else {
-					next = dependencies.createFromTemplate(
-						workspaceRoot,
-						data.template,
-						{ name: data.name, tools: data.tools },
-						dependencies.loadHarness(workspaceRoot),
-					);
-					if (workflow?.language) next.language = workflow.language;
-					// Preserve existing items across a template change: keep the stage if it still
-					// exists in the new template, otherwise relocate to the first "todo" stage.
-					const nextStages = next.stages ?? [];
-					const fallbackStage =
-						nextStages.find((s) => s.zone === "todo")?.id ??
-						nextStages[0]?.id ??
-						"backlog";
-					const stageIds = new Set(nextStages.map((s) => s.id));
-					next.items = (workflow?.items ?? []).map((item) =>
-						stageIds.has(item.stage) ? item : { ...item, stage: fallbackStage },
-					);
-					if (!next.locations || (next.locations?.length ?? 0) === 0)
-						next.locations = workflow?.locations;
-					if (!next.specLinks || Object.keys(next.specLinks).length === 0)
-						next.specLinks = workflow?.specLinks;
-					if (!next.tools || (next.tools?.length ?? 0) === 0)
-						next.tools = workflow?.tools ?? [];
-				}
-				dependencies.writeWorkflow(workspaceRoot, {
-					workflow: next,
-					source: "web-ui",
-					skipSitrep: true,
-					quiet: true,
+				// ITEM-79: only stages, template, name and tools come from the new
+				// workflow; items, specLinks and locations come from the workflow
+				// re-read under the lock. (Replacing stages here bypasses the
+				// version of ITEM-11 AC6; that is its own item.)
+				const custom = data.stages
+					? {
+							name: data.name ?? dependencies.detectWorkspaceName(workspaceRoot) ?? "Personalizado",
+							stages: data.stages.map((stage, order) => ({ ...stage, order })),
+							tools: data.tools,
+							template: undefined,
+						}
+					: null;
+				const fromTemplate = custom
+					? null
+					: dependencies.createFromTemplate(
+							workspaceRoot,
+							data.template,
+							{ name: data.name, tools: data.tools },
+							dependencies.loadHarness(workspaceRoot),
+						);
+				const written = await dependencies.updateWorkflowConfig(workspaceRoot, {
+					...WEB_UI_WRITE,
+					// The setup wizard creates the first workflow through this route.
+					whenMissing: () =>
+						fromTemplate ?? {
+							version: "1.0",
+							name: custom?.name ?? "Personalizado",
+							createdAt: new Date().toISOString(),
+							updatedAt: new Date().toISOString(),
+							stages: [],
+							items: [],
+							tools: [],
+						},
+					mutate: (current) => {
+						if (custom) {
+							current.name = custom.name;
+							current.stages = custom.stages;
+							if (custom.tools) current.tools = custom.tools;
+							current.template = undefined;
+							return;
+						}
+						if (!fromTemplate) return;
+						const nextStages = fromTemplate.stages ?? [];
+						current.name = fromTemplate.name;
+						current.stages = nextStages;
+						current.template = fromTemplate.template;
+						if (fromTemplate.tools && fromTemplate.tools.length > 0) current.tools = fromTemplate.tools;
+						current.tools ??= [];
+						// Keep each item's stage if it still exists in the new template,
+						// otherwise relocate it to the first preparation stage.
+						const fallbackStage =
+							nextStages.find((s) => normalizeStageZone(s.zone) === "preparation")?.id ??
+							nextStages[0]?.id ??
+							"backlog";
+						const stageIds = new Set(nextStages.map((s) => s.id));
+						current.items = current.items.map((item) =>
+							stageIds.has(item.stage) ? item : { ...item, stage: fallbackStage },
+						);
+					},
 				});
+				if (!written.ok) {
+					sendConfigRefusal(written, res);
+					return true;
+				}
 				dependencies.broadcast();
-				sendJson(res, 200, next);
+				sendJson(res, 200, written.workflow);
 			} catch (error) {
 				sendBodyError(error, res);
 			}
@@ -223,10 +256,6 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 			try {
 				const data =
 					await readJson<Partial<Pick<Workflow, "stages" | "name" | "description">>>(req);
-				if (!workflow) {
-					sendError(res, 404, "No workflow");
-					return true;
-				}
 				// ITEM-11 AC6: stages change only through a workflow version (draft
 				// and publish), where the policy lives; replacing them here bypassed it.
 				if (data.stages !== undefined) {
@@ -237,17 +266,19 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 					});
 					return true;
 				}
-				if (data.name !== undefined) workflow.name = data.name;
-				if (data.description !== undefined) workflow.description = data.description;
-				workflow.updatedAt = new Date().toISOString();
-				dependencies.writeWorkflow(workspaceRoot, {
-					workflow,
-					source: "web-ui",
-					skipSitrep: true,
-					quiet: true,
+				const written = await dependencies.updateWorkflowConfig(workspaceRoot, {
+					...WEB_UI_WRITE,
+					mutate: (current) => {
+						if (data.name !== undefined) current.name = data.name;
+						if (data.description !== undefined) current.description = data.description;
+					},
 				});
+				if (!written.ok) {
+					sendConfigRefusal(written, res);
+					return true;
+				}
 				dependencies.broadcast();
-				sendJson(res, 200, workflow);
+				sendJson(res, 200, written.workflow);
 			} catch (error) {
 				sendBodyError(error, res);
 			}
@@ -278,20 +309,18 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 		if (path === "/api/workflow/adapters" && method === "PATCH") {
 			try {
 				const data = await readJson<{ tools: string[] }>(req);
-				if (!workflow) {
-					sendError(res, 404, "No workflow");
+				const written = await dependencies.updateWorkflowConfig(workspaceRoot, {
+					...WEB_UI_WRITE,
+					mutate: (current) => {
+						current.tools = data.tools;
+					},
+				});
+				if (!written.ok) {
+					sendConfigRefusal(written, res);
 					return true;
 				}
-				workflow.tools = data.tools;
-				workflow.updatedAt = new Date().toISOString();
-				dependencies.writeWorkflow(workspaceRoot, {
-					workflow,
-					source: "web-ui",
-					skipSitrep: true,
-					quiet: true,
-				});
 				dependencies.broadcast();
-				sendJson(res, 200, { tools: workflow.tools });
+				sendJson(res, 200, { tools: written.workflow.tools });
 			} catch (error) {
 				sendBodyError(error, res);
 			}
@@ -311,11 +340,6 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 						adapters?: string[];
 					}>;
 				}>(req);
-				if (!workflow) {
-					sendError(res, 404, "No workflow");
-					return true;
-				}
-				if (!workflow.locations) workflow.locations = [];
 				const inputs =
 					Array.isArray(data.locations) && data.locations.length > 0
 						? data.locations
@@ -330,37 +354,45 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 								]
 							: [];
 				if (inputs.length === 0) throw new Error("Informe ao menos uma pasta de projeto.");
-				const added = inputs.map((input, index) => {
+				// Input checked before the lock; the entries are matched by id (or
+				// path) on the workflow re-read under it (ITEM-79).
+				const requested: WorkflowLocation[] = inputs.map((input, index) => {
 					const projectPath = normalizedPath(assertProjectDirectory(input.path));
-					const location = {
+					return {
 						id: input.id || stableLocationId(projectPath),
 						path: projectPath,
 						label: input.label || labelFromPath(projectPath, `Projeto ${index + 1}`),
 						adapters: Array.isArray(input.adapters) ? [...new Set(input.adapters)] : [],
 					};
-					const existing = workflow.locations?.find(
-						(candidate) =>
-							candidate.id === location.id ||
-							normalizedPath(candidate.path) === location.path,
-					);
-					if (existing) {
-						existing.path = location.path;
-						existing.label = location.label;
-						existing.adapters = location.adapters;
-						writeLocationLink(existing.path, workspaceDir);
-						return existing;
-					}
-					workflow.locations?.push(location);
-					writeLocationLink(location.path, workspaceDir);
-					return location;
 				});
-				workflow.updatedAt = new Date().toISOString();
-				dependencies.writeWorkflow(workspaceRoot, {
-					workflow,
-					source: "web-ui",
-					skipSitrep: true,
-					quiet: true,
+				let added: WorkflowLocation[] = [];
+				const written = await dependencies.updateWorkflowConfig(workspaceRoot, {
+					...WEB_UI_WRITE,
+					mutate: (current) => {
+						current.locations ??= [];
+						const locations = current.locations;
+						added = requested.map((location) => {
+							const existing = locations.find(
+								(candidate) =>
+									candidate.id === location.id ||
+									normalizedPath(candidate.path) === location.path,
+							);
+							if (!existing) {
+								locations.push(location);
+								return location;
+							}
+							existing.path = location.path;
+							existing.label = location.label;
+							existing.adapters = location.adapters;
+							return existing;
+						});
+					},
 				});
+				if (!written.ok) {
+					sendConfigRefusal(written, res);
+					return true;
+				}
+				for (const location of added) writeLocationLink(location.path, workspaceDir);
 				dependencies.broadcast();
 				sendJson(res, 200, added.length === 1 ? added[0] : { locations: added });
 			} catch (error) {
@@ -372,30 +404,32 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 			try {
 				const locationId = path.split("/").pop();
 				const data = await readJson<{ label?: string; path?: string }>(req);
-				if (!workflow) {
-					sendError(res, 404, "No workflow");
+				const nextPath =
+					data.path !== undefined ? normalizedPath(assertProjectDirectory(data.path)) : undefined;
+				let updated: WorkflowLocation | undefined;
+				const written = await dependencies.updateWorkflowConfig(workspaceRoot, {
+					...WEB_UI_WRITE,
+					mutate: (current) => {
+						// ITEM-79 AC5: decided on the re-read state, so a location removed
+						// meanwhile is not recreated.
+						const location = current.locations?.find((l) => l.id === locationId);
+						if (!location) return { status: 404, error: "Location not found" };
+						if (data.label !== undefined) location.label = data.label;
+						if (nextPath !== undefined) location.path = nextPath;
+						updated = location;
+					},
+				});
+				if (!written.ok) {
+					sendConfigRefusal(written, res);
 					return true;
 				}
-				if (!workflow.locations) workflow.locations = [];
-				const location = workflow.locations.find((l) => l.id === locationId);
-				if (!location) {
+				if (!updated) {
 					sendError(res, 404, "Location not found");
 					return true;
 				}
-				if (data.label !== undefined) location.label = data.label;
-				if (data.path !== undefined) {
-					location.path = normalizedPath(assertProjectDirectory(data.path));
-					writeLocationLink(location.path, workspaceDir);
-				}
-				workflow.updatedAt = new Date().toISOString();
-				dependencies.writeWorkflow(workspaceRoot, {
-					workflow,
-					source: "web-ui",
-					skipSitrep: true,
-					quiet: true,
-				});
+				if (nextPath !== undefined) writeLocationLink(updated.path, workspaceDir);
 				dependencies.broadcast();
-				sendJson(res, 200, location);
+				sendJson(res, 200, updated);
 			} catch (error) {
 				sendBodyError(error, res);
 			}
@@ -404,27 +438,22 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 		if (path.startsWith("/api/workflow/locations/") && method === "DELETE") {
 			try {
 				const locationId = path.split("/").pop();
-				if (!workflow) {
-					sendError(res, 404, "No workflow");
+				let removed: WorkflowLocation | undefined;
+				const written = await dependencies.updateWorkflowConfig(workspaceRoot, {
+					...WEB_UI_WRITE,
+					mutate: (current) => {
+						const index = current.locations?.findIndex((l) => l.id === locationId) ?? -1;
+						if (!current.locations || index === -1) return { status: 404, error: "Location not found" };
+						[removed] = current.locations.splice(index, 1);
+					},
+				});
+				if (!written.ok) {
+					sendConfigRefusal(written, res);
 					return true;
 				}
-				if (!workflow.locations) workflow.locations = [];
-				const index = workflow.locations.findIndex((l) => l.id === locationId);
-				if (index === -1) {
-					sendError(res, 404, "Location not found");
-					return true;
-				}
-				const [removed] = workflow.locations.splice(index, 1);
 				const linkRemoved = removed
 					? removeLocationLinkIfOwned(removed.path, workspaceDir)
 					: false;
-				workflow.updatedAt = new Date().toISOString();
-				dependencies.writeWorkflow(workspaceRoot, {
-					workflow,
-					source: "web-ui",
-					skipSitrep: true,
-					quiet: true,
-				});
 				dependencies.broadcast();
 				sendJson(res, 200, { ok: true, linkRemoved });
 			} catch (error) {

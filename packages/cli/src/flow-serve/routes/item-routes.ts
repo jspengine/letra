@@ -32,6 +32,11 @@ import {
 } from "../../domain-operations/service.js";
 import { resolveLocalIdentity } from "../../identity/service.js";
 import { signLocalOperation } from "../../identity/signing.js";
+import {
+  itemActionPresenceDetails,
+  PRESENCE_OPERATIONS,
+  transitionPresenceDetails,
+} from "../../workflow-policy/policy.js";
 import type { HumanSessionGateway } from "../human-session.js";
 
 export interface ItemRouteDependencies {
@@ -142,6 +147,24 @@ function sendBodyError(
   sendError(res, 400, (error as Error).message);
 }
 
+/**
+ * ITEM-69: the board's human session is the presence a policy may require;
+ * it signs each item operation. Signing never fails the request: without a
+ * proof the domain decides, refusing only where the workflow requires presence.
+ */
+function sessionPresenceProof(
+  workspaceRoot: string,
+  actor: string,
+  operation: string,
+  details: unknown,
+): ReturnType<typeof signLocalOperation> | undefined {
+  try {
+    return signLocalOperation(workspaceRoot, actor, operation, details);
+  } catch {
+    return undefined;
+  }
+}
+
 export function createItemRoutes(
   dependencies: ItemRouteDependencies,
 ): RouteHandler {
@@ -222,6 +245,29 @@ export function createItemRoutes(
         )?.claimedBy;
         const passageReason =
           data.reason?.trim() || "Passagem solicitada pela UI.";
+        const passageRevision =
+          data.expectedRevision ??
+          directionForRunAwareOperation(workspaceRoot, {
+            itemId,
+            runId: data.runId,
+            executorId: data.executorId,
+          }).revision;
+        // ITEM-69: the board's human session is the presence; it signs the
+        // edge in case the workflow declares `presence: required` there, and
+        // names the human the role acted for.
+        const passageProof = sessionPresenceProof(
+          workspaceRoot,
+          sessionActor!,
+          PRESENCE_OPERATIONS.transition,
+          transitionPresenceDetails({
+            itemId,
+            from:
+              workflow?.items.find((candidate) => candidate.id === itemId)
+                ?.stage ?? "",
+            to: data.targetStageId,
+            expectedRevision: passageRevision,
+          }),
+        );
         const operation = await dependencies.requestPassageOperation(
           workspaceRoot,
           {
@@ -233,13 +279,11 @@ export function createItemRoutes(
             summary: data.summary,
             evidence: data.evidence ?? [],
             actor: claimHolder ?? sessionActor!,
-            expectedRevision:
-              data.expectedRevision ??
-              directionForRunAwareOperation(workspaceRoot, {
-                itemId,
-                runId: data.runId,
-                executorId: data.executorId,
-              }).revision,
+            ...(claimHolder && claimHolder !== sessionActor
+              ? { onBehalfOf: sessionActor! }
+              : {}),
+            proof: passageProof,
+            expectedRevision: passageRevision,
             reason:
               claimHolder && claimHolder !== sessionActor
                 ? `${passageReason} (solicitada por ${sessionActor})`
@@ -286,6 +330,9 @@ export function createItemRoutes(
           sendError(res, 503, "Canonical item creation operation unavailable");
           return true;
         }
+        const createRevision =
+          data.expectedRevision ??
+          directionForOperation(workspaceRoot, {}).revision;
         const operation = await dependencies.createItemOperation(
           workspaceRoot,
           {
@@ -293,9 +340,18 @@ export function createItemRoutes(
             description: data.description.trim(),
             ...(data.stage ? { stage: data.stage } : {}),
             actor: sessionActor!,
-            expectedRevision:
-              data.expectedRevision ??
-              directionForOperation(workspaceRoot, {}).revision,
+            // ITEM-69: the human session signs the presence the workflow may declare.
+            proof: sessionPresenceProof(
+              workspaceRoot,
+              sessionActor!,
+              PRESENCE_OPERATIONS.create,
+              itemActionPresenceDetails({
+                itemId: data.id ?? null,
+                stage: data.stage ?? null,
+                expectedRevision: createRevision,
+              }),
+            ),
+            expectedRevision: createRevision,
             reason: data.reason?.trim() || "Item criado pela UI.",
             idempotencyKey: data.idempotencyKey,
           },
@@ -415,16 +471,26 @@ export function createItemRoutes(
       }
       try {
         const data = await readJson<ActivateWorkBody>(req);
+        // The revision activateWorkOperation compares (ITEM-39).
+        const activateRevision =
+          data.expectedRevision ??
+          directionForOperation(workspaceRoot, { itemId: activateItemId })
+            .revision;
         const operation = await dependencies.activateWorkOperation(
           workspaceRoot,
           {
             itemId: activateItemId,
             actor: sessionActor!,
-            // The revision activateWorkOperation compares (ITEM-39).
-            expectedRevision:
-              data.expectedRevision ??
-              directionForOperation(workspaceRoot, { itemId: activateItemId })
-                .revision,
+            proof: sessionPresenceProof(
+              workspaceRoot,
+              sessionActor!,
+              PRESENCE_OPERATIONS.activate,
+              itemActionPresenceDetails({
+                itemId: activateItemId,
+                expectedRevision: activateRevision,
+              }),
+            ),
+            expectedRevision: activateRevision,
             reason:
               data.reason?.trim() || "Item priorizado para início do fluxo.",
           },
@@ -531,6 +597,9 @@ export function createItemRoutes(
           sendError(res, 503, "Canonical item update operation unavailable");
           return true;
         }
+        const updateRevision =
+          data.expectedRevision ??
+          directionForOperation(workspaceRoot, { itemId: itemId }).revision;
         const operation = await dependencies.updateItemOperation(
           workspaceRoot,
           {
@@ -538,9 +607,16 @@ export function createItemRoutes(
             description: data.description,
             tasks: data.tasks,
             actor: sessionActor!,
-            expectedRevision:
-              data.expectedRevision ??
-              directionForOperation(workspaceRoot, { itemId: itemId }).revision,
+            proof: sessionPresenceProof(
+              workspaceRoot,
+              sessionActor!,
+              PRESENCE_OPERATIONS.update,
+              itemActionPresenceDetails({
+                itemId,
+                expectedRevision: updateRevision,
+              }),
+            ),
+            expectedRevision: updateRevision,
             reason: "Alteração de item solicitada pela UI.",
             idempotencyKey: data.idempotencyKey,
           },
@@ -571,12 +647,19 @@ export function createItemRoutes(
       } catch {
         /* empty body uses current revision */
       }
+      const deleteRevision =
+        data.expectedRevision ??
+        directionForOperation(workspaceRoot, { itemId: itemId }).revision;
       const operation = await dependencies.deleteItemOperation(workspaceRoot, {
         itemId,
         actor: sessionActor!,
-        expectedRevision:
-          data.expectedRevision ??
-          directionForOperation(workspaceRoot, { itemId: itemId }).revision,
+        proof: sessionPresenceProof(
+          workspaceRoot,
+          sessionActor!,
+          PRESENCE_OPERATIONS.delete,
+          itemActionPresenceDetails({ itemId, expectedRevision: deleteRevision }),
+        ),
+        expectedRevision: deleteRevision,
         reason: "Remoção de item solicitada pela UI.",
         idempotencyKey: data.idempotencyKey,
       });

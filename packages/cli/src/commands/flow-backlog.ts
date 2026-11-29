@@ -2,8 +2,10 @@ import { resolve } from "node:path";
 import chalk from "chalk";
 import { type Workflow, loadWorkflow } from "./flow-init.js";
 import { resolveDirection } from "../agent-direction/service.js";
-import { createItemOperation } from "../domain-operations/service.js";
-import { resolveCliActor } from "../identity/agent-runtime.js";
+import { createItemOperation, effectiveItemActionPolicy } from "../domain-operations/service.js";
+import { resolveCliActor, resolveCliOnBehalfOf } from "../identity/agent-runtime.js";
+import { presenceProofFor } from "../identity/policy-presence.js";
+import { itemActionPresenceDetails, PRESENCE_OPERATIONS } from "../workflow-policy/policy.js";
 
 function workflowExists(root: string): Workflow | null {
 	return loadWorkflow(root);
@@ -27,13 +29,20 @@ export async function backlogAdd(root: string, description: string, spec?: strin
 	}
 
 	const direction = resolveDirection(root);
+	// ITEM-69: the workflow's `create` policy decides; the CLI asks the person
+	// to confirm only where it declares `presence: required`.
+	const actor = resolveCliActor(root);
+	const onBehalfOf = resolveCliOnBehalfOf(root, actor);
+	const proof = await presenceProofFor(root, { actor, onBehalfOf }, effectiveItemActionPolicy(root, { action: "create" }), PRESENCE_OPERATIONS.create, itemActionPresenceDetails({ itemId: requestedId ?? null, stage: null, expectedRevision: direction.revision }), { summary: `Criar o item "${description}".`, expected: "criar" });
 	const operation = await createItemOperation(root, {
 		id: requestedId,
 		description,
 		spec,
 		expectedRevision: direction.revision,
 		reason: "Criação de item pelo backlog da CLI.",
-		actor: resolveCliActor(root),
+		actor,
+		onBehalfOf,
+		proof,
 	});
 	if (operation.outcome !== "accepted") {
 		console.log(chalk.red(`  ${operation.reasonCode}: ${operation.reason}`));

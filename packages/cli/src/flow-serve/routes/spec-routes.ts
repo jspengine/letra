@@ -1,4 +1,4 @@
-import type { writeWorkflow } from "../../commands/flow-init.js";
+import type { UpdateWorkflowConfigResult, updateWorkflowConfig } from "../../commands/flow-init.js";
 import type { clearSpec, loadResolvedSpecs, validateSpec, writeSpec } from "../specs.js";
 import { HttpBodyError, readJson, sendError, sendJson } from "../http.js";
 import type { RouteHandler } from "../router.js";
@@ -9,7 +9,7 @@ export interface SpecRouteDependencies {
 	writeSpec: typeof writeSpec;
 	clearSpec: typeof clearSpec;
 	validateSpec: typeof validateSpec;
-	writeWorkflow: typeof writeWorkflow;
+	updateWorkflowConfig: typeof updateWorkflowConfig;
 	broadcast: () => void;
 }
 
@@ -28,6 +28,19 @@ function sendBodyError(error: unknown, res: Parameters<typeof sendError>[0]): vo
 		return;
 	}
 	sendError(res, 400, (error as Error).message);
+}
+
+/**
+ * ITEM-79: a spec link is written on the workflow re-read under the lock.
+ * Without a workflow there is nothing to link; the spec file still counts.
+ */
+function linkWritten(
+	result: UpdateWorkflowConfigResult,
+	res: Parameters<typeof sendError>[0],
+): boolean {
+	if (result.ok || result.status === 404) return true;
+	sendError(res, result.status, result.error);
+	return false;
 }
 
 export function createSpecRoutes(dependencies: SpecRouteDependencies): RouteHandler {
@@ -57,18 +70,17 @@ export function createSpecRoutes(dependencies: SpecRouteDependencies): RouteHand
 					return true;
 				}
 				dependencies.writeSpec(workspaceDir, id, content);
-				if (workflow) {
-					workflow.specLinks ??= {};
-					workflow.specLinks[id] = { path: `specs/${id}/spec.md` };
-					workflow.updatedAt = new Date().toISOString();
-					dependencies.writeWorkflow(workspaceRoot, {
-						workflow,
-						source: "web-ui",
-						skipSitrep: true,
-						quiet: true,
-					});
-					dependencies.broadcast();
-				}
+				const linked = await dependencies.updateWorkflowConfig(workspaceRoot, {
+					source: "web-ui",
+					skipSitrep: true,
+					quiet: true,
+					mutate: (current) => {
+						current.specLinks ??= {};
+						current.specLinks[id] = { path: `specs/${id}/spec.md` };
+					},
+				});
+				if (!linkWritten(linked, res)) return true;
+				if (linked.ok) dependencies.broadcast();
 				sendJson(res, 200, { id, content });
 			} catch (error) {
 				sendBodyError(error, res);
@@ -89,19 +101,22 @@ export function createSpecRoutes(dependencies: SpecRouteDependencies): RouteHand
 				sendError(res, 400, "spec id required");
 				return true;
 			}
-			dependencies.clearSpec(workspaceDir, specId);
-			if (workflow?.specLinks) {
-				delete workflow.specLinks[specId];
-				workflow.updatedAt = new Date().toISOString();
-				dependencies.writeWorkflow(workspaceRoot, {
-					workflow,
+			try {
+				dependencies.clearSpec(workspaceDir, specId);
+				const unlinked = await dependencies.updateWorkflowConfig(workspaceRoot, {
 					source: "web-ui",
 					skipSitrep: true,
 					quiet: true,
+					mutate: (current) => {
+						if (current.specLinks) delete current.specLinks[specId];
+					},
 				});
-				dependencies.broadcast();
+				if (!linkWritten(unlinked, res)) return true;
+				if (unlinked.ok) dependencies.broadcast();
+				sendJson(res, 200, { deleted: specId });
+			} catch (error) {
+				sendBodyError(error, res);
 			}
-			sendJson(res, 200, { deleted: specId });
 			return true;
 		}
 
@@ -112,17 +127,10 @@ export function createSpecRoutes(dependencies: SpecRouteDependencies): RouteHand
 					sendError(res, 400, "content required");
 					return true;
 				}
+				// ITEM-79: the content lives in the spec file. Rewriting the whole
+				// workflow only to bump updatedAt could undo an item change.
 				dependencies.writeSpec(workspaceDir, specId, content);
-				if (workflow) {
-					workflow.updatedAt = new Date().toISOString();
-					dependencies.writeWorkflow(workspaceRoot, {
-						workflow,
-						source: "web-ui",
-						skipSitrep: true,
-						quiet: true,
-					});
-					dependencies.broadcast();
-				}
+				dependencies.broadcast();
 				sendJson(res, 200, { id: specId, content });
 			} catch (error) {
 				sendBodyError(error, res);

@@ -14,8 +14,9 @@ import type {
   AgentDirectionSnapshot,
   AgentRegistry,
   AgentRuntimeBinding,
+  ResolvedFlowStage,
   RunEntity,
-  StageActors,
+  StageActionName,
 } from "@letra/types";
 import type { Item, Workflow } from "../commands/flow-init.js";
 import {
@@ -74,7 +75,19 @@ import {
   OPERATION_REQUIRED_LEVELS,
   requireLocalHumanStrict,
 } from "../identity/guard.js";
-import type { SignedOperationProof } from "../identity/signing.js";
+import {
+  assertSignedOperation,
+  type SignedOperationProof,
+} from "../identity/signing.js";
+import {
+  effectivePolicy,
+  gateDecisionPolicy,
+  itemActionPresenceDetails,
+  PRESENCE_OPERATIONS,
+  stageActionPolicy,
+  transitionPresenceDetails,
+  type EffectivePolicy,
+} from "../workflow-policy/policy.js";
 import {
   invalidWorkspaceDiagnostic,
   type WorkspaceIntegrityDiagnostic,
@@ -252,6 +265,14 @@ interface OperationContext {
   reason: string;
   actor?: string;
   idempotencyKey?: string;
+  /**
+   * ITEM-69: the human an agent acts for under `agent: on-request`. The CLI
+   * fills it with the local identity; the MCP takes it as a parameter. The
+   * engine checks it is the local identity, but cannot prove the human asked.
+   */
+  onBehalfOf?: string;
+  /** Signed proof of human presence, required where the policy says `presence: required`. */
+  proof?: SignedOperationProof;
 }
 
 export interface CompleteAcInput extends OperationContext {
@@ -340,7 +361,6 @@ export interface HandoffInput extends OperationContext {
 export interface GateDecisionInput extends OperationContext {
   itemId: string;
   decision: "approve" | "request-changes" | "reject";
-  proof?: SignedOperationProof;
 }
 
 /** A reviewer sends an item back with explicit, durable acceptance criteria. */
@@ -721,34 +741,43 @@ async function createItemOperationLocked(
       input,
       subject,
     );
-  // Creating an item is entering its stage: only the stage's `actors` decide
-  // who may do it, for humans and agents alike (ADR D1–D3).
+  // Creating an item is entering its stage: the published version's policy
+  // for `create` in that stage decides, else the stage's `actors` (ADR D6).
   const targetStage = resolveActiveFlow(workspaceRoot).flow?.stages.find(
     (candidate) => candidate.id === stage,
   );
-  const refusal = stageActorRefusal(
+  // ADR D3: the `ready` queue is entered only by the commitment transition.
+  const commitment = commitmentRefusal(targetStage, false, "criação de item");
+  if (commitment)
+    return rejectedByPolicy(workspaceRoot, before, commitment, input, subject, {
+      nextCommand: "letra flow backlog list",
+    });
+  const createPolicy = stageActionPolicy(targetStage, "create");
+  const refusal = policyRefusal(
     workspaceRoot,
-    targetStage?.actors ?? "any",
-    input.actor,
-    "item.create",
+    createPolicy,
+    { actor: input.actor, onBehalfOf: input.onBehalfOf, proof: input.proof },
+    {
+      operation: PRESENCE_OPERATIONS.create,
+      details: itemActionPresenceDetails({
+        itemId: input.id ?? null,
+        stage: input.stage ?? null,
+        expectedRevision: input.expectedRevision,
+      }),
+    },
   );
   if (refusal)
-    return rejected(
+    return rejectedByPolicy(
       workspaceRoot,
       before,
-      refusal.reasonCode,
-      refusal.reason,
+      refusal,
       input,
       subject,
       // Retrying under the caller's own identity needs no human; the backlog
       // command resolves that identity itself (it only creates in the first stage).
-      refusal.reasonCode === "ACTOR_IDENTITY_MISMATCH"
-        ? {
-            humanRequired: false,
-            ...(stage === workflow.stages[0]?.id
-              ? { nextCommand: `letra flow backlog add ${shellArg(input.description.trim())}` }
-              : {}),
-          }
+      refusal.reasonCode === "ACTOR_IDENTITY_MISMATCH" &&
+        stage === workflow.stages[0]?.id
+        ? { nextCommand: `letra flow backlog add ${shellArg(input.description.trim())}` }
         : {},
     );
   const specId = input.spec?.trim() || undefined;
@@ -860,7 +889,11 @@ async function createItemOperationLocked(
     reason: input.reason,
     actor: input.actor,
     itemId: item.id,
-    details: { createdItemId: item.id, requestedSpec: specId ?? null },
+    details: {
+      createdItemId: item.id,
+      requestedSpec: specId ?? null,
+      ...delegationDetails(workspaceRoot, input, createPolicy),
+    },
   });
   return rememberIdempotent(workspaceRoot, input, {
     ...result(
@@ -1144,25 +1177,30 @@ async function updateItemOperationLocked(
   const currentStage = resolveActiveFlow(workspaceRoot).flow?.stages.find(
     (candidate) => candidate.id === item.stage,
   );
-  const refusal = stageActorRefusal(
+  const updatePolicy = stageActionPolicy(currentStage, "update");
+  const refusal = policyRefusal(
     workspaceRoot,
-    currentStage?.actors ?? "any",
-    input.actor,
-    "item.update",
+    updatePolicy,
+    { actor: input.actor, onBehalfOf: input.onBehalfOf, proof: input.proof },
+    {
+      operation: PRESENCE_OPERATIONS.update,
+      details: itemActionPresenceDetails({
+        itemId: item.id,
+        expectedRevision: input.expectedRevision,
+      }),
+    },
   );
   if (refusal)
-    return rejected(
+    return rejectedByPolicy(
       workspaceRoot,
       before,
-      refusal.reasonCode,
-      refusal.reason,
+      refusal,
       input,
       subject,
       // A forged human identity is fixed by the caller alone, retrying under
       // its own identity; a human-only stage keeps the default humanRequired.
       refusal.reasonCode === "ACTOR_IDENTITY_MISMATCH"
         ? {
-            humanRequired: false,
             nextCommand: `letra operation update-item ${shellArg(item.id)} --description ${shellArg(input.description?.trim() ?? item.description)} --expected-revision <revision> --reason <reason>`,
           }
         : {},
@@ -1196,6 +1234,7 @@ async function updateItemOperationLocked(
     reason: input.reason,
     actor: input.actor,
     itemId: item.id,
+    details: delegationDetails(workspaceRoot, input, updatePolicy),
   });
   return rememberIdempotent(
     workspaceRoot,
@@ -1220,26 +1259,15 @@ export async function deleteItemOperation(
   const subject = { itemId: input.itemId, operation: "delete_item" };
   const stale = checkRevision(workspaceRoot, before, input, subject);
   if (stale) return stale;
+  // writeWorkflow compares the workspace direction (the removed item is not
+  // primary); capture it now, together with the item revision just checked.
+  const workspaceRevision = resolveOperationDirection(workspaceRoot, {}).revision;
   if (!input.actor?.trim())
     return rejected(
       workspaceRoot,
       before,
       "ACTOR_REQUIRED",
       "Remoção de item exige identidade do actor.",
-      input,
-      subject,
-    );
-  const humanCheck = requireLocalHumanStrict(
-    workspaceRoot,
-    input.actor,
-    "item.delete",
-  );
-  if (humanCheck)
-    return rejected(
-      workspaceRoot,
-      before,
-      "HUMAN_ACTOR_REQUIRED",
-      humanCheck,
       input,
       subject,
     );
@@ -1256,6 +1284,26 @@ export async function deleteItemOperation(
       input,
       subject,
     );
+  // ITEM-69: removing is an action of the item's current stage, governed by
+  // the published version's `delete` policy (else the stage's `actors`).
+  const deletePolicy = stageActionPolicy(
+    resolvedStage(workspaceRoot, workflow.items[index]!.stage, input.itemId),
+    "delete",
+  );
+  const deleteRefusal = policyRefusal(
+    workspaceRoot,
+    deletePolicy,
+    { actor: input.actor, onBehalfOf: input.onBehalfOf, proof: input.proof },
+    {
+      operation: PRESENCE_OPERATIONS.delete,
+      details: itemActionPresenceDetails({
+        itemId: input.itemId,
+        expectedRevision: input.expectedRevision,
+      }),
+    },
+  );
+  if (deleteRefusal)
+    return rejectedByPolicy(workspaceRoot, before, deleteRefusal, input, subject);
   workflow.items.splice(index, 1);
   workflow.updatedAt = new Date().toISOString();
   const write = await writeWorkflow(workspaceRoot, {
@@ -1263,7 +1311,7 @@ export async function deleteItemOperation(
     source: "web-ui",
     skipSitrep: true,
     quiet: true,
-    expectedRevision: before.revision,
+    expectedRevision: workspaceRevision,
   });
   if (!write.ok)
     return rejected(
@@ -1283,6 +1331,7 @@ export async function deleteItemOperation(
     reason: input.reason,
     actor: input.actor,
     itemId: input.itemId,
+    details: delegationDetails(workspaceRoot, input, deletePolicy),
   });
   return rememberIdempotent(
     workspaceRoot,
@@ -1592,36 +1641,268 @@ const HUMAN_ONLY_REFUSALS = new Set([
   "SIGNED_OPERATION_REQUIRED",
   // The workflow reserves the stage for humans.
   "STAGE_HUMAN_ONLY",
+  // The workflow declares `presence: required` (ITEM-69).
+  "HUMAN_PRESENCE_REQUIRED",
 ]);
 
-/**
- * ADR workflow-como-fonte-unica-de-politica (D1–D3): who may act in a stage is
- * declared only by the stage's `actors`; the engine holds no rule of its own
- * about humans versus agents. Returns the refusal, or null when the actor may
- * act. A verified human is a `human:` actor matching the local identity.
- */
-function stageActorRefusal(
+/** A refusal decided by the workflow's policy, with its own `humanRequired`. */
+interface PolicyRefusal {
+  reasonCode: string;
+  reason: string;
+  humanRequired?: boolean;
+}
+
+/** A `human:` actor matching the local identity (the only verifiable human). */
+function isVerifiedLocalHuman(
   workspaceRoot: string,
-  actors: StageActors,
-  actor: string,
-  operation: string,
-): { reasonCode: string; reason: string } | null {
-  const humanCheck = requireLocalHumanStrict(workspaceRoot, actor, operation);
-  const isVerifiedHuman = humanCheck === null;
-  // Identity before permission: a claimed human identity must be proven, even
-  // where the stage would admit anyone, or the audit would record a human who
-  // never acted. The caller fixes it alone by retrying under its own identity.
+  actor: string | undefined,
+): boolean {
+  if (!actor?.startsWith("human:")) return false;
+  try {
+    assertOperationLevel(workspaceRoot, actor, "local");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * ITEM-69 (spec zonas-e-politica-por-acao; ADR fila-priorizada D6): who may
+ * act, as what kind of delegate and with what supervision is the effective
+ * policy the published workflow declares (action, transition or decision,
+ * else the stage's `actors`, else `any`). The engine holds no rule of its own
+ * about humans versus agents; it only interprets the policy.
+ *
+ * Order: identity before permission (a claimed human identity must be the
+ * local one), then actors, then the on-request delegation, then presence.
+ */
+function policyRefusal(
+  workspaceRoot: string,
+  policy: EffectivePolicy,
+  input: { actor: string; onBehalfOf?: string; proof?: SignedOperationProof },
+  presence: { operation: string; details: unknown },
+  options: { legacySignedRefusal?: boolean } = {},
+): PolicyRefusal | null {
+  const actor = input.actor.trim();
+  const isVerifiedHuman = isVerifiedLocalHuman(workspaceRoot, actor);
+  // A claimed human identity must be proven, even where the policy admits
+  // anyone, or the audit would record a human who never acted. The caller
+  // fixes it alone by retrying under its own identity.
   if (actor.startsWith("human:") && !isVerifiedHuman)
     return {
       reasonCode: "ACTOR_IDENTITY_MISMATCH",
       reason: `O actor "${actor}" alega uma identidade humana que não corresponde à identidade local; repita a operação com a sua própria identidade, sem --actor human:...`,
+      humanRequired: false,
     };
-  if (actors === "human-only" && !isVerifiedHuman)
+  const onBehalfOf = isVerifiedHuman
+    ? undefined
+    : input.onBehalfOf?.trim() || undefined;
+  if (onBehalfOf && !isVerifiedLocalHuman(workspaceRoot, onBehalfOf))
+    return {
+      reasonCode: "ACTOR_IDENTITY_MISMATCH",
+      reason: `O onBehalfOf "${onBehalfOf}" não é a identidade humana local; um agente só age a pedido do humano deste workspace.`,
+      humanRequired: false,
+    };
+  if (isVerifiedHuman && !policy.actors.includes("human"))
+    return {
+      reasonCode: "ACTOR_NOT_ALLOWED",
+      reason: `O workflow reserva esta ação a agentes (actors: [${policy.actors.join(", ")}]); o humano "${actor}" não pode executá-la.`,
+      humanRequired: false,
+    };
+  if (!isVerifiedHuman && !policy.actors.includes("agent"))
     return {
       reasonCode: "STAGE_HUMAN_ONLY",
-      reason: `O workflow reserva este estágio para humanos (actors: human-only); o actor "${actor}" não pode atuar nele.`,
+      reason: `O workflow reserva esta ação a humanos (actors: [${policy.actors.join(", ")}]); o actor "${actor}" não pode executá-la.`,
     };
+  if (!isVerifiedHuman && policy.agent === "on-request" && !onBehalfOf)
+    return {
+      reasonCode: "ON_BEHALF_OF_REQUIRED",
+      reason:
+        "O workflow só admite esta ação de agente a pedido de um humano (agent: on-request); informe onBehalfOf com a identidade humana local. O pedido fica registrado na auditoria, mas o motor não o prova.",
+      humanRequired: false,
+    };
+  if (policy.presence === "required") {
+    const signer = isVerifiedHuman ? actor : onBehalfOf;
+    try {
+      if (!signer) throw new Error("SIGNED_OPERATION_REQUIRED");
+      assertSignedOperation(
+        workspaceRoot,
+        signer,
+        presence.operation,
+        presence.details,
+        input.proof,
+      );
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      // ITEM-10: a human gate decision without a declared presence keeps the
+      // refusal code its callers already know.
+      return options.legacySignedRefusal && !policy.presenceDeclared
+        ? {
+            reasonCode: "SIGNED_OPERATION_REQUIRED",
+            reason: cause,
+            humanRequired: true,
+          }
+        : {
+            reasonCode: "HUMAN_PRESENCE_REQUIRED",
+            reason: `O workflow exige a presença humana nesta ação (presence: required); falta a prova assinada pelo humano (${cause}). Pelo CLI ele confirma num terminal interativo, fora de agentes; pelo board, a sessão humana assina.`,
+            humanRequired: true,
+          };
+    }
+  }
   return null;
+}
+
+/** The resolved stage the published version declares for `stageId`. */
+function resolvedStage(
+  workspaceRoot: string,
+  stageId: string,
+  itemId?: string,
+): ResolvedFlowStage | undefined {
+  return resolveActiveFlow(
+    workspaceRoot,
+    itemId ? { itemId } : undefined,
+  ).flow?.stages.find((candidate) => candidate.id === stageId);
+}
+
+/**
+ * Effective policy of a stage action, for surfaces that must know before
+ * calling whether to ask the human to sign (CLI): only where the workflow
+ * declares `presence: required` the person is interrupted.
+ */
+export function effectiveItemActionPolicy(
+  root: string,
+  input: { action: StageActionName; itemId?: string; stageId?: string },
+): EffectivePolicy {
+  const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
+  const workflow = loadWorkflow(workspaceRoot);
+  const stageId =
+    input.stageId ??
+    (input.itemId
+      ? workflow?.items.find((item) => item.id === input.itemId)?.stage
+      : workflow?.stages[0]?.id);
+  if (!stageId) return effectivePolicy(undefined, undefined);
+  return stageActionPolicy(
+    resolvedStage(workspaceRoot, stageId, input.itemId),
+    input.action,
+  );
+}
+
+/**
+ * A transition is governed by the policy declared on its edge. An edge
+ * without `policy` keeps today's behaviour (AC10): the passage rules decide.
+ */
+function declaredTransitionPolicy(
+  source: ResolvedFlowStage | undefined,
+  targetStageId: string,
+): EffectivePolicy | null {
+  const edge = source?.transitions?.find(
+    (transition) => transition.target === targetStageId,
+  );
+  return edge?.policy ? effectivePolicy(edge.policy, source?.actors) : null;
+}
+
+/** Effective policy of the declared edge `item stage → target`, or null when it declares none. */
+export function effectiveTransitionPolicy(
+  root: string,
+  input: { itemId: string; targetStageId: string },
+): EffectivePolicy | null {
+  const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
+  const item = loadWorkflow(workspaceRoot)?.items.find(
+    (candidate) => candidate.id === input.itemId,
+  );
+  if (!item) return null;
+  return declaredTransitionPolicy(
+    resolvedStage(workspaceRoot, item.stage, item.id),
+    input.targetStageId,
+  );
+}
+
+/**
+ * Policy of a human gate decision (ADR D6 as confirmed on 29/11): the one
+ * declared on the decision, with the stage's `actors` as fallback; a `type:
+ * human` gate means `presence: required` unless declared. An undeclared
+ * decision keeps the ITEM-10 rule: only the signature, which an agent cannot
+ * give, so the decision stays human.
+ */
+function gateDecisionPolicyOf(
+  stage: ResolvedFlowStage | undefined,
+  decision: "approve" | "request-changes" | "reject",
+): EffectivePolicy {
+  const gate = stage?.gate;
+  const declared =
+    gate?.type === "human" && gate.blocking
+      ? gate.decisionRules?.[decision]?.policy
+      : undefined;
+  return gate && declared
+    ? gateDecisionPolicy(stage, gate, decision)
+    : effectivePolicy(undefined, undefined, "required");
+}
+
+export function effectiveGateDecisionPolicy(
+  root: string,
+  input: { itemId: string; decision: "approve" | "request-changes" | "reject" },
+): EffectivePolicy {
+  const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
+  const item = loadWorkflow(workspaceRoot)?.items.find(
+    (candidate) => candidate.id === input.itemId,
+  );
+  const stage = item
+    ? resolveActiveFlow(workspaceRoot, {
+        itemId: item.id,
+        workflowVersionId: item.workflowVersionId,
+      }).flow?.stages.find((candidate) => candidate.id === item.stage)
+    : undefined;
+  return gateDecisionPolicyOf(stage, input.decision);
+}
+
+/** ADR fila-priorizada D3: only the commitment transition enters a `ready` stage. */
+function commitmentRefusal(
+  target: Pick<ResolvedFlowStage, "id" | "zone"> | undefined,
+  commitment: boolean | undefined,
+  how: string,
+): PolicyRefusal | null {
+  if (target?.zone !== "ready" || commitment === true) return null;
+  return {
+    reasonCode: "COMMITMENT_TRANSITION_REQUIRED",
+    reason: `O estágio "${target.id}" é a fila ready: um item só entra nele pela transição ou decisão de compromisso (commitment: true), não por ${how}.`,
+    humanRequired: true,
+  };
+}
+
+/**
+ * Audit fields of the delegation (AC9): under `agent: on-request` the entry
+ * keeps the agent as `actor` and names the human as `onBehalfOf`. An
+ * autonomous action records no human, and no agent action is ever recorded
+ * with a human actor.
+ */
+function delegationDetails(
+  workspaceRoot: string,
+  input: { actor?: string; onBehalfOf?: string },
+  policy: EffectivePolicy | null,
+): Record<string, unknown> {
+  const onBehalfOf = input.onBehalfOf?.trim();
+  return policy?.agent === "on-request" &&
+    onBehalfOf &&
+    !isVerifiedLocalHuman(workspaceRoot, input.actor)
+    ? { onBehalfOf, delegation: "on-request" }
+    : {};
+}
+
+/** Rejects with the policy's own code and `humanRequired`. */
+function rejectedByPolicy(
+  root: string,
+  direction: AgentDirectionSnapshot,
+  refusal: PolicyRefusal,
+  context: OperationContext,
+  subject: { itemId?: string; acId?: string; operation: string },
+  guidance: RefusalGuidance = {},
+): OperationResult {
+  return rejected(root, direction, refusal.reasonCode, refusal.reason, context, subject, {
+    ...(refusal.humanRequired === undefined
+      ? {}
+      : { humanRequired: refusal.humanRequired }),
+    ...guidance,
+  });
 }
 
 /**
@@ -1681,6 +1962,18 @@ function recoveryActionsFor(reasonCode: string): string[] {
     ],
     STAGE_HUMAN_ONLY: [
       "Peça ao humano que atue neste estágio, ou use um estágio que o workflow abre a agentes (actors: any).",
+    ],
+    ACTOR_NOT_ALLOWED: [
+      "O workflow não admite este tipo de actor nesta ação; quem pode agir está em actors da política declarada (ação, transição ou decisão).",
+    ],
+    HUMAN_PRESENCE_REQUIRED: [
+      "O humano repete a operação num terminal interativo, fora de agentes, confirmando o que faz, ou pelo board local; o MCP não assina.",
+    ],
+    ON_BEHALF_OF_REQUIRED: [
+      "Repita a operação informando onBehalfOf com a identidade humana local que pediu a ação (pelo CLI ela é preenchida sozinha).",
+    ],
+    COMMITMENT_TRANSITION_REQUIRED: [
+      "Um item só entra na fila ready pela transição ou decisão marcada com commitment: true (no padrão, a aprovação humana da spec).",
     ],
     ACTOR_IDENTITY_MISMATCH: [
       "Repita a operação com a sua própria identidade, sem informar uma identidade humana que não é a sua.",
@@ -3279,6 +3572,39 @@ export async function requestTransitionOperation(
       subject,
     );
   }
+  // ITEM-69 (ADR D3): not even an administrative force skips the commitment
+  // into `ready`; a declared edge policy governs the forced move as well.
+  const requestedEdge = sourceDefinition.transitions?.find(
+    (transition) => transition.target === target!.id,
+  );
+  const requestedEdgePolicy = declaredTransitionPolicy(sourceDefinition, target.id);
+  const transitionRefusal =
+    commitmentRefusal(
+      target,
+      requestedEdge?.commitment,
+      input.force ? "transição forçada sem commitment" : "transição sem commitment",
+    ) ??
+    (() => {
+      const edgePolicy = requestedEdgePolicy;
+      return edgePolicy
+        ? policyRefusal(
+            workspaceRoot,
+            edgePolicy,
+            { actor: input.actor!, onBehalfOf: input.onBehalfOf, proof: input.proof },
+            {
+              operation: PRESENCE_OPERATIONS.transition,
+              details: transitionPresenceDetails({
+                itemId: item.id,
+                from: sourceDefinition.id,
+                to: target!.id,
+                expectedRevision: input.expectedRevision,
+              }),
+            },
+          )
+        : null;
+    })();
+  if (transitionRefusal)
+    return rejectedByPolicy(workspaceRoot, before, transitionRefusal, input, subject);
   const repetitionVersionId = item.workflowVersionId ?? activeFlow!.workflowVersionId ?? "unversioned";
   const repetition = evaluateTransitionRepetition({
     stages: activeFlow!.stages,
@@ -3477,6 +3803,10 @@ export async function requestTransitionOperation(
       afterRevision: after.revision,
       administrativeOverride: input.force === true,
       pendingAcBypassed: input.force ? (before.pendingAC?.id ?? null) : null,
+      ...(sourceDefinition.transitions?.find((edge) => edge.target === target!.id)?.commitment === true
+        ? { commitment: true }
+        : {}),
+      ...delegationDetails(workspaceRoot, input, requestedEdgePolicy),
     },
   });
   return rememberIdempotent(
@@ -3649,6 +3979,39 @@ export function requestPassageOperation(
       input,
       subject,
     );
+  const enteredEdge = sameStageHandoff
+    ? undefined
+    : (source.transitions ?? []).find((edge) => edge.target === target.id);
+  const enteredEdgePolicy = sameStageHandoff
+    ? null
+    : declaredTransitionPolicy(source, target.id);
+  if (!sameStageHandoff) {
+    // ITEM-69: the `ready` queue is entered only by the commitment edge, and
+    // an edge that declares a policy is governed by it (ADR D3, D6).
+    const edgeRefusal =
+      commitmentRefusal(target, enteredEdge?.commitment, "passagem sem commitment") ??
+      (() => {
+        const edgePolicy = enteredEdgePolicy;
+        return edgePolicy
+          ? policyRefusal(
+              workspaceRoot,
+              edgePolicy,
+              { actor: input.actor, onBehalfOf: input.onBehalfOf, proof: input.proof },
+              {
+                operation: PRESENCE_OPERATIONS.transition,
+                details: transitionPresenceDetails({
+                  itemId: item.id,
+                  from: source.id,
+                  to: target.id,
+                  expectedRevision: input.expectedRevision,
+                }),
+              },
+            )
+          : null;
+      })();
+    if (edgeRefusal)
+      return rejectedByPolicy(workspaceRoot, before, edgeRefusal, input, subject);
+  }
   const passageOperation = activeFlow?.operations.handoff;
   if (
     passageOperation &&
@@ -4051,6 +4414,8 @@ export function requestPassageOperation(
       executorId: input.executorId,
       runId: nextRun?.id,
       transactionId,
+      ...(enteredEdge?.commitment === true ? { commitment: true } : {}),
+      ...delegationDetails(workspaceRoot, input, enteredEdgePolicy),
     },
   });
   const output = result(
@@ -4192,20 +4557,6 @@ export async function activateWorkOperation(
   const subject = { itemId: input.itemId, operation: "activate_work" };
   const stale = checkRevision(workspaceRoot, before, input, subject);
   if (stale) return stale;
-  const humanCheck = requireLocalHumanStrict(
-    workspaceRoot,
-    input.actor,
-    "workflow.activate",
-  );
-  if (humanCheck)
-    return rejected(
-      workspaceRoot,
-      before,
-      "HUMAN_ACTOR_REQUIRED",
-      humanCheck,
-      input,
-      subject,
-    );
   if (!input.actor?.trim())
     return rejected(
       workspaceRoot,
@@ -4220,8 +4571,8 @@ export async function activateWorkOperation(
   const item = workflow?.items.find(
     (candidate) => candidate.id === input.itemId,
   );
-  // AC1: every cause gets its own code; the fix is a human's (activation is
-  // human-only), so the suggested command is a diagnosis the agent may run.
+  // AC1: every cause gets its own code; the suggested command is a diagnosis
+  // the agent may run.
   const diagnose: RefusalGuidance = {
     nextCommand: "letra doctor",
     humanRequired: true,
@@ -4297,6 +4648,25 @@ export async function activateWorkOperation(
       subject,
       diagnose,
     );
+  // ITEM-69: activation is the `activate` action of the source stage (it is
+  // not a declared transition: the target is the first stage with a role).
+  const activatePolicy = stageActionPolicy(current, "activate");
+  const activationRefusal =
+    commitmentRefusal(initial, false, "ativação") ??
+    policyRefusal(
+      workspaceRoot,
+      activatePolicy,
+      { actor: input.actor, onBehalfOf: input.onBehalfOf, proof: input.proof },
+      {
+        operation: PRESENCE_OPERATIONS.activate,
+        details: itemActionPresenceDetails({
+          itemId: item.id,
+          expectedRevision: input.expectedRevision,
+        }),
+      },
+    );
+  if (activationRefusal)
+    return rejectedByPolicy(workspaceRoot, before, activationRefusal, input, subject);
   const actor = initial.roleIds[0];
   if (!actor)
     return rejected(
@@ -4312,8 +4682,14 @@ export async function activateWorkOperation(
   item.handoff = {
     from: input.actor,
     to: actor,
-    summary: `Ativação humana: ${input.reason}`,
-    evidence: ["activation:human-approved"],
+    summary: isVerifiedLocalHuman(workspaceRoot, input.actor)
+      ? `Ativação humana: ${input.reason}`
+      : `Ativação por ${input.actor}: ${input.reason}`,
+    evidence: [
+      isVerifiedLocalHuman(workspaceRoot, input.actor)
+        ? "activation:human-approved"
+        : "activation:workflow-policy",
+    ],
     timestamp: now.toISOString(),
     expiresAt: new Date(now.getTime() + 30 * 60_000).toISOString(),
   };
@@ -4360,6 +4736,7 @@ export async function activateWorkOperation(
       to: initial.id,
       handoffTo: actor,
       afterRevision: after.revision,
+      ...delegationDetails(workspaceRoot, input, activatePolicy),
     },
   });
   return rememberIdempotent(
@@ -4924,6 +5301,11 @@ export async function requestReworkOperation(
       subject,
     );
   }
+  // ITEM-69 (ADR D3): a rework never puts an item back in the `ready` queue;
+  // it waits for a new commitment.
+  const reworkCommitment = commitmentRefusal(reworkTargetStage, false, "retrabalho");
+  if (reworkCommitment)
+    return rejectedByPolicy(workspaceRoot, before, reworkCommitment, input, subject);
   const specPath = join(
     getLetraDir(workspaceRoot),
     "specs",
@@ -5056,32 +5438,35 @@ export async function decideGateOperation(
   });
   if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
-  try {
-    assertOperationLevel(
-      workspaceRoot,
-      input.actor ?? "",
-      OPERATION_REQUIRED_LEVELS["gate.decision"],
-      {
-        operation: "gate.decision",
-        details: {
-          itemId: input.itemId,
-          decision: input.decision,
-          expectedRevision: input.expectedRevision,
-          reason: input.reason,
-        },
-        proof: input.proof,
+  // ITEM-69 (ADR D6 as confirmed on 29/11): the code no longer fixes the
+  // signature of a gate decision; it interprets the decision's effective
+  // policy. A `type: human` gate without a declaration means `presence:
+  // required`, so the ITEM-10 signature still holds for published versions
+  // that declare nothing; `presence: none` declared removes it.
+  const decisionPolicy = effectiveGateDecisionPolicy(workspaceRoot, input);
+  const decisionRefusal = policyRefusal(
+    workspaceRoot,
+    decisionPolicy,
+    { actor: input.actor ?? "", onBehalfOf: input.onBehalfOf, proof: input.proof },
+    {
+      operation: "gate.decision",
+      details: {
+        itemId: input.itemId,
+        decision: input.decision,
+        expectedRevision: input.expectedRevision,
+        reason: input.reason,
       },
-    );
-  } catch (error) {
-    return rejected(
+    },
+    { legacySignedRefusal: true },
+  );
+  if (decisionRefusal)
+    return rejectedByPolicy(
       workspaceRoot,
       directionForOperation(workspaceRoot, input),
-      "SIGNED_OPERATION_REQUIRED",
-      error instanceof Error ? error.message : String(error),
+      decisionRefusal,
       input,
       { itemId: input.itemId, operation: "gate_decision" },
     );
-  }
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
   const before = directionForOperation(workspaceRoot, input);
@@ -5138,6 +5523,10 @@ export async function decideGateOperation(
       subject,
     );
   const targetStage = flow.stages.find((stage) => stage.id === targetStageId);
+  const decisionCommitment = gate.decisionRules?.[input.decision]?.commitment === true;
+  const commitment = commitmentRefusal(targetStage, decisionCommitment, `a decisão ${input.decision} sem commitment`);
+  if (commitment)
+    return rejectedByPolicy(workspaceRoot, before, commitment, input, subject);
   const targetActor = targetStage?.roles[0]?.id;
   const sourceStage = item.stage;
   item.stage = targetStageId;
@@ -5263,6 +5652,8 @@ export async function decideGateOperation(
       from: sourceStage,
       to: targetStageId,
       runId: nextRun?.id,
+      ...(decisionCommitment ? { commitment: true } : {}),
+      ...delegationDetails(workspaceRoot, input, decisionPolicy),
     },
   });
   const sha = (value: string) =>

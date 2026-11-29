@@ -230,9 +230,9 @@ export default function flowCommand() {
 			.requiredOption("--revision <revision>", "Expected revision number")
 			.requiredOption("--reason <reason>", "Publication reason")
 			.description("Publish current draft as new version")
-			.action((id: string, options: { actor: string; revision: string; reason: string }) => {
+			.action(async (id: string, options: { actor: string; revision: string; reason: string }) => {
 				const actor = resolveCliActor(resolve(process.cwd()), options.actor);
-				workflowPublishCommand(resolve(process.cwd()), id, actor, Number(options.revision), options.reason);
+				await workflowPublishCommand(resolve(process.cwd()), id, actor, Number(options.revision), options.reason);
 			});
 
 		workflow
@@ -241,9 +241,16 @@ export default function flowCommand() {
 			.description("Publish version 1 of the workspace template when no workflow is versioned yet (ITEM-35)")
 			.action(async (options: { actor?: string }) => {
 				const root = resolve(process.cwd());
-				const { publishInitialWorkflowVersion } = await import("../workflow-versions/bootstrap.js");
+				const { prepareInitialWorkflowVersion, publishInitialWorkflowVersion } = await import("../workflow-versions/bootstrap.js");
+				const { signWithHumanPresence } = await import("../identity/presence.js");
 				try {
-					const result = publishInitialWorkflowVersion(root, resolveCliActor(root, options.actor));
+					const actor = resolveCliActor(root, options.actor);
+					// Publishing is signed (ITEM-69 AC11): the person confirms at the terminal.
+					const prepared = prepareInitialWorkflowVersion(root);
+					const proof = prepared.status === "ready" && actor.startsWith("human:")
+						? (await signWithHumanPresence(root, actor, "workflow.publish", prepared.details, { summary: "Publicar a versão 1 do workflow a partir do template.", expected: "publicar" })).proof
+						: undefined;
+					const result = publishInitialWorkflowVersion(root, actor, proof);
 					if (result.status === "published") {
 						console.log(chalk.green(`✓ Versão ${result.version.number} publicada a partir do template (${result.version.workflowId})`));
 						return;

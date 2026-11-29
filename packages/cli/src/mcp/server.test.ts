@@ -8,6 +8,8 @@ import { AGENT_PROFILE_TOOLS, HUMAN_BOUND_TOOLS, createLetraMcpServer } from "./
 import { loadSessionLog } from "../session-log.js";
 import { resolveAgentDirection } from "../agent-direction/service.js";
 import { resolveLocalIdentity } from "../identity/service.js";
+import { listWorkflowVersions } from "../workflow-versions/service.js";
+import { publishSigned } from "../test/publish-signed.js";
 
 const roots: string[] = [];
 
@@ -165,7 +167,13 @@ describe("Letra MCP read-only server", () => {
 			const forged = await client.callTool({ name: "workflow_publish", arguments: { workflowId, expectedRevision: 2, reason: "Release" } });
 			expect(forged.isError).toBe(true);
 			boundActor = actor;
-			const published = toolJson(await client.callTool({ name: "workflow_publish", arguments: { workflowId, expectedRevision: 2, reason: "Release" } }));
+			// ITEM-69 AC11: publishing is signed and the MCP never signs, even for
+			// a bound human session; the human publishes from the board or the CLI.
+			const unsigned = await client.callTool({ name: "workflow_publish", arguments: { workflowId, expectedRevision: 2, reason: "Release" } });
+			expect(unsigned.isError).toBe(true);
+			expect(JSON.stringify(unsigned.content)).toContain("SIGNED_OPERATION_REQUIRED");
+			expect(listWorkflowVersions(root, workflowId)).toHaveLength(0);
+			const published = publishSigned(root, workflowId, { expectedRevision: 2, actor, reason: "Release" });
 			expect(published).toMatchObject({ number: 1, publishedBy: actor });
 			const restored = toolJson(await client.callTool({ name: "workflow_rollback", arguments: { workflowId, versionNumber: 1, reason: "Restore" } }));
 			expect(restored).toMatchObject({ number: 2, publishedBy: actor, restoredFromVersionId: published.id });
@@ -217,6 +225,9 @@ describe("Letra MCP read-only server", () => {
 						"claim",
 						"create_item",
 						"update_item",
+						// ITEM-69 AC6: activation and removal, governed by the workflow.
+						"activate_work",
+						"delete_item",
 						"link_item_spec",
 						"execution_event",
 						"submit_evidence",
@@ -238,11 +249,11 @@ describe("Letra MCP read-only server", () => {
 				).toBe(14);
 			expect(
 						tools.tools.filter((tool) => tool.annotations?.readOnlyHint === false).length,
-				).toBe(14);
+				).toBe(16);
 			expect(
 						tools.tools.filter((tool) => tool.inputSchema?.additionalProperties === false)
 						.length,
-				).toBe(22);
+				).toBe(24);
 
 			const direction = toolJson(
 				await client.callTool({ name: "get_direction", arguments: { itemId: "ITEM-1" } }),

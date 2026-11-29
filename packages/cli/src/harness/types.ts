@@ -144,7 +144,8 @@ export interface StageDef {
 	id: string;
 	name: string;
 	order: number;
-	zone?: "todo" | "doing" | "done";
+	/** Normalized on load: `todo` and `doing` read as `preparation` and `flow` (ITEM-69). */
+	zone?: import("@letra/types").StageZone | import("@letra/types").LegacyStageZone;
 	description: string;
 	/** Who may act inside the stage; absent means `any`. */
 	actors?: "any" | "human-only";

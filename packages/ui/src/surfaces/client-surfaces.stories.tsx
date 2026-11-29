@@ -136,7 +136,9 @@ const activeFlow: ResolvedFlowDefinition = {
 		id: stage.id,
 		name: stage.name,
 		order: stage.order,
-		zone: stage.zone,
+		// The resolved flow carries only the new zones (ITEM-69); the workflow
+		// fixture may still use the legacy names.
+		zone: stage.zone === "todo" ? "preparation" : stage.zone === "doing" ? "flow" : stage.zone,
 		description: stage.id === "code" ? "Implementacao orientada por ACs" : undefined,
 		roleIds:
 			stage.id === "code"

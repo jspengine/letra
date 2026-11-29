@@ -1,10 +1,11 @@
+import { publishSigned } from "../test/publish-signed.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildActivityContext } from "./builder.js";
 import { createExecutionRun } from "../execution-runs/store.js";
-import { publishWorkflowDraft, createWorkflowDefinition } from "../workflow-versions/service.js";
+import { createWorkflowDefinition } from "../workflow-versions/service.js";
 import type { RunEntity } from "@letra/types";
 
 function createTestDir(): string {
@@ -315,7 +316,7 @@ describe("buildActivityContext", () => {
 			actor: "human:test",
 			content: { name: "Test Flow", initialStageId: "design", stages: [{ id: "design", transitions: [{ target: "build" }] }, { id: "build", transitions: [{ target: "review" }] }, { id: "review", final: true }] },
 		});
-		const version = publishWorkflowDraft(dir, created.definition.id, { expectedRevision: 1, actor: "human:test", reason: "test Activity Context Run binding" });
+		const version = publishSigned(dir, created.definition.id, { expectedRevision: 1, actor: "human:test", reason: "test Activity Context Run binding" });
 		const now = new Date().toISOString();
 		const run: RunEntity = {
 			id: "RUN-47", workspaceId: dir, itemId: "ITEM-47",

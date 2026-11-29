@@ -1,10 +1,10 @@
+import { publishSigned } from "../test/publish-signed.js";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	createWorkflowDefinition,
-	publishWorkflowDraft,
 	createWorkflowDraft,
 	updateWorkflowDraft,
 } from "./service.js";
@@ -41,7 +41,7 @@ describe("Gap 5: Runtime using active version and execution pin", () => {
 			},
 		});
 
-		publishWorkflowDraft(testDir, definition.id, {
+		publishSigned(testDir, definition.id, {
 			expectedRevision: draft.revision,
 			actor: "human:supervisor",
 			reason: "Initial release v1",
@@ -70,7 +70,7 @@ describe("Gap 5: Runtime using active version and execution pin", () => {
 			},
 		});
 
-		const published = publishWorkflowDraft(testDir, definition.id, {
+		const published = publishSigned(testDir, definition.id, {
 			expectedRevision: draft.revision,
 			actor: "human:supervisor",
 			reason: "Release v1",
@@ -121,7 +121,7 @@ describe("Gap 5: Runtime using active version and execution pin", () => {
 			},
 		});
 
-		const v1 = publishWorkflowDraft(testDir, definition.id, {
+		const v1 = publishSigned(testDir, definition.id, {
 			expectedRevision: draft.revision,
 			actor: "human:supervisor",
 			reason: "Publish v1",
@@ -142,7 +142,7 @@ describe("Gap 5: Runtime using active version and execution pin", () => {
 			},
 		});
 
-		const v2 = publishWorkflowDraft(testDir, definition.id, {
+		const v2 = publishSigned(testDir, definition.id, {
 			expectedRevision: updatedDraft2.revision,
 			actor: "human:supervisor",
 			reason: "Publish v2 with new stages",
@@ -204,7 +204,7 @@ describe("Gap 5: Runtime using active version and execution pin", () => {
 			},
 		});
 
-		const published = publishWorkflowDraft(testDir, definition.id, {
+		const published = publishSigned(testDir, definition.id, {
 			expectedRevision: draft.revision,
 			actor: "human:supervisor",
 			reason: "Publish v1",

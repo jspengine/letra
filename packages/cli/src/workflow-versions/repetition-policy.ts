@@ -20,6 +20,10 @@ export interface ConfiguredStageTransition {
 	gate?: string;
 	allowPendingAcceptanceCriteria?: boolean;
 	repetition?: RepetitionPolicy;
+	/** ITEM-69: the commitment edge into a `ready` stage. */
+	commitment?: boolean;
+	/** ITEM-69: who may take this edge and with what supervision. */
+	policy?: import("@letra/types").ActionPolicy;
 }
 
 export interface RepetitionStateEntry {
