@@ -325,6 +325,20 @@ The product will evolve alongside what we learn from building and using it.
 
 ---
 
+## Getting started
+
+```bash
+npm install -g @letra-ai/cli
+cd your-project
+letra init
+```
+
+`letra init` keeps Letra's data outside your repository, in `~/.letra/workspaces/<name>`, named after the project folder. The project only gets a `.letra-link` file, which points to that folder and is added to `.gitignore`, since it holds a path of your machine. Use `--workspace <name>` to choose another name.
+
+To keep the data inside the project instead, in a `.letra/` folder, run `letra init --local`.
+
+---
+
 ## The long-term question
 
 The question behind Letra is not:

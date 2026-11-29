@@ -15,7 +15,7 @@ export async function push(
 	if (!isWorkspaceMode(resolution)) {
 		console.log(
 			chalk.yellow(
-				"Nenhum workspace isolado detectado. Use `letra init --workspace <nome>` primeiro.",
+				"Nenhum workspace isolado detectado. Use `letra init` (ou `letra init --workspace <nome>`) primeiro.",
 			),
 		);
 		return;

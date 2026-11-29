@@ -44,10 +44,25 @@ program
 	.command("init [path]")
 	.option("--yes", "Skip prompts and use defaults")
 	.option("--serve", "Open web UI after init (starts flow serve)")
-	.option("--workspace <name>", "Create isolated workspace in ~/.letra/ (no local .letra/)")
+	.option(
+		"--workspace <name>",
+		"Workspace name in ~/.letra/workspaces (default: the project folder name)",
+	)
+	.option("--local", "Keep Letra data in .letra/ inside the project instead of ~/.letra")
 	.option("--no-tui", "Disable TUI wizard, use text prompts")
-	.description("Initialize .letra/ or workspace with templates")
-	.action((path, options) => init(path, { ...options }));
+	.description(
+		"Initialize Letra: data in ~/.letra/workspaces/<name>, only .letra-link (git-ignored) in the project",
+	)
+	.action((path, options) =>
+		// commander turns --no-tui into `tui: false`; init reads `noTui: false` as "text prompts".
+		init(path, {
+			yes: options.yes,
+			serve: options.serve,
+			workspace: options.workspace,
+			local: options.local,
+			noTui: options.tui === false ? false : undefined,
+		}),
+	);
 
 program
 	.command("setup [path]")
