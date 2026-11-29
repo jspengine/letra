@@ -80,6 +80,7 @@ import { PersistentDispatcher } from "../orchestrator/dispatcher.js";
 import { createCodexExecutor } from "../orchestrator/codex-executor.js";
 import { HumanSessionGateway } from "../flow-serve/human-session.js";
 import { createMutationGuard } from "../flow-serve/mutation-guard.js";
+import { isLoopbackHost } from "../flow-serve/host-guard.js";
 import { sendError } from "../flow-serve/http.js";
 import { resolveExecutionWorkspace } from "../orchestrator/execution-workspace.js";
 import type { AgenticExecutor } from "../executor/executor.js";
@@ -568,6 +569,12 @@ export class FlowServer {
 	}
 
 	private handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+		// DNS rebinding: refuse any Host that is not a loopback name before a
+		// session cookie is issued or a route runs (see host-guard.ts).
+		if (!isLoopbackHost(req.headers.host)) {
+			sendError(res, 403, "HOST_NOT_ALLOWED");
+			return;
+		}
 		this.humanSessions.establishNavigationSession(req, res);
 		const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
 		const path = url.pathname;
