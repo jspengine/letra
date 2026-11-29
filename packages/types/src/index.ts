@@ -110,11 +110,51 @@ export interface AgentRegistry {
 	runtimeBindings?: AgentRuntimeBinding[];
 }
 
+/**
+ * Zone of a stage (ADR fila-priorizada-e-primitivas-de-fluxo, D1): what the
+ * engine does with it and where it is shown. `preparation` is decision work,
+ * `ready` is the committed queue production pulls from, `flow` is production
+ * and `done` is terminal.
+ */
+export type StageZone = "preparation" | "ready" | "flow" | "done";
+export const STAGE_ZONES: readonly StageZone[] = ["preparation", "ready", "flow", "done"];
+/** Older values still accepted on read: `todo` is `preparation`, `doing` is `flow`. */
+export type LegacyStageZone = "todo" | "doing";
+export const LEGACY_STAGE_ZONES: Readonly<Record<LegacyStageZone, StageZone>> = { todo: "preparation", doing: "flow" };
+
+/** Reads a declared zone, old or new, as one of the four zones; anything else is undefined. */
+export function normalizeStageZone(value: unknown): StageZone | undefined {
+	if (typeof value !== "string") return undefined;
+	if ((STAGE_ZONES as readonly string[]).includes(value)) return value as StageZone;
+	return LEGACY_STAGE_ZONES[value as LegacyStageZone];
+}
+
+/** Who may perform an action (ADR fila-priorizada, D6). */
+export type PolicyActor = "human" | "agent";
+export const POLICY_ACTORS: readonly PolicyActor[] = ["human", "agent"];
+/** `on-request`: the agent acts as a delegate of a human, recorded as `onBehalfOf`. */
+export type PolicyAgentMode = "on-request" | "autonomous";
+export const POLICY_AGENT_MODES: readonly PolicyAgentMode[] = ["on-request", "autonomous"];
+/** `required`: the operation carries a signed proof of a human present. */
+export type PolicyPresence = "none" | "required";
+export const POLICY_PRESENCES: readonly PolicyPresence[] = ["none", "required"];
+
+/** Policy declared on a stage action, a transition or a gate decision. Every field is optional. */
+export interface ActionPolicy {
+	actors?: PolicyActor[];
+	agent?: PolicyAgentMode;
+	presence?: PolicyPresence;
+}
+
+/** Actions a stage may declare a policy for (`actions.<name>`). */
+export type StageActionName = "create" | "update" | "delete" | "activate" | "reorder";
+export const STAGE_ACTION_NAMES: readonly StageActionName[] = ["create", "update", "delete", "activate", "reorder"];
+
 export interface Stage {
 	id: string;
 	name: string;
 	order: number;
-	zone?: "todo" | "doing" | "done";
+	zone?: StageZone | LegacyStageZone;
 	allow?: string[];
 	validate?: string[];
 	color?: string;
@@ -362,6 +402,13 @@ export * from "./orchestration-domain.js";
 
 export type GateDecision = "approve" | "request-changes" | "reject";
 
+/** A gate decision declared as an object: its target, whether it is the commitment, and its policy. */
+export interface ResolvedGateDecisionRule {
+	target: string;
+	commitment?: boolean;
+	policy?: ActionPolicy;
+}
+
 export interface ResolvedFlowGate {
 	id: string;
 	name: string;
@@ -369,7 +416,10 @@ export interface ResolvedFlowGate {
 	blocking: boolean;
 	policyRef?: string;
 	description: string;
+	/** Target of each decision (the string form, or `target` of the object form). */
 	decisions?: Partial<Record<GateDecision, string>>;
+	/** Decisions declared as objects in the published version, with `commitment` and `policy`. */
+	decisionRules?: Partial<Record<GateDecision, ResolvedGateDecisionRule>>;
 	preCheck?: ResolvedGateCheckType;
 	checkType?: ResolvedGateCheckType;
 }
@@ -516,16 +566,18 @@ export interface ResolvedFlowStage {
 	id: string;
 	name: string;
 	order: number;
-	zone?: "todo" | "doing" | "done";
+	zone?: StageZone;
 	description?: string;
 	/** Absent means `any`. */
 	actors?: StageActors;
+	/** Policy of each stage action; an undeclared action follows `actors`. */
+	actions?: Partial<Record<StageActionName, ActionPolicy>>;
 	roleIds: string[];
 	roles: ResolvedFlowRole[];
 	/** @deprecated Use roleIds and roles. */
 	agents: string[];
 	gate: ResolvedFlowGate | null;
-	transitions?: Array<{ target: string; allowPendingAcceptanceCriteria?: boolean; repetition?: { mode: "finite"; maxTraversals: number } | { mode: "exit-condition"; condition: { field: string; operator: "eq" | "neq" | "gt" | "gte" | "lt" | "lte"; value: string | number | boolean | null } } | { mode: "timeout"; timeoutMs: number; timeoutResult: { type: "wait-human" } | { type: "transition"; target: string } } }>;
+	transitions?: Array<{ target: string; commitment?: boolean; policy?: ActionPolicy; allowPendingAcceptanceCriteria?: boolean; repetition?: { mode: "finite"; maxTraversals: number } | { mode: "exit-condition"; condition: { field: string; operator: "eq" | "neq" | "gt" | "gte" | "lt" | "lte"; value: string | number | boolean | null } } | { mode: "timeout"; timeoutMs: number; timeoutResult: { type: "wait-human" } | { type: "transition"; target: string } } }>;
 	preferredExecutor?: string;
 	phases?: ResolvedStagePhases;
 	activity?: ResolvedFlowActivity;

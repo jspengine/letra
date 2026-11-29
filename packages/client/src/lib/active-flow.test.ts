@@ -81,7 +81,7 @@ function activeFlow(): ResolvedFlowDefinition {
 				id: "beta-y",
 				name: "Direction Check",
 				order: 20,
-				zone: "doing",
+				zone: "flow",
 				roleIds: [],
 				roles: [],
 				agents: [],
@@ -98,7 +98,7 @@ function activeFlow(): ResolvedFlowDefinition {
 				id: "alpha-x",
 				name: "Intent Work",
 				order: 10,
-				zone: "doing",
+				zone: "flow",
 				roleIds: ["operator"],
 				roles: [operator],
 				agents: ["operator"],
@@ -171,7 +171,7 @@ describe("active-flow projections", () => {
 					id: "code",
 					name: "Code",
 					order: 1,
-					zone: "doing" as const,
+					zone: "flow" as const,
 					roleIds: ["operator"],
 					roles: [
 						{

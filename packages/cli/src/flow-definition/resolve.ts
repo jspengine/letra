@@ -1,6 +1,7 @@
 import { loadWorkflow } from "../commands/flow-init.js";
 import type { Stage, Workflow } from "../commands/flow-init.js";
-import type { StageActors } from "@letra/types";
+import { normalizeStageZone, type StageActors } from "@letra/types";
+import { readGateDecisions, readPolicy, readStageActions, resolveStageZone } from "../workflow-policy/policy.js";
 import { DEFAULT_HARNESS_VERSION, loadHarness, resolveHarnessRoot } from "../harness/loader.js";
 import type {
 	ActivityHintConfig,
@@ -324,7 +325,7 @@ function mergeTemplateStage(
 		id: stageDef.id,
 		name: stageDef.name || workflowStage?.name || stageDef.id,
 		order: stageDef.order ?? workflowStage?.order ?? index,
-		zone: stageDef.zone ?? workflowStage?.zone,
+		zone: normalizeStageZone(stageDef.zone ?? workflowStage?.zone),
 		description: stageDef.description,
 		...(stageDef.actors ? { actors: stageDef.actors } : {}),
 		roleIds,
@@ -350,7 +351,7 @@ function workflowStageDefinition(
 		id: stage.id,
 		name: stage.name,
 		order: stage.order,
-		zone: stage.zone,
+		zone: normalizeStageZone(stage.zone),
 		description: undefined,
 		roleIds: [],
 		roles: [],
@@ -480,7 +481,9 @@ export function resolveFromWorkflowVersion(
 	const stages: ResolvedFlowStage[] = stagesDef
 		.map((rawStage, index) => {
 			const stageDef = rawStage as Record<string, any>;
-			const zone = stageDef.zone ?? (stageDef.final ? "done" : index === 0 ? "todo" : "doing");
+			// ITEM-69: `todo`/`doing` read as `preparation`/`flow`, without rewriting
+			// the published version; `ready` is only ever declared, never inferred.
+			const zone = resolveStageZone(stageDef.zone, { final: Boolean(stageDef.final), first: index === 0 });
 			// `allow` is the editor's authorization field. Stages copied from a harness
 			// template before the copy filled `allow` only carry `roleIds`; read them
 			// so those published versions keep the roles they were meant to have.
@@ -490,7 +493,7 @@ export function resolveFromWorkflowVersion(
 					? (stageDef.roleIds as string[])
 					: [];
 			const artifactRef = `version stage "${stageDef.id}"`;
-			const gate = stageDef.gate
+			const harnessGate = stageDef.gate
 				? resolveGate(
 						harness,
 						typeof stageDef.gate === "string" ? stageDef.gate : stageDef.gate.id,
@@ -498,6 +501,18 @@ export function resolveFromWorkflowVersion(
 						artifactRef,
 				  )
 				: null;
+			// The published version is the source of policy: decisions declared on
+			// its gate (string or `{ target, commitment, policy }`) win over the
+			// harness copy.
+			const versionDecisions = typeof stageDef.gate === "object" ? readGateDecisions(stageDef.gate?.decisions) : null;
+			const gate = harnessGate && versionDecisions
+				? {
+						...harnessGate,
+						decisions: versionDecisions.decisions,
+						...(Object.keys(versionDecisions.rules).length > 0 ? { decisionRules: versionDecisions.rules } : {}),
+				  }
+				: harnessGate;
+			const actions = readStageActions(stageDef.actions);
 
 			return {
 				id: stageDef.id,
@@ -506,11 +521,12 @@ export function resolveFromWorkflowVersion(
 				zone,
 				description: stageDef.description,
 				...(stageDef.actors === "human-only" || stageDef.actors === "any" ? { actors: stageDef.actors as StageActors } : {}),
+				...(actions ? { actions } : {}),
 				roleIds,
 				roles: resolveRoles(harness, roleIds, warnings, artifactRef),
 				agents: roleIds,
 				gate,
-				transitions: Array.isArray(stageDef.transitions) ? stageDef.transitions.map((transition: { target: string; allowPendingAcceptanceCriteria?: boolean; repetition?: unknown }) => ({ target: transition.target, ...(typeof transition.allowPendingAcceptanceCriteria === "boolean" ? { allowPendingAcceptanceCriteria: transition.allowPendingAcceptanceCriteria } : {}), ...(transition.repetition !== undefined ? { repetition: transition.repetition as ResolvedFlowStage["transitions"] extends Array<infer T> ? T extends { repetition?: infer R } ? R : never : never } : {}) })) : undefined,
+				transitions: Array.isArray(stageDef.transitions) ? stageDef.transitions.map((transition: { target: string; commitment?: unknown; policy?: unknown; allowPendingAcceptanceCriteria?: boolean; repetition?: unknown }) => ({ target: transition.target, ...(transition.commitment === true ? { commitment: true } : {}), ...(transition.policy !== undefined ? { policy: readPolicy(transition.policy) } : {}), ...(typeof transition.allowPendingAcceptanceCriteria === "boolean" ? { allowPendingAcceptanceCriteria: transition.allowPendingAcceptanceCriteria } : {}), ...(transition.repetition !== undefined ? { repetition: transition.repetition as ResolvedFlowStage["transitions"] extends Array<infer T> ? T extends { repetition?: infer R } ? R : never : never } : {}) })) : undefined,
 				preferredExecutor: stageDef.preferredExecutor as string | undefined,
 				phases: stageDef.phases as ResolvedStagePhases | undefined,
 				activity: stageDef.activity as ResolvedFlowStage["activity"],

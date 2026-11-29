@@ -18,14 +18,15 @@ import {
 } from "../workspace/resolver.js";
 import { getLetraDir } from "./../workspace/resolver.js";
 import { recoverWorkspaceTransaction, withWorkspaceTransactionLock, withWorkspaceTransactionLockSync } from "../domain-operations/workspace-transaction.js";
-import type { ValidationEvidence } from "@letra/types";
+import { normalizeStageZone, type LegacyStageZone, type StageZone, type ValidationEvidence } from "@letra/types";
 import type { SecurityBaseline, SecurityReviewReport } from "../security/scoped-review.js";
 
 export interface Stage {
 	id: string;
 	name: string;
 	order: number;
-	zone?: "todo" | "doing" | "done";
+	/** Persisted as written; loadWorkflow reads `todo`/`doing` as `preparation`/`flow` (ITEM-69). */
+	zone?: StageZone | LegacyStageZone;
 	phases?: StagePhases;
 	stageId?: string;
 	allow?: string[];
@@ -311,6 +312,13 @@ export function loadWorkflow(root: string): Workflow | null {
 	if (!existsSync(filePath)) return null;
 	try {
 		const workflow = JSON.parse(readFileSync(filePath, "utf-8")) as Workflow;
+		// ITEM-69: readers compare only the four zones; old values are read as
+		// new ones here, without a migration of the file.
+		if (Array.isArray(workflow.stages))
+			for (const stage of workflow.stages) {
+				const zone = normalizeStageZone(stage.zone);
+				if (zone) stage.zone = zone;
+			}
 		const result = migrateTargetsToLocations(workflow);
 		if (result.migrated) {
 			result.workflow.updatedAt = now();

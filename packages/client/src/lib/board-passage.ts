@@ -20,7 +20,9 @@ export function stageExitRequiresGateDecision(source: ActiveFlowStage | undefine
  * passage path can never succeed there.
  */
 export function isBacklogActivation(source: ActiveFlowStage | undefined | null): boolean {
-	return source?.zone === "todo";
+	// ITEM-69: the server reads `todo` as `preparation`; a preparation stage
+	// with roles has work of its own, so only a role-less one is the backlog.
+	return source?.zone === "preparation" && !source.roleIds?.length;
 }
 
 /** Human activation from the board; the server records the session as actor. */

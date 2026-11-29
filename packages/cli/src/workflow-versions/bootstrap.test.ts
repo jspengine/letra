@@ -15,6 +15,7 @@ import { closeSessionLogHandles } from "../session-log.js";
 import { clearWorkspaceCache } from "../workspace/resolver.js";
 import { PUBLISH_INITIAL_VERSION_COMMAND, publishInitialWorkflowVersion } from "./bootstrap.js";
 import { listWorkflowDefinitions } from "./service.js";
+import { setHumanPresenceConfirmerForTests } from "../identity/presence.js";
 
 // ITEM-35 (spec init-publica-workflow): a new workspace can run the agent flow.
 
@@ -22,10 +23,14 @@ const roots: string[] = [];
 let previousCwd: string;
 beforeEach(() => {
 	previousCwd = process.cwd();
+	// ITEM-69 AC11: publishing is signed; init asks the person at the terminal,
+	// who confirms here. The unsigned path has its own test below.
+	setHumanPresenceConfirmerForTests(async () => null);
 	vi.spyOn(console, "log").mockImplementation(() => undefined);
 	vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(() => {
+	setHumanPresenceConfirmerForTests(null);
 	process.chdir(previousCwd);
 	vi.restoreAllMocks();
 	closeSessionLogHandles();
@@ -96,5 +101,24 @@ describe("AC4 — refusal names the unpublished workflow", () => {
 		const refusal = await linkItemSpecOperation(root, { itemId: "ITEM-1", specId: "x", runId: "run-none", executorId: "codex", actor: "analyst", reason: "teste", expectedRevision: directionForOperation(root, { itemId: "ITEM-1" }).revision });
 		expect(refusal).toMatchObject({ outcome: "rejected", reasonCode: "ACTIVE_RUN_REQUIRED", nextCommand: PUBLISH_INITIAL_VERSION_COMMAND, humanRequired: true });
 		expect(refusal.reason).toContain("não tem versão de workflow publicada");
+	});
+});
+
+describe("ITEM-69 AC11 — the initial publication is signed", () => {
+	it("without the person's confirmation init publishes nothing and points to the command", async () => {
+		setHumanPresenceConfirmerForTests(async () => "NO_INTERACTIVE_TERMINAL");
+		const log = vi.mocked(console.log);
+		const { workspaceDir } = await newWorkspace();
+		expect(listWorkflowDefinitions(workspaceDir)).toEqual([]);
+		const printed = log.mock.calls.map((call) => String(call[0])).join(" ");
+		expect(printed).toContain("SIGNED_OPERATION_REQUIRED");
+		expect(printed).toContain(PUBLISH_INITIAL_VERSION_COMMAND);
+	});
+
+	it("publish-initial without a proof is refused before anything is written", async () => {
+		setHumanPresenceConfirmerForTests(async () => "AGENT_RUNTIME");
+		const { workspaceDir } = await newWorkspace();
+		expect(() => publishInitialWorkflowVersion(workspaceDir, "human:owner")).toThrow("SIGNED_OPERATION_REQUIRED");
+		expect(listWorkflowDefinitions(workspaceDir)).toEqual([]);
 	});
 });

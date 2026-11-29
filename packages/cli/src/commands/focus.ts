@@ -1,3 +1,4 @@
+import { normalizeStageZone } from "@letra/types";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
@@ -75,7 +76,7 @@ export default function () {
 						activeStageId = itemWithSpec.stage;
 					} else {
 						const devStage =
-							workflow.stages.find((s) => s.zone === "doing") ??
+							workflow.stages.find((s) => normalizeStageZone(s.zone) === "flow") ??
 							workflow.stages.find((s) => s.order > 0 && s.zone !== "done") ??
 							workflow.stages[0];
 						activeStageId = devStage?.id ?? workflow.stages[0]?.id;

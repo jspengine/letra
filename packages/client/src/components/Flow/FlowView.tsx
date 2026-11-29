@@ -409,7 +409,7 @@ Próximo passo: ${data.nextCommand}` : "";
 	}));
 
 	const currentStageIdx = pipelineStages.findIndex(
-		(s) => s.itemCount > 0 && !doneStages.has(s.id) && s.zone !== "todo",
+		(s) => s.itemCount > 0 && !doneStages.has(s.id) && s.zone !== "preparation" && s.zone !== "ready",
 	);
 
 	const agentItems = itemStates

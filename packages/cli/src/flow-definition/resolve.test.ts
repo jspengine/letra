@@ -120,7 +120,8 @@ describe("resolveActiveFlowFrom", () => {
 		expect(result.flow?.id).toBe("sdlc");
 		expect(result.flow?.stages[1].name).toBe("Design");
 		expect(result.flow?.stages[1].order).toBe(1);
-		expect(result.flow?.stages[1].zone).toBe("doing");
+		// ITEM-69: the template's `doing` is read as `flow`.
+		expect(result.flow?.stages[1].zone).toBe("flow");
 		expect(result.flow?.stages[1].gate?.id).toBe("spec-review");
 		expect(result.flow?.stages[1].agents).toEqual(["analyst"]);
 		expect(result.flow?.stages[1].transitions).toEqual([{ target: "done", allowPendingAcceptanceCriteria: true }]);
@@ -386,7 +387,8 @@ describe("resolveActiveFlowFrom", () => {
 		expect(result.flow?.id).toBe("sdlc");
 		expect(result.flow?.stages[1].name).toBe("Design");
 		expect(result.flow?.stages[1].order).toBe(1);
-		expect(result.flow?.stages[1].zone).toBe("doing");
+		// ITEM-69: the template's `doing` is read as `flow`.
+		expect(result.flow?.stages[1].zone).toBe("flow");
 		expect(result.flow?.stages[1].gate?.id).toBe("spec-review");
 		expect(result.flow?.stages[1].agents).toEqual(["analyst"]);
 		expect(result.flow?.stages[1].roleIds).toEqual(["analyst"]);

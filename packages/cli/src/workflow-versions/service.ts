@@ -6,6 +6,7 @@ import { logEntry } from "../session-log.js";
 import { assertOperationLevel, OPERATION_REQUIRED_LEVELS } from "../identity/guard.js";
 import type { SignedOperationProof } from "../identity/signing.js";
 import { validateTransitionRepetition, type ConfiguredStageTransition, type RepetitionStage } from "./repetition-policy.js";
+import { validateZonesAndPolicy } from "../workflow-policy/policy.js";
 
 export type WorkflowVersionStatus = "draft" | "published" | "superseded";
 export interface WorkflowDefinitionContent { name: string; description?: string; initialStageId?: string; stages: Array<{ id: string; final?: boolean; transitions?: ConfiguredStageTransition[]; [key: string]: unknown }>; [key: string]: unknown }
@@ -250,6 +251,18 @@ export function validateWorkflowContent(
 	}
 
 	errors.push(...validateTransitionRepetition(stages as RepetitionStage[]));
+	// ITEM-69: zones, declared policy and the commitment into `ready`.
+	errors.push(...validateZonesAndPolicy(stages));
+
+	// A gate decision also moves the item (e.g. approve → ready), so its target
+	// counts as reachable from the stage, like a transition.
+	const decisionTargets = (stage: Record<string, any> | undefined): string[] => {
+		const decisions = stage?.gate && typeof stage.gate === "object" ? stage.gate.decisions : undefined;
+		if (!decisions || typeof decisions !== "object") return [];
+		return Object.values(decisions as Record<string, unknown>).flatMap((rule) =>
+			typeof rule === "string" ? [rule] : rule && typeof rule === "object" && typeof (rule as { target?: unknown }).target === "string" ? [(rule as { target: string }).target] : [],
+		).filter((target) => ids.has(target));
+	};
 
 	// Validate reachability from initial stage
 	if (content.initialStageId && ids.has(content.initialStageId)) {
@@ -262,6 +275,9 @@ export function validateWorkflowContent(
 			const stage = stages.find((entry) => entry.id === id);
 			for (const transition of stage?.transitions ?? []) {
 				if (!reachable.has(transition.target)) queue.push(transition.target);
+			}
+			for (const target of decisionTargets(stage)) {
+				if (!reachable.has(target)) queue.push(target);
 			}
 		}
 		for (const stage of stages) {
@@ -289,6 +305,9 @@ export function validateWorkflowContent(
 				const currentStage = stages.find((entry) => entry.id === currentId);
 				for (const transition of currentStage?.transitions ?? []) {
 					if (!visited.has(transition.target)) queue.push(transition.target);
+				}
+				for (const target of decisionTargets(currentStage)) {
+					if (!visited.has(target)) queue.push(target);
 				}
 			}
 			if (!canReachFinal) {
@@ -467,9 +486,33 @@ export function updateWorkflowDraft(root: string, workflowId: string, input: { e
 	atomicJson(draftRevisionPath(root, workflowId, next.revision), next); atomicJson(draftPath(root, workflowId), next); logEntry(root, "system", `Workflow draft ${draft.id} updated`, { details: { actor: input.actor, workflowId, revision: next.revision } }); return next;
 }
 
-export function publishWorkflowDraft(root: string, workflowId: string, input: { expectedRevision: number; actor: string; reason: string; restoredFromVersionId?: string }, faultInjection?: { beforeActivation?: () => void; afterActivation?: () => void }): WorkflowVersion {
-	assertOperationLevel(root, input.actor, OPERATION_REQUIRED_LEVELS["workflow.publish"]);
+/**
+ * What a publication proof signs (ITEM-69 AC11): the exact content being
+ * published and the reason. A proof therefore publishes only that content.
+ */
+export function workflowPublicationDetails(content: WorkflowDefinitionContent, reason: string): { contentHash: string; reason: string } {
+	// The hash is of the content as stored (JSON), so a copy still in memory
+	// with undefined fields signs the same thing the draft on disk holds.
+	return { contentHash: workflowContentHash(JSON.parse(JSON.stringify(content)) as WorkflowDefinitionContent), reason };
+}
+
+/**
+ * Publishing a version changes the policy every operation follows, including
+ * who must sign a gate decision, and the YAML cannot protect its own change.
+ * So publication is the one presence rule the code enforces by itself: it
+ * needs the local human's signed proof (`workflow.publish` is `signed`).
+ */
+export function publishWorkflowDraft(root: string, workflowId: string, input: { expectedRevision: number; actor: string; reason: string; proof?: SignedOperationProof; restoredFromVersionId?: string }, faultInjection?: { beforeActivation?: () => void; afterActivation?: () => void }): WorkflowVersion {
+	// Identity before the signature: a foreign actor is refused as such.
+	assertOperationLevel(root, input.actor, "local");
 	if (!input.actor.startsWith("human:") || !input.reason.trim()) throw new Error("HUMAN_PUBLICATION_REQUIRED");
+	const draft = loadDraft(root, workflowId); if (draft.revision !== input.expectedRevision) throw new Error(`DRAFT_REVISION_CONFLICT:${draft.revision}`);
+	assertOperationLevel(root, input.actor, OPERATION_REQUIRED_LEVELS["workflow.publish"], { operation: "workflow.publish", details: workflowPublicationDetails(draft.content, input.reason), proof: input.proof });
+	return publishDraftVerified(root, workflowId, input, faultInjection);
+}
+
+/** Publishes a draft whose publication was already authorized (signed publish or signed rollback). */
+function publishDraftVerified(root: string, workflowId: string, input: { expectedRevision: number; actor: string; reason: string; restoredFromVersionId?: string }, faultInjection?: { beforeActivation?: () => void; afterActivation?: () => void }): WorkflowVersion {
 	const definition = loadDefinition(root, workflowId); const draft = loadDraft(root, workflowId); if (draft.revision !== input.expectedRevision) throw new Error(`DRAFT_REVISION_CONFLICT:${draft.revision}`);
 	const validation = validateWorkflowContent(draft.content); if (!validation.valid) throw new Error(`WORKFLOW_INVALID:${JSON.stringify(validation.errors)}`);
 	const number = definition.nextVersionNumber; const now = new Date().toISOString();
@@ -492,7 +535,8 @@ export function rollbackWorkflowVersion(root: string, workflowId: string, input:
 	assertOperationLevel(root, input.actor, OPERATION_REQUIRED_LEVELS["workflow.rollback"], { operation: "workflow.rollback", details: { workflowId, versionNumber: input.versionNumber, reason: input.reason }, proof: input.proof });
 	if (!input.actor.startsWith("human:") || !input.reason.trim()) throw new Error("HUMAN_ROLLBACK_REQUIRED"); const historic = getWorkflowVersion(root, workflowId, input.versionNumber);
 	if (existsSync(draftPath(root, workflowId))) throw new Error("DRAFT_ALREADY_EXISTS"); const draft = createWorkflowDraft(root, workflowId, input.actor, input.versionNumber); draft.restoredFromVersionId = historic.id; atomicJson(draftPath(root, workflowId), draft);
-	return publishWorkflowDraft(root, workflowId, { expectedRevision: draft.revision, actor: input.actor, reason: input.reason, restoredFromVersionId: historic.id });
+	// The rollback proof already signed this publication (workflow.rollback is `signed`).
+	return publishDraftVerified(root, workflowId, { expectedRevision: draft.revision, actor: input.actor, reason: input.reason, restoredFromVersionId: historic.id });
 }
 
 export function listWorkflowDefinitions(root: string): WorkflowDefinition[] { if (!existsSync(baseDir(root))) return []; return readdirSync(baseDir(root), { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync(indexPath(root, entry.name))).map((entry) => readJson(indexPath(root, entry.name))); }

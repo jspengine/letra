@@ -1,3 +1,4 @@
+import { normalizeStageZone } from "@letra/types";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Workflow, writeWorkflow } from "../../commands/flow-init.js";
@@ -19,6 +20,7 @@ import {
 	type WorkflowDefinitionContent,
 	getActiveWorkflowVersion,
 	listWorkflowDraftRevisions,
+	workflowPublicationDetails,
 } from "../../workflow-versions/service.js";
 import { signLocalOperation } from "../../identity/signing.js";
 
@@ -130,7 +132,7 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 					sendJson(res, 200, updateWorkflowDraft(workspaceRoot, workflowId, { ...data, actor }));
 				}
 				else if (action === "validate" && method === "POST") sendJson(res, 200, validateWorkflowContent(getWorkflowDraft(workspaceRoot, workflowId).content));
-				else if (action === "publish" && method === "POST") { const data = await readJson<{ expectedRevision: number; reason: string }>(req); const actor = dependencies.resolveHumanActor?.(req); if (!actor) { sendError(res, 403, "HUMAN_CONFIRMATION_REQUIRED"); return true; } sendJson(res, 201, publishWorkflowDraft(workspaceRoot, workflowId, { ...data, actor })); dependencies.broadcast(); }
+				else if (action === "publish" && method === "POST") { const data = await readJson<{ expectedRevision: number; reason: string }>(req); const actor = dependencies.resolveHumanActor?.(req); if (!actor) { sendError(res, 403, "HUMAN_CONFIRMATION_REQUIRED"); return true; } const proof = signLocalOperation(workspaceRoot, actor, "workflow.publish", workflowPublicationDetails(getWorkflowDraft(workspaceRoot, workflowId).content, data.reason)); sendJson(res, 201, publishWorkflowDraft(workspaceRoot, workflowId, { expectedRevision: data.expectedRevision, reason: data.reason, actor, proof })); dependencies.broadcast(); }
 				else if (action === "rollback" && method === "POST") { const data = await readJson<{ versionNumber: number; reason: string }>(req); const actor = dependencies.resolveHumanActor?.(req); if (!actor) { sendError(res, 403, "HUMAN_CONFIRMATION_REQUIRED"); return true; } const proof = signLocalOperation(workspaceRoot, actor, "workflow.rollback", { workflowId, versionNumber: data.versionNumber, reason: data.reason }); sendJson(res, 201, rollbackWorkflowVersion(workspaceRoot, workflowId, { ...data, actor, proof })); dependencies.broadcast(); }
 				else return false;
 			} catch (error) {
@@ -189,10 +191,10 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 					);
 					if (workflow?.language) next.language = workflow.language;
 					// Preserve existing items across a template change: keep the stage if it still
-					// exists in the new template, otherwise relocate to the first "todo" stage.
+					// exists in the new template, otherwise relocate to the first preparation stage.
 					const nextStages = next.stages ?? [];
 					const fallbackStage =
-						nextStages.find((s) => s.zone === "todo")?.id ??
+						nextStages.find((s) => normalizeStageZone(s.zone) === "preparation")?.id ??
 						nextStages[0]?.id ??
 						"backlog";
 					const stageIds = new Set(nextStages.map((s) => s.id));

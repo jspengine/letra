@@ -8,6 +8,7 @@ import type {
 	Workflow,
 } from "@letra/types";
 import type { IconName } from "@letra/ui";
+import { normalizeStageZone } from "@letra/types";
 
 export type ActiveFlowGate = ResolvedFlowGate;
 export type ActiveFlowStage = ResolvedFlowStage;
@@ -53,7 +54,8 @@ export function orderedStages(
 			id: stage.id,
 			name: stage.name,
 			order: stage.order,
-			zone: stage.zone,
+			// ITEM-69: the server reads `todo`/`doing` as `preparation`/`flow`.
+			zone: normalizeStageZone(stage.zone),
 			description: undefined,
 			roleIds: [],
 			roles: [],
