@@ -1642,6 +1642,15 @@ function recoveryActionsFor(reasonCode: string): string[] {
     ACTOR_IDENTITY_MISMATCH: [
       "Repita a operação com a sua própria identidade, sem informar uma identidade humana que não é a sua.",
     ],
+    GATE_CHECK_UNCONFIGURED: [
+      "Declare um check_type no gate automatizado ou troque-o por um gate humano decidido com letra operation gate-decision.",
+    ],
+    GATE_EXTERNAL_UNSUPPORTED: [
+      "Gates externos não têm validação própria e ficam bloqueados; use um gate humano ou automatizado com check_type.",
+    ],
+    SIGNED_OPERATION_REQUIRED: [
+      "A decisão precisa da assinatura do humano: ele a registra num terminal interativo, fora de agentes, confirmando o que decide, ou pelo board local.",
+    ],
     DESTINATION_EXECUTOR_NOT_ELIGIBLE: [
       "Verifique bindings e disponibilidade de executores para o papel e estágio de destino.",
     ],

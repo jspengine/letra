@@ -264,7 +264,7 @@ describe("Orchestrator", () => {
 			writeHarnessFile(
 				root,
 				"v0.2.0/gates/code-reviewed.yaml",
-				"id: code-reviewed\ntype: automated\nblocking: true\nstatus: approved\n",
+				"id: code-reviewed\ntype: automated\nblocking: true\ncheck_type: validation\n",
 			);
 			writeHarnessFile(
 				root,
@@ -290,7 +290,7 @@ describe("Orchestrator", () => {
 			writeHarnessFile(
 				root,
 				"v0.2.0/gates/code-reviewed.yaml",
-				"id: code-reviewed\ntype: automated\nblocking: true\nstatus: approved\n",
+				"id: code-reviewed\ntype: automated\nblocking: true\ncheck_type: validation\n",
 			);
 			writeHarnessFile(
 				root,
@@ -393,6 +393,34 @@ describe("Orchestrator", () => {
 			expect(data.from).toBe("opencode");
 		});
 
+		it("refuses handoff from a human gate even when the gate file says status: approved (ITEM-10)", async () => {
+			const root = tempRoot();
+			const workflow = createWorkflow(root);
+			(workflow.stages[1] as any).gate = "spec-approved";
+			writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify(workflow, null, 2));
+			writeHarnessFile(
+				root,
+				"v0.2.0/gates/spec-approved.yaml",
+				"id: spec-approved\ntype: human\nblocking: true\nblocksHandoff: true\nstatus: approved\n",
+			);
+
+			const orchestrator = new Orchestrator({ root });
+			const now = new Date();
+			const result = await orchestrator.emitHandoff({
+				itemId: "ITEM-1",
+				from: "opencode",
+				to: "reviewer",
+				summary: "Done",
+				evidence: [],
+				timestamp: now.toISOString(),
+				expiresAt: new Date(now.getTime() + 30 * 60 * 1000).toISOString(),
+			});
+
+			expect(result.success).toBe(false);
+			expect(result.reason).toContain("gate-decision");
+			expect(existsSync(join(root, ".letra", "handoffs", "ITEM-1.json"))).toBe(false);
+		});
+
 		it("removes handoff file on autoClaim", async () => {
 			const root = tempRoot();
 			createWorkflow(root);
@@ -424,7 +452,7 @@ describe("Orchestrator", () => {
 			writeHarnessFile(
 				root,
 				"v0.2.0/gates/code-reviewed.yaml",
-				"id: code-reviewed\ntype: automated\nblocking: true\nstatus: approved\n",
+				"id: code-reviewed\ntype: automated\nblocking: true\ncheck_type: validation\n",
 			);
 			writeHarnessFile(
 				root,
@@ -658,7 +686,7 @@ describe("Orchestrator", () => {
 			writeHarnessFile(
 				root,
 				"v0.2.0/gates/code-reviewed.yaml",
-				"id: code-reviewed\ntype: automated\nblocking: true\nstatus: approved\n",
+				"id: code-reviewed\ntype: automated\nblocking: true\ncheck_type: validation\n",
 			);
 			writeHarnessFile(
 				root,
@@ -794,7 +822,7 @@ describe("Orchestrator", () => {
 					"name: Code Revisado",
 					"type: automated",
 					"blocking: true",
-					"status: approved",
+					"check_type: validation",
 				].join("\n"),
 			);
 			writeHarnessFile(
@@ -805,7 +833,7 @@ describe("Orchestrator", () => {
 					"name: Security Clear",
 					"type: automated",
 					"blocking: true",
-					"status: approved",
+					"check_type: security-scoped",
 				].join("\n"),
 			);
 			writeHarnessFile(
@@ -1085,7 +1113,7 @@ describe("Orchestrator", () => {
 			writeHarnessFile(
 				root,
 				"v0.2.0/gates/code-reviewed.yaml",
-				"id: code-reviewed\ntype: automated\nblocking: true\nstatus: approved\n",
+				"id: code-reviewed\ntype: automated\nblocking: true\ncheck_type: validation\n",
 			);
 			writeHarnessFile(
 				root,
@@ -1182,7 +1210,7 @@ describe("Orchestrator", () => {
 			writeHarnessFile(
 				root,
 				"v0.2.0/gates/code-reviewed.yaml",
-				"id: code-reviewed\ntype: automated\nblocking: true\nstatus: approved\n",
+				"id: code-reviewed\ntype: automated\nblocking: true\ncheck_type: validation\n",
 			);
 			writeHarnessFile(
 				root,

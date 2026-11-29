@@ -131,15 +131,15 @@ describe("PhaseActionRunner", () => {
 		expect(result.error).toContain("not approved");
 	});
 
-	it("AC7b: wait-human passes if gate is approved", async () => {
+	it("AC7b: wait-human ignores a global status: approved on a human gate (ITEM-10)", async () => {
 		const { readFileSync } = await import("node:fs");
 		(readFileSync as any).mockReturnValue("blocking: true\nstatus: approved\ntype: human\ndecisions:\n  approve: aprovação humana");
 		const def = makePhaseDef({
 			actions: [{ type: "wait-human", gate: "human-approved-code" }],
 		});
 		const result = runner.execPhase("/root", makeItem(), def as any);
-		expect(result.ok).toBe(true);
-		expect(result.actions).toContain("wait-human: human-approved-code (approved)");
+		expect(result.ok).toBe(false);
+		expect(result.error).toContain("gate-decision");
 	});
 
 	it("AC9: failed action returns error and logs", async () => {

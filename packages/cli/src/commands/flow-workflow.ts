@@ -17,7 +17,7 @@ import {
 	type WorkflowDefinitionContent,
 } from "../workflow-versions/service.js";
 import { loadHarness, resolveHarnessRoot } from "../harness/loader.js";
-import { signLocalOperation } from "../identity/signing.js";
+import { signWithHumanPresence } from "../identity/presence.js";
 
 function section(title: string): void {
 	console.log(`\n${chalk.bold(title)}`);
@@ -140,9 +140,10 @@ export function workflowPublishCommand(root: string, workflowId: string, actor: 
 /**
  * Faz rollback para uma versão anterior (publica nova versão derivada).
  */
-export function workflowRollbackCommand(root: string, workflowId: string, actor: string, versionNumber: number, reason: string): void {
+export async function workflowRollbackCommand(root: string, workflowId: string, actor: string, versionNumber: number, reason: string): Promise<void> {
 	try {
-		const proof = signLocalOperation(root, actor, "workflow.rollback", { workflowId, versionNumber, reason });
+		const { proof } = await signWithHumanPresence(root, actor, "workflow.rollback", { workflowId, versionNumber, reason }, { summary: `Restaurar a versão ${versionNumber} do workflow ${workflowId}.`, expected: String(versionNumber) });
+		if (!proof) throw new Error("SIGNED_OPERATION_REQUIRED");
 		const restored = rollbackWorkflowVersion(root, workflowId, { versionNumber, actor, reason, proof });
 		section("Workflow rolled back");
 		console.log(`  New version:   ${restored.number}`);

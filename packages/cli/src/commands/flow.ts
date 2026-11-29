@@ -310,9 +310,9 @@ export default function flowCommand() {
 			.requiredOption("--version <version>", "Version number to restore")
 			.requiredOption("--reason <reason>", "Rollback reason")
 			.description("Rollback to a previous version (publishes new derived version)")
-			.action((id: string, options: { actor: string; version: string; reason: string }) => {
+			.action(async (id: string, options: { actor: string; version: string; reason: string }) => {
 				const actor = resolveCliActor(resolve(process.cwd()), options.actor);
-				workflowRollbackCommand(resolve(process.cwd()), id, actor, Number(options.version), options.reason);
+				await workflowRollbackCommand(resolve(process.cwd()), id, actor, Number(options.version), options.reason);
 			});
 
 		workflow
