@@ -93,6 +93,10 @@ function acquire(root: string): () => void {
   throw new Error("WORKSPACE_TRANSACTION_BUSY");
 }
 function isOwner(root: string): boolean { return owner.getStore() === rootKey(root); }
+/** PID written in the workspace transaction lock, or null when the lock is free (or not written yet). */
+export function workspaceTransactionLockOwnerPid(root: string): number | null {
+  return lockOwnerPid(paths(root).lock);
+}
 export function withWorkspaceTransactionLockSync<T>(root: string, action: () => T): T {
   const key = rootKey(root);
   if (owner.getStore() === key) return action();
