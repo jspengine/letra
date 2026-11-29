@@ -17,7 +17,12 @@ import {
 	type WorkspaceResolution,
 } from "../workspace/resolver.js";
 import { getLetraDir } from "./../workspace/resolver.js";
-import { recoverWorkspaceTransaction, withWorkspaceTransactionLock, withWorkspaceTransactionLockSync } from "../domain-operations/workspace-transaction.js";
+import {
+	recoverWorkspaceTransaction,
+	withWorkspaceTransactionLock,
+	withWorkspaceTransactionLockSync,
+	workspaceTransactionLockOwnerPid,
+} from "../domain-operations/workspace-transaction.js";
 import { normalizeStageZone, type LegacyStageZone, type StageZone, type ValidationEvidence } from "@letra/types";
 import type { SecurityBaseline, SecurityReviewReport } from "../security/scoped-review.js";
 
@@ -425,18 +430,91 @@ const ADAPTER_TARGETS: Record<string, string> = {
 	hermes: ".hermes/instructions.md",
 };
 
-export async function writeWorkflow(
-	root: string,
-	options: WriteWorkflowOptions,
-): Promise<WriteWorkflowResult> {
+/** Runs one workflow write at a time in this process, under the transaction lock. */
+async function queuedWorkflowWrite<T>(root: string, write: () => Promise<T>): Promise<T> {
 	let release!: () => void;
 	const previous = workflowWriteQueue;
 	workflowWriteQueue = new Promise<void>((resolve) => { release = resolve; });
 	await previous;
 	try {
-		return await withWorkspaceTransactionLock(root, () => writeWorkflowUnlocked(root, options));
+		return await withWorkspaceTransactionLock(root, write);
 	} finally {
 		release();
+	}
+}
+
+export async function writeWorkflow(
+	root: string,
+	options: WriteWorkflowOptions,
+): Promise<WriteWorkflowResult> {
+	return queuedWorkflowWrite(root, () => writeWorkflowUnlocked(root, options));
+}
+
+/** A configuration change refused on the workflow read under the lock. */
+export interface WorkflowConfigRefusal {
+	status: number;
+	error: string;
+}
+
+export interface UpdateWorkflowConfigOptions
+	extends Omit<WriteWorkflowOptions, "workflow" | "primaryItemId" | "expectedRevision"> {
+	/**
+	 * Applies the change to the workflow read under the lock. Synchronous on
+	 * purpose: nothing can be awaited between that read and the write.
+	 */
+	// biome-ignore lint/suspicious/noConfusingVoidType: a mutation that applies its field returns nothing; only a refusal returns a value.
+	mutate: (workflow: Workflow) => void | WorkflowConfigRefusal;
+	/** Keep `updatedAt` as read (webhook delivery status is not an edit). */
+	keepUpdatedAt?: boolean;
+	/** Base to start from when there is no workflow yet (setup from the board); otherwise 404 "No workflow". */
+	whenMissing?: () => Workflow;
+}
+
+export type UpdateWorkflowConfigResult =
+	| { ok: true; workflow: Workflow; filesUpdated: string[] }
+	| { ok: false; status: number; error: string };
+
+/** In-process holds of the lock (a domain operation of this same server) are waited for this many times. */
+const CONFIG_IN_PROCESS_RETRIES = 40;
+const CONFIG_IN_PROCESS_RETRY_MS = 50;
+
+function isWorkflowConfigRefusal(value: unknown): value is WorkflowConfigRefusal {
+	return typeof value === "object" && value !== null && typeof (value as WorkflowConfigRefusal).status === "number";
+}
+
+/**
+ * ITEM-79: the single write path for workspace configuration (board routes,
+ * webhook status). Re-reads the workflow under the transaction lock and
+ * applies only the caller's field, so an item change written by another
+ * request or process between the caller's read and this write is kept.
+ */
+export async function updateWorkflowConfig(
+	root: string,
+	options: UpdateWorkflowConfigOptions,
+): Promise<UpdateWorkflowConfigResult> {
+	const { mutate, keepUpdatedAt, whenMissing, ...writeOptions } = options;
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await queuedWorkflowWrite(root, async (): Promise<UpdateWorkflowConfigResult> => {
+				const workflow = loadWorkflow(root) ?? whenMissing?.() ?? null;
+				if (!workflow) return { ok: false, status: 404, error: "No workflow" };
+				const refusal = mutate(workflow);
+				if (isWorkflowConfigRefusal(refusal)) return { ok: false, ...refusal };
+				if (!keepUpdatedAt) workflow.updatedAt = now();
+				const written = await writeWorkflowUnlocked(root, { ...writeOptions, workflow });
+				if (!written.ok) return { ok: false, status: 500, error: written.error ?? "WORKFLOW_WRITE_FAILED" };
+				return { ok: true, workflow, filesUpdated: written.filesUpdated };
+			});
+		} catch (error) {
+			if (!(error instanceof Error) || !error.message.startsWith("WORKSPACE_TRANSACTION_BUSY")) throw error;
+			// Another process kept the lock through every retry of acquire():
+			// refuse. A hold by this process (a domain operation awaiting
+			// inside the lock) is not retried by acquire(), so wait for it here.
+			const holder = workspaceTransactionLockOwnerPid(root);
+			if ((holder !== null && holder !== process.pid) || attempt >= CONFIG_IN_PROCESS_RETRIES)
+				return { ok: false, status: 409, error: "WORKSPACE_TRANSACTION_BUSY" };
+			await new Promise((resolveDelay) => setTimeout(resolveDelay, CONFIG_IN_PROCESS_RETRY_MS));
+		}
 	}
 }
 
