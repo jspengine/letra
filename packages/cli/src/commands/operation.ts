@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { Command, Option } from "commander";
 import { resolveCliActor } from "../identity/agent-runtime.js";
 import { activityOperation, migrateRunWorkflowOperation } from "../domain-operations/service.js";
-import { signLocalOperation } from "../identity/signing.js";
+import { signWithHumanPresence } from "../identity/presence.js";
 
 function collectEvidence(value: string, previous: string[]): string[] {
 	return [...previous, value];
@@ -34,13 +34,16 @@ export default function operationCommand(): Command {
 		.requiredOption("--run-revision <revision>", "Expected Run revision", (value) => Number(value))
 		.requiredOption("--expected-revision <revision>", "Direction revision")
 		.requiredOption("--reason <reason>", "Audited migration reason")
-		.action((runId: string, options: { toVersion: string; toStage: string; runRevision: number; expectedRevision: string; reason: string }) => {
+		.action(async (runId: string, options: { toVersion: string; toStage: string; runRevision: number; expectedRevision: string; reason: string }) => {
 			const root = resolve(process.cwd());
 			const actor = resolveCliActor(root);
 			const details = { runId, toWorkflowVersionId: options.toVersion, toStageId: options.toStage, expectedRunRevision: options.runRevision, expectedDirectionRevision: options.expectedRevision, reason: options.reason };
-			// Only a human identity can sign; an agent actor reaches the domain unsigned
-			// and is refused there, audited, with humanRequired (ITEM-51).
-			const proof = actor.startsWith("human:") ? signLocalOperation(root, actor, "run.workflow.migrate", details) : undefined;
+			// Only a human present at the terminal can sign; otherwise the operation
+			// reaches the domain unsigned and is refused there, audited, with
+			// humanRequired (ITEM-51, ITEM-10).
+			const proof = actor.startsWith("human:")
+				? (await signWithHumanPresence(root, actor, "run.workflow.migrate", details, { summary: `Migrar a Run ${runId} para o estágio ${options.toStage}.`, expected: runId })).proof
+				: undefined;
 			printJson(migrateRunWorkflowOperation(root, { ...details, expectedRevision: options.expectedRevision, actor, proof }));
 		});
 
@@ -144,7 +147,9 @@ export default function operationCommand(): Command {
 			const root = resolve(process.cwd());
 			const actor = resolveCliActor(root);
 			const details = { itemId, decision: options.decision, expectedRevision: options.expectedRevision, reason: options.reason };
-			const proof = actor.startsWith("human:") ? signLocalOperation(root, actor, "gate.decision", details) : undefined;
+			const proof = actor.startsWith("human:")
+				? (await signWithHumanPresence(root, actor, "gate.decision", details, { summary: `Decisão "${options.decision}" no gate do ${itemId}: ${options.reason}`, expected: itemId })).proof
+				: undefined;
 			const { decideGateOperation } = await import("../domain-operations/service.js");
 			printJson(await decideGateOperation(root, { ...details, actor, proof }));
 		});

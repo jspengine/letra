@@ -25,6 +25,7 @@ import {
 } from "./service.js";
 import operationCommand from "../commands/operation.js";
 import { signLocalOperation } from "../identity/signing.js";
+import { setHumanPresenceConfirmerForTests } from "../identity/presence.js";
 import { createExecutionRun, readExecutionRuns, updateExecutionRun } from "../execution-runs/store.js";
 import { createWorkflowDefinition, createWorkflowDraft, publishWorkflowDraft, updateWorkflowDraft } from "../workflow-versions/service.js";
 import { commitWorkspaceTransaction, setWorkspaceTransactionFailureInjectorForTests } from "./workspace-transaction.js";
@@ -224,6 +225,7 @@ function authorizedPassageFixture(
 }
 
 afterEach(() => {
+	setHumanPresenceConfirmerForTests(null);
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -1348,23 +1350,40 @@ describe("domain operations", () => {
 			reasonCode: "HUMAN_APPROVAL_REQUIRED",
 			nextDirection: { pendingAC: undefined },
 		});
-		const cwd = process.cwd();
-		const output: string[] = [];
-		const stdout = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
-			output.push(String(chunk));
-			return true;
-		});
-		try {
-			process.chdir(root);
-			await operationCommand().parseAsync([
-				"gate-decision", "ITEM-1", "--decision", "approve",
-				"--expected-revision", expectedRevision, "--reason", reason,
-			], { from: "user" });
-		} finally {
-			process.chdir(cwd);
-			stdout.mockRestore();
-		}
-		const decision = JSON.parse(output.join(""));
+		const gateDecisionCli = async (revision: string) => {
+			const cwd = process.cwd();
+			const output: string[] = [];
+			const stdout = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+				output.push(String(chunk));
+				return true;
+			});
+			const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+			const exitCode = process.exitCode;
+			try {
+				process.chdir(root);
+				await operationCommand().parseAsync([
+					"gate-decision", "ITEM-1", "--decision", "approve",
+					"--expected-revision", revision, "--reason", reason,
+				], { from: "user" });
+			} finally {
+				process.chdir(cwd);
+				stdout.mockRestore();
+				stderr.mockRestore();
+				process.exitCode = exitCode;
+			}
+			return JSON.parse(output.join(""));
+		};
+
+		// No person confirmed at the terminal: the CLI does not sign, the domain
+		// refuses and the item stays where it is (ITEM-10).
+		setHumanPresenceConfirmerForTests(async () => "NO_INTERACTIVE_TERMINAL");
+		const unsigned = await gateDecisionCli(expectedRevision);
+		expect(unsigned).toMatchObject({ outcome: "rejected", humanRequired: true });
+		expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0].stage).not.toBe("code");
+
+		// A person is at the terminal and confirms the decision.
+		setHumanPresenceConfirmerForTests(async () => null);
+		const decision = await gateDecisionCli(resolveAgentDirection(root, "ITEM-1").revision);
 
 		expect(decision).toMatchObject({ outcome: "accepted", reasonCode: "GATE_DECISION_RECORDED", nextDirection: { item: { stage: "code" }, pendingAC: { id: "AC1" } } });
 		expect(readFileSync(join(root, ".letra", "specs", "controlled-operation", "spec.md"), "utf8")).toContain("- [ ] **AC1**");
@@ -1467,6 +1486,8 @@ describe("domain operations", () => {
 			output.push(String(chunk));
 			return true;
 		});
+		// A person is at the terminal and confirms the decision (ITEM-10).
+		setHumanPresenceConfirmerForTests(async () => null);
 		try {
 			process.chdir(root);
 			await operationCommand().parseAsync([
