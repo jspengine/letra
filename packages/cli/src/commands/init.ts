@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -10,8 +10,13 @@ import { supportedAdapterTools } from "../adapters/registry.js";
 import { detectLanguage } from "../adapters/language-registry.js";
 import { writeWorkflow } from "./flow-init.js";
 import type { Workflow } from "./flow-init.js";
-import { initWorkspace, ensureDefaultHarness } from "../workspace/index.js";
-import { LINK_FILE, clearWorkspaceCache, getLetraDir } from "./../workspace/resolver.js";
+import {
+	ensureDefaultHarness,
+	getWorkspacePath,
+	initWorkspace,
+	slugifyWorkspaceName,
+} from "../workspace/index.js";
+import { LETRA_FOLDER, LINK_FILE, clearWorkspaceCache, getLetraDir } from "./../workspace/resolver.js";
 import { resolveCliActor } from "../identity/agent-runtime.js";
 import { PUBLISH_INITIAL_VERSION_COMMAND, publishInitialWorkflowVersion } from "../workflow-versions/bootstrap.js";
 
@@ -155,118 +160,47 @@ function externalWorkspaceWorkflow(
 	};
 }
 
-export async function init(
-	targetPath?: string,
-	options?: { yes?: boolean; serve?: boolean; workspace?: string; noTui?: boolean },
-) {
-	const root = resolve(process.cwd(), targetPath || ".");
+export interface InitOptions {
+	yes?: boolean;
+	serve?: boolean;
+	workspace?: string;
+	/** ITEM-12: keep the data in `.letra/` inside the project (the old default). */
+	local?: boolean;
+	noTui?: boolean;
+}
 
-	if (options?.workspace) {
-		const spinner = ora("Creating workspace...").start();
+interface InitSetup {
+	projectType: string;
+	tool: string;
+}
+
+/** The wizard both modes run: project type and agent tool (ITEM-12 AC4). */
+async function chooseSetup(options: InitOptions): Promise<InitSetup> {
+	if (options.yes || !process.stdin.isTTY) return { projectType: "web-app", tool: "todos" };
+	if (options.noTui !== false) {
 		try {
-			mkdirSync(root, { recursive: true });
-			const { workspaceDir, info } = initWorkspace(options.workspace);
-			ensureDefaultHarness(info.harnessVersion);
-			const workflow = externalWorkspaceWorkflow(
-				options.workspace,
-				root,
-				info.harnessVersion,
-			);
-			writeFileSync(
-				join(workspaceDir, "workflow.json"),
-				JSON.stringify(workflow, null, 2),
-				"utf-8",
-			);
-			writeFileSync(join(root, LINK_FILE), `${workspaceDir}\n`, "utf-8");
-			clearWorkspaceCache();
-			// ITEM-19 AC3: instruction files already in the project (e.g. from a
-			// previous workspace) become the new workspace's bootstrap.
-			const { regenerateWorkspaceAdapters } = await import("./sync.js");
-			const regenerated = regenerateWorkspaceAdapters(root);
-			for (const path of regenerated.conflicts) {
-				console.log(chalk.yellow(`  Arquivo de autoria humana preservado: ${path}`));
-			}
-			// ITEM-35: without a published version no Run is created on claim.
-			const initialVersion = publishInitialVersionForInit(workspaceDir);
-			spinner.succeed(chalk.green(`Workspace "${options.workspace}" created`));
-			if (initialVersion) console.log(initialVersion);
-			console.log(`  ${chalk.gray("Data dir:")}  ${workspaceDir}`);
-			console.log(`  ${chalk.gray("Project:")}   ${root}`);
-			console.log(`  ${chalk.gray("Link:")}      ${join(root, LINK_FILE)}`);
-			console.log(`  ${chalk.gray("Harness:")}   ${info.harnessVersion}`);
-			console.log("");
-			console.log("  Next steps:");
-			console.log(`    ${chalk.cyan("letra status")}               View workspace info`);
-			console.log(`    ${chalk.cyan("letra flow backlog")}         Manage backlog items`);
-			return;
-		} catch (error) {
-			spinner.fail(chalk.red("Failed to create workspace"));
-			if (error instanceof Error) console.error(chalk.red(`  ${error.message}`));
-			process.exit(1);
+			const { runInitWizard } = await import("../tui/init-wizard.js");
+			const result = await runInitWizard();
+			return { projectType: result.projectType, tool: result.tool };
+		} catch {
+			return { projectType: "web-app", tool: "todos" };
 		}
 	}
+	const projectType = await ask("Project type?", ["web-app", "cli", "library", "mobile"]);
+	const toolNames = [...adapterTools.map((adapter) => adapter.label), "Todos"];
+	const tool = (await ask("AI coding agent?", toolNames)).toLowerCase();
+	return { projectType, tool };
+}
 
-	const letraDir = getLetraDir(root);
-
-	if (existsSync(letraDir)) {
-		if (options?.serve) {
-			console.log(chalk.cyan(".letra/ already exists — starting UI..."));
-			await flowServeAction(targetPath, { open: true });
-			return;
-		}
-		console.log(chalk.yellow(".letra/ already exists"));
-		return;
-	}
-
-	const spinner = ora("Initializing Letra...").start();
-
-	try {
-		let projectType = "web-app";
-		let tool = "todos";
-
-		if (options?.yes || !process.stdin.isTTY) {
-			// use defaults
-		} else if (options?.noTui !== false) {
-			spinner.stop();
-			try {
-				const { runInitWizard } = await import("../tui/init-wizard.js");
-				const result = await runInitWizard();
-				projectType = result.projectType;
-				tool = result.tool;
-			} catch {
-				projectType = "web-app";
-				tool = "todos";
-			}
-			spinner.start();
-		} else {
-			spinner.stop();
-
-			projectType = await ask("Project type?", ["web-app", "cli", "library", "mobile"]);
-			const toolNames = [...adapterTools.map((adapter) => adapter.label), "Todos"];
-			const answer = await ask("AI coding agent?", toolNames);
-			tool = answer.toLowerCase();
-
-			spinner.start();
-		}
-
-		mkdirSync(join(letraDir, "decisions"), { recursive: true });
-		mkdirSync(join(letraDir, "specs", "_template"), { recursive: true });
-		mkdirSync(join(letraDir, "adapters"), { recursive: true });
-
-		const lang = detectLanguage(root);
-		const langDisplay = lang ?? "general";
-
-		const stackLine = lang
-			? `- **Stack**: ${lang}`
-			: "- Sem stack específica (projeto general)";
-
-		const codeRules =
-			lang === "Node.js"
-				? "- TypeScript estrito (strict: true)\n- Zero dependencies desnecessárias"
-				: "- Código limpo e documentado\n- Seguir convenções do ecossistema";
-
-		const templateFiles: Record<string, string> = {
-			"context.md": `# Context
+/** Governance files and templates, the same in both modes (ITEM-12 AC3). */
+function governanceTemplates(lang: string | null): Record<string, string> {
+	const stackLine = lang ? `- **Stack**: ${lang}` : "- Sem stack específica (projeto general)";
+	const codeRules =
+		lang === "Node.js"
+			? "- TypeScript estrito (strict: true)\n- Zero dependencies desnecessárias"
+			: "- Código limpo e documentado\n- Seguir convenções do ecossistema";
+	return {
+		"context.md": `# Context
 
 Este arquivo é memória humana curada: intenção, domínio, direção de produto, restrições reais e decisões duráveis.
 Estado vivo, item ativo, AC atual, claim, handoff e próxima ação vêm de \`get_direction\` ou \`letra direction --json\`.
@@ -319,7 +253,7 @@ Decisões humanas que continuam válidas entre sessões.
 
 Perguntas humanas ainda abertas.
 `,
-			"constitution.md": `# Constitution
+		"constitution.md": `# Constitution
 
 ## Arquitetura
 - Adapter layer desde o dia 1 — nunca travar em uma IDE
@@ -337,7 +271,7 @@ ${codeRules}
 ## Segurança
 - Nunca incluir secrets, tokens ou chaves no repositório
 `,
-			"glossary.md": `# Glossary
+		"glossary.md": `# Glossary
 
 | Termo | Definição |
 |-------|-----------|
@@ -348,7 +282,7 @@ ${codeRules}
 | **Constitution** | Regras não-negociáveis de arquitetura, código e workflow. |
 | **Thin Spec** | Spec de no máximo 1 página, focada em outcome. |
 `,
-			"lessons-learned.md": `# Lessons Learned
+		"lessons-learned.md": `# Lessons Learned
 
 ## O que funcionou
 - Pesquisar dores reais do SDD antes de definir arquitetura
@@ -364,13 +298,7 @@ ${codeRules}
 - Lock-in de IDE
 - Spec que vira pseudo-código
 `,
-		};
-		for (const [file, content] of Object.entries(templateFiles)) {
-			writeFileSync(join(letraDir, file), content, "utf-8");
-		}
-
-		const specTemplate = join(letraDir, "specs", "_template.md");
-		const specContent = `# Spec Template
+		"specs/_template.md": `# Spec Template
 
 > Updated: YYYY-MM-DD
 
@@ -388,17 +316,150 @@ O que explicitamente NÃO está neste escopo.
 
 ## Context
 Por que estamos construindo isso.
-`;
-		writeFileSync(specTemplate, specContent);
+`,
+	};
+}
 
-		const configPath = join(letraDir, "config.json");
-		writeFileSync(configPath, adaptConfig(projectType));
+/** Writes the governance files, templates and heuristics config into a data dir. */
+function writeGovernanceTemplates(dataDir: string, lang: string | null, projectType: string): void {
+	mkdirSync(join(dataDir, "decisions"), { recursive: true });
+	mkdirSync(join(dataDir, "specs", "_template"), { recursive: true });
+	mkdirSync(join(dataDir, "adapters"), { recursive: true });
+	for (const [file, content] of Object.entries(governanceTemplates(lang))) {
+		writeFileSync(join(dataDir, file), content, "utf-8");
+	}
+	writeFileSync(join(dataDir, "config.json"), adaptConfig(projectType));
+}
+
+/**
+ * ITEM-12 AC5: the link holds an absolute path of this machine, so it never
+ * belongs in the repository. Appends it once, keeping every existing line and
+ * the file's own line ending.
+ */
+export function ensureGitignoreEntry(projectRoot: string, entry: string): void {
+	const path = join(projectRoot, ".gitignore");
+	const current = existsSync(path) ? readFileSync(path, "utf-8") : "";
+	const lines = current.split(/\r?\n/).map((line) => line.trim());
+	if (lines.includes(entry) || lines.includes(`/${entry}`)) return;
+	const eol = current.includes("\r\n") ? "\r\n" : "\n";
+	const separator = current && !current.endsWith("\n") ? eol : "";
+	writeFileSync(path, `${current}${separator}${entry}${eol}`, "utf-8");
+}
+
+export async function init(targetPath?: string, options: InitOptions = {}) {
+	const root = resolve(process.cwd(), targetPath || ".");
+
+	// ITEM-12 AC7: an initialized project is left as it is. Both markers are
+	// checked on the project itself: getLetraDir would follow the link.
+	const localDir = join(root, LETRA_FOLDER);
+	const linkPath = join(root, LINK_FILE);
+	const existing = existsSync(linkPath) ? LINK_FILE : existsSync(localDir) ? `${LETRA_FOLDER}/` : null;
+	if (existing) {
+		if (options.serve) {
+			console.log(chalk.cyan(`${existing} already exists — starting UI...`));
+			await flowServeAction(targetPath, { open: true });
+			return;
+		}
+		console.log(chalk.yellow(`Projeto já inicializado: ${existing} existe em ${root}; nada foi alterado.`));
+		return;
+	}
+	if (options.local && options.workspace) {
+		console.log(chalk.red("Use --local (dados em .letra/ no projeto) ou --workspace <nome> (dados em ~/.letra), não os dois."));
+		process.exitCode = 1;
+		return;
+	}
+
+	const setup = await chooseSetup(options);
+	if (options.local) {
+		await initLocal(root, targetPath, setup, options);
+		return;
+	}
+	// ITEM-12 AC1: external by default, named after the project folder.
+	await initExternal(root, targetPath, options.workspace ?? basename(root), setup, options);
+}
+
+async function initExternal(
+	root: string,
+	targetPath: string | undefined,
+	name: string,
+	setup: InitSetup,
+	options: InitOptions,
+): Promise<void> {
+	// ITEM-12 AC6: a name in use is refused before anything is written.
+	const workspaceDir = getWorkspacePath(slugifyWorkspaceName(name));
+	if (existsSync(workspaceDir)) {
+		console.log(chalk.red(`WORKSPACE_EXISTS: já existe um workspace "${slugifyWorkspaceName(name)}" em ${workspaceDir}.`));
+		console.log("Próximo passo: letra init --workspace <outro-nome>");
+		process.exitCode = 1;
+		return;
+	}
+	const spinner = ora("Creating workspace...").start();
+	try {
+		mkdirSync(root, { recursive: true });
+		const { info } = initWorkspace(name);
+		ensureDefaultHarness(info.harnessVersion);
+		const lang = detectLanguage(root);
+		// ITEM-12 AC3: the same governance files and templates as the local mode.
+		writeGovernanceTemplates(workspaceDir, lang, setup.projectType);
+		const workflow = externalWorkspaceWorkflow(name, root, info.harnessVersion);
+		// ITEM-12 AC4: the wizard's tool decides which adapters are generated.
+		workflow.tools = TOOL_MAP[setup.tool] || TOOL_MAP.todos;
+		if (lang) workflow.language = lang;
+		writeFileSync(join(workspaceDir, "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
+		writeFileSync(join(root, LINK_FILE), `${workspaceDir}\n`, "utf-8");
+		ensureGitignoreEntry(root, LINK_FILE);
+		clearWorkspaceCache();
+		// ITEM-19 AC3: instruction files already in the project (e.g. from a
+		// previous workspace) become the new workspace's bootstrap.
+		const { regenerateWorkspaceAdapters } = await import("./sync.js");
+		const regenerated = regenerateWorkspaceAdapters(root);
+		for (const path of regenerated.conflicts) {
+			console.log(chalk.yellow(`  Arquivo de autoria humana preservado: ${path}`));
+		}
+		// ITEM-35: without a published version no Run is created on claim.
+		const initialVersion = publishInitialVersionForInit(workspaceDir);
+		spinner.succeed(chalk.green(`Workspace "${name}" created`));
+		if (initialVersion) console.log(initialVersion);
+		console.log(`  ${chalk.gray("Data dir:")}  ${workspaceDir}`);
+		console.log(`  ${chalk.gray("Project:")}   ${root}`);
+		console.log(`  ${chalk.gray("Link:")}      ${join(root, LINK_FILE)} (ignorado pelo Git)`);
+		console.log(`  ${chalk.gray("Harness:")}   ${info.harnessVersion}`);
+		console.log("");
+		console.log("  Next steps:");
+		console.log(`    ${chalk.cyan("letra status")}               View workspace info`);
+		console.log(`    ${chalk.cyan("letra flow backlog")}         Manage backlog items`);
+		console.log(chalk.gray("  Para guardar os dados dentro do projeto, use: letra init --local"));
+	} catch (error) {
+		spinner.fail(chalk.red("Failed to create workspace"));
+		if (error instanceof Error) console.error(chalk.red(`  ${error.message}`));
+		process.exitCode = 1;
+		return;
+	}
+	if (options.serve) {
+		console.log(`\n${chalk.cyan("Opening web UI...")}\n`);
+		await flowServeAction(targetPath, { open: true });
+	}
+}
+
+/** ITEM-12 AC2: `--local` keeps the previous default, `.letra/` in the project. */
+async function initLocal(
+	root: string,
+	targetPath: string | undefined,
+	setup: InitSetup,
+	options: InitOptions,
+): Promise<void> {
+	const letraDir = getLetraDir(root);
+	const spinner = ora("Initializing Letra...").start();
+
+	try {
+		const lang = detectLanguage(root);
+		writeGovernanceTemplates(letraDir, lang, setup.projectType);
 		console.log(`    ${chalk.gray("Created")} .letra/config.json`);
 
-		const tools = TOOL_MAP[tool] || TOOL_MAP.todos;
+		const tools = TOOL_MAP[setup.tool] || TOOL_MAP.todos;
 		generateAdapters(root, tools, { source: "init" });
 
-		if ((tool === "todos" || tool === "vscode") && lang === "Node.js") {
+		if ((setup.tool === "todos" || setup.tool === "vscode") && lang === "Node.js") {
 			const vscodeDir = join(root, ".vscode");
 			if (!existsSync(vscodeDir)) mkdirSync(vscodeDir, { recursive: true });
 			const vscodeSettingsPath = join(vscodeDir, "settings.json");
@@ -442,7 +503,7 @@ Por que estamos construindo isso.
 			writeWorkflow(root, { workflow, source: "init", skipSitrep: true, quiet: true });
 		}
 
-		if (options?.serve) {
+		if (options.serve) {
 			console.log(`\n${chalk.cyan("Opening web UI...")}\n`);
 			await flowServeAction(targetPath, { open: true });
 			return;

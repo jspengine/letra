@@ -20,7 +20,7 @@ describe("ac-false-pos detector", () => {
 	});
 
 	async function initProject() {
-		await init(tmpDir);
+		await init(tmpDir, { local: true });
 	}
 
 	async function createSpec(name: string, accs: string[]) {
