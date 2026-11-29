@@ -312,4 +312,49 @@ describe("workflow routes", () => {
 		expect(wf.locations).toEqual([]);
 		expect(payload(deleteRes)).toEqual({ ok: true, linkRemoved: true });
 	});
+
+	describe("writes only through domain operations (ITEM-11)", () => {
+		async function call(method: string, path: string, wf: Workflow, body?: unknown) {
+			const dependencies = deps();
+			const res = response();
+			const handled = await createWorkflowRoutes(dependencies)(
+				createRequestContext(
+					request(method, body === undefined ? "" : JSON.stringify(body)),
+					res,
+					new URL(`http://localhost${path}`),
+					{ workspaceRoot: "/tmp/letra-workspace", workspaceDir: "/tmp/letra-workspace/.letra", workflow: wf },
+				),
+			);
+			return { handled, res, dependencies };
+		}
+
+		it("AC4: no longer answers /api/move on any method, and moves nothing", async () => {
+			for (const method of ["GET", "POST"]) {
+				const wf = workflow();
+				const { handled, dependencies } = await call(method, "/api/move?item=ITEM-1&stage=code", wf);
+				// Not handled here: the request falls through to the SPA/404, not a move.
+				expect(handled).toBe(false);
+				expect(dependencies.writeWorkflow).not.toHaveBeenCalled();
+				expect(wf.items.find((item) => item.id === "ITEM-1")?.stage).toBe("backlog");
+			}
+		});
+
+		it("AC6: refuses to replace stages, which change only through a published version", async () => {
+			const wf = workflow();
+			const stagesBefore = structuredClone(wf.stages);
+			const { res, dependencies } = await call("PATCH", "/api/workflow", wf, { stages: [{ id: "done", name: "Done", order: 0 }] });
+			expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything());
+			expect(payload(res)).toMatchObject({ error: "STAGES_REQUIRE_PUBLISH", nextCommand: expect.stringContaining("letra flow workflow draft") });
+			expect(dependencies.writeWorkflow).not.toHaveBeenCalled();
+			expect(wf.stages).toEqual(stagesBefore);
+		});
+
+		it("AC6: still updates the workflow name and description", async () => {
+			const wf = workflow();
+			const { res, dependencies } = await call("PATCH", "/api/workflow", wf, { name: "Renamed", description: "New description" });
+			expect(res.writeHead).toHaveBeenCalledWith(200, expect.anything());
+			expect(wf).toMatchObject({ name: "Renamed", description: "New description" });
+			expect(dependencies.writeWorkflow).toHaveBeenCalledTimes(1);
+		});
+	});
 });

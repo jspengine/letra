@@ -98,7 +98,7 @@ function removeLocationLinkIfOwned(locationPath: string, dataDir: string): boole
 }
 
 export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): RouteHandler {
-	return async ({ method, path, req, res, url, workspaceRoot, workspaceDir, workflow }) => {
+	return async ({ method, path, req, res, workspaceRoot, workspaceDir, workflow }) => {
 		if (path === "/api/workflow-definitions" && method === "GET") {
 			sendJson(res, 200, listWorkflowDefinitions(workspaceRoot));
 			return true;
@@ -227,7 +227,16 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 					sendError(res, 404, "No workflow");
 					return true;
 				}
-				if (data.stages !== undefined) workflow.stages = data.stages;
+				// ITEM-11 AC6: stages change only through a workflow version (draft
+				// and publish), where the policy lives; replacing them here bypassed it.
+				if (data.stages !== undefined) {
+					sendJson(res, 409, {
+						error: "STAGES_REQUIRE_PUBLISH",
+						reason: "Os estágios só mudam por uma versão do workflow: crie um rascunho e publique-o.",
+						nextCommand: "letra flow workflow draft <workflow-id>",
+					});
+					return true;
+				}
 				if (data.name !== undefined) workflow.name = data.name;
 				if (data.description !== undefined) workflow.description = data.description;
 				workflow.updatedAt = new Date().toISOString();
@@ -451,28 +460,9 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 			}
 			return true;
 		}
-		if (path === "/api/move") {
-			const itemId = url.searchParams.get("item");
-			const stage = url.searchParams.get("stage");
-			const item = itemId
-				? workflow?.items.find((candidate) => candidate.id === itemId)
-				: null;
-			if (item && stage && workflow) {
-				item.stage = stage;
-				workflow.updatedAt = new Date().toISOString();
-				dependencies.writeWorkflow(workspaceRoot, {
-					workflow,
-					source: "web-ui",
-					primaryItemId: item.id,
-					skipSitrep: true,
-					quiet: true,
-				});
-				dependencies.broadcast();
-			}
-			res.writeHead(302, { Location: "/" });
-			res.end();
-			return true;
-		}
+		// ITEM-11 AC4: `/api/move` was removed. It moved any item to any stage on
+		// any method, GET included, without a session, an actor or a gate check.
+		// Items move only through `operation passage` and the gate decisions.
 		return false;
 	};
 }

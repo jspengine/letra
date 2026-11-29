@@ -4,20 +4,16 @@ import { resolve } from "node:path";
 import { resolveCliActor } from "../identity/agent-runtime.js";
 import { backlogActionAdd, backlogActionList } from "./flow-backlog.js";
 import { flowBoardAction } from "./flow-board.js";
-import { flowDiffAction, flowEditAction } from "./flow-edit-diff.js";
-import { flowExportAction, flowImportAction } from "./flow-export-import.js";
+import { flowDiffAction } from "./flow-edit-diff.js";
+import { flowExportAction } from "./flow-export-import.js";
 import { backlogImportGitHubAction, backlogImportLinearAction } from "./flow-import-issues.js";
 import { flowInitAction } from "./flow-init.js";
 import { flowMoveAction } from "./flow-move.js";
-import { claimAction, releaseAction } from "./flow-claim.js";
 import { handoffAction } from "./flow-handoff.js";
-import { flowAcAction } from "./flow-ac.js";
 import { flowServeAction } from "./flow-serve.js";
 import { flowVisualizeAction } from "./flow-visualize.js";
-import { flowPhasesAction, flowPhaseTransitionAction } from "./flow-phases.js";
-import { flowAutopilotAction } from "./flow-autopilot.js";
-import { flowPhaseRunAction } from "./flow-phase-run.js";
-import { flowBindAction } from "./flow-bind.js";
+import { flowPhasesAction } from "./flow-phases.js";
+import { LEGACY_REDIRECTS, redirectLegacyCommand } from "./legacy-redirect.js";
 import {
 	workflowDraftCommand,
 	workflowDraftRevisionsCommand,
@@ -117,11 +113,17 @@ export default function flowCommand() {
 			flowExportAction(undefined, options);
 		});
 
-	cmd.command("import <file>")
-		.description("Import workflow from a JSON file")
-		.action(async (file: string) => {
-			await flowImportAction(undefined, file);
-		});
+	// ITEM-11 AC1: legacy commands that wrote the workflow directly. They keep
+	// their names for one release and only point to the domain operation.
+	const legacy = (name: string, redirect: (typeof LEGACY_REDIRECTS)[keyof typeof LEGACY_REDIRECTS]) =>
+		cmd
+			.command(name)
+			.description(`[redirecionado] use: ${redirect.nextCommand}`)
+			.allowUnknownOption()
+			.allowExcessArguments()
+			.action(() => redirectLegacyCommand(redirect));
+
+	legacy("import", LEGACY_REDIRECTS.import);
 
 	cmd.command("serve")
 		.option("--port <number>", "Port to listen on", "3000")
@@ -143,18 +145,8 @@ export default function flowCommand() {
 			flowVisualizeAction(undefined, options);
 		});
 
-	cmd.command("claim <item-id>")
-		.description("Claim an item (mark as being worked on)")
-		.action(async (itemId: string) => {
-			await claimAction(undefined, itemId);
-		});
-
-	cmd.command("release")
-		.option("--item <id>", "Specific item to release (releases all by default)")
-		.description("Release claimed item(s)")
-		.action(async (options: { item?: string }) => {
-			await releaseAction(undefined, options);
-		});
+	legacy("claim", LEGACY_REDIRECTS.claim);
+	legacy("release", LEGACY_REDIRECTS.release);
 
 	cmd.command("handoff <item-id>")
 		.option("--to <agent>", "Target agent role (e.g., reviewer, security)")
@@ -178,30 +170,9 @@ export default function flowCommand() {
 			},
 		);
 
-	cmd.command("ac <item-id> <ac-number>")
-		.description("Mark an acceptance criterion as completed in the spec file")
-		.action((itemId: string, acNumber: string) => {
-			flowAcAction(undefined, itemId, acNumber);
-		});
-
-	cmd.command("edit")
-		.option("--name <name>", "New workflow name")
-		.option("--desc <desc>", "New workflow description")
-		.description("Edit workflow metadata")
-		.action(async (options: { name?: string; desc?: string }) => {
-			await flowEditAction(undefined, options);
-		});
-
-	cmd.command("bind")
-		.requiredOption("--template <id>", "Flow template id from the harness")
-		.requiredOption(
-			"--harness-version <version>",
-			"Versioned harness tag (for example: v0.1.1)",
-		)
-		.description("Bind the current workflow to a versioned harness flow")
-		.action(async (options: { template: string; harnessVersion: string }) => {
-			await flowBindAction(undefined, options);
-		});
+	legacy("ac", LEGACY_REDIRECTS.ac);
+	legacy("edit", LEGACY_REDIRECTS.edit);
+	legacy("bind", LEGACY_REDIRECTS.bind);
 
 	cmd.command("diff [v1] [v2]")
 		.description("Show diff between workflow versions")
@@ -216,23 +187,9 @@ export default function flowCommand() {
 			flowPhasesAction(itemId);
 		});
 
-	cmd.command("phase-transition <item-id> <phase>")
-		.description("Transition item to another phase within current stage")
-		.action((itemId: string, phase: string) => {
-			flowPhaseTransitionAction(itemId, phase);
-		});
-
-	cmd.command("autopilot <item-id>")
-		.description("Run auto-pilot: execute automatic transitions until a manual gate or stop")
-		.action(async (itemId: string) => {
-			await flowAutopilotAction(itemId);
-		});
-
-	cmd.command("phase-run <item-id>")
-			.description("Execute actions of the current phase for an item")
-			.action((itemId: string) => {
-				flowPhaseRunAction(itemId);
-			});
+	legacy("phase-transition", LEGACY_REDIRECTS.phaseTransition);
+	legacy("autopilot", LEGACY_REDIRECTS.autopilot);
+	legacy("phase-run", LEGACY_REDIRECTS.phaseRun);
 
 		const workflow = cmd.command("workflow").description("Manage versioned workflow definitions");
 

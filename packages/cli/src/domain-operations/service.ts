@@ -369,6 +369,9 @@ export interface CreateItemInput extends OperationContext {
   spec?: string;
   runId?: string;
   executorId?: string;
+  /** Where an imported item came from (ITEM-11 AC3: imports create through this operation). */
+  source?: "github" | "linear";
+  sourceUrl?: string;
 }
 export interface LinkItemSpecInput extends OperationContext {
   itemId: string;
@@ -791,6 +794,8 @@ async function createItemOperationLocked(
     createdAt: new Date().toISOString(),
     tasks: [],
     ...(specId ? { spec: specId } : {}),
+    ...(input.source ? { source: input.source } : {}),
+    ...(input.sourceUrl?.trim() ? { sourceUrl: input.sourceUrl.trim() } : {}),
   };
   workflow.items.push(item);
   workflow.updatedAt = new Date().toISOString();
