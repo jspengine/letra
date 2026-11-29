@@ -216,6 +216,7 @@ describe("Letra MCP read-only server", () => {
 						"load_reference",
 						"claim",
 						"create_item",
+						"update_item",
 						"link_item_spec",
 						"execution_event",
 						"submit_evidence",
@@ -237,11 +238,11 @@ describe("Letra MCP read-only server", () => {
 				).toBe(14);
 			expect(
 						tools.tools.filter((tool) => tool.annotations?.readOnlyHint === false).length,
-				).toBe(13);
+				).toBe(14);
 			expect(
 						tools.tools.filter((tool) => tool.inputSchema?.additionalProperties === false)
 						.length,
-				).toBe(21);
+				).toBe(22);
 
 			const direction = toolJson(
 				await client.callTool({ name: "get_direction", arguments: { itemId: "ITEM-1" } }),
