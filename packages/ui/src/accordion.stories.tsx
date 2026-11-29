@@ -73,9 +73,7 @@ export const Rich = () => (
 						yet.
 					</p>
 					<p className="text-sm text-[var(--color-text-secondary)]">
-						Ask the security reviewer to run{" "}
-						<code className="font-mono text-xs">letra gate approve security-clear</code>
-						.
+						Ask the security reviewer to record a decision on this item.
 					</p>
 				</div>
 			</AccordionContent>

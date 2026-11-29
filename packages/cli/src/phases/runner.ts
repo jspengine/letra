@@ -1,5 +1,5 @@
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { logEntry } from "../session-log.js";
 import type { PhaseDef } from "../harness/types.js";
@@ -107,9 +107,9 @@ export class PhaseActionRunner {
 							);
 							return {
 								ok: false,
-								error: gateResult.reason?.includes("humana")
-									? `Gate "${gateId}" not approved`
-									: (gateResult.reason ?? `Gate "${gateId}" not approved`),
+								error: gateResult.reason
+									? `Gate "${gateId}" not approved: ${gateResult.reason}`
+									: `Gate "${gateId}" not approved`,
 								actions: results,
 							};
 						}
@@ -129,25 +129,4 @@ export class PhaseActionRunner {
 		}
 		return { ok: true, actions: results };
 	}
-}
-
-export function loadGate(
-	root: string,
-	gateId: string,
-): { blocking: boolean; status: string } | null {
-	const harnessDir = join(getLetraDir(root), "harness");
-	if (!existsSync(harnessDir)) return null;
-	const files = [
-		join(harnessDir, "gates", `${gateId}.yaml`),
-		join(harnessDir, "gates", `${gateId}.yml`),
-	];
-	for (const f of files) {
-		if (existsSync(f)) {
-			const raw = readFileSync(f, "utf-8");
-			const blocking = raw.includes("blocking: true");
-			const status = raw.includes("status: approved") ? "approved" : "pending";
-			return { blocking, status };
-		}
-	}
-	return null;
 }

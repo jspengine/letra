@@ -1530,7 +1530,7 @@ describe("domain operations", () => {
 		writeFileSync(specPath, readFileSync(specPath, "utf-8").replace("- [ ] **AC1**", "- [x] **AC1**"));
 		writeFileSync(
 			join(root, ".letra", "harness", "v0.2.0", "gates", "review-gate.yaml"),
-			"id: review-gate\nname: Review Gate\ntype: automated\nblocking: true\nblocksHandoff: true\nstatus: pending\n",
+			"id: review-gate\nname: Review Gate\ntype: automated\nblocking: true\nblocksHandoff: true\n",
 		);
 		const before = resolveAgentDirection(root, "ITEM-1");
 		const claimed = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf-8"));
@@ -1550,7 +1550,7 @@ describe("domain operations", () => {
 			reason: "Request gated handoff.",
 			actor: "implementer",
 		});
-		expect(result).toMatchObject({ outcome: "rejected", reasonCode: "BLOCKING_GATE" });
+		expect(result).toMatchObject({ outcome: "rejected", reasonCode: "GATE_CHECK_UNCONFIGURED" });
 		const after = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf-8"));
 		expect(after.items[0]).toMatchObject({ claimedBy: "implementer" });
 		expect(after.items[0].handoff).toBeUndefined();
@@ -2010,6 +2010,66 @@ it("allows a backward correction via rework operation without the destination ex
 		const resumed = await claimOperation(root, { itemId: "ITEM-1", actor: "reviewer", executorId: "opencode", capability: "review_code", expectedRevision: approved.afterRevision, reason: "Resume after human approval." });
 		expect(resumed).toMatchObject({ outcome: "accepted", reasonCode: "CLAIM_ACCEPTED", nextDirection: { run: { id: run.id, status: "running" } } });
 		expect(readExecutionRuns(root).runs[0]).toMatchObject({ id: run.id, status: "running", revision: 3, workflowStageId: "review", cycle: { number: 2, endedAt: null }, binding: { roleId: "reviewer", executorId: "opencode" } });
+	});
+
+	it("refuses passage at a human gate until a per-item human decision exists (ITEM-10)", async () => {
+		const root = fixture();
+		configureHarness(root);
+		const created = createWorkflowDefinition(root, {
+			name: "Human gate resume",
+			actor: "human:owner",
+			content: {
+				name: "Human gate resume",
+				initialStageId: "code",
+				stages: [
+					{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] },
+					{ id: "review", allow: ["reviewer"], preferredExecutor: "opencode", transitions: [{ target: "done" }] },
+					{ id: "done", allow: ["reviewer"], final: true },
+				],
+			},
+		});
+		const draft = createWorkflowDraft(root, created.definition.id, "human:owner");
+		const content = structuredClone(draft.content);
+		content.stages.find((stage) => stage.id === "code")!.gate = "human-review";
+		content.stages.find((stage) => stage.id === "review")!.hooks = { on_enter: [{ action: "capture_baseline", auto: true, requiresClaim: false }] };
+		const gateDir = join(root, ".letra", "harness", "v0.2.0", "gates");
+		mkdirSync(gateDir, { recursive: true });
+		writeFileSync(join(gateDir, "human-review.yaml"), "id: human-review\nname: Human Review\ntype: human\nblocking: true\nblocksHandoff: true\ndescription: Explicit human approval\ndecisions:\n  approve: review\n");
+	const rolesDir = join(root, ".letra", "harness", "v0.2.0", "roles");
+	mkdirSync(rolesDir, { recursive: true });
+	writeFileSync(join(rolesDir, "implementer.yaml"), "id: implementer\nlabel: Implementer\nallowedStages:\n  - code\ncapabilities:\n  - read_code\n  - write_code\n  - run_tests\n");
+	writeFileSync(join(rolesDir, "reviewer.yaml"), "id: reviewer\nlabel: Reviewer\nallowedStages:\n  - review\ncapabilities:\n  - read_code\n  - review_code\n  - run_tests\n");
+		updateWorkflowDraft(root, created.definition.id, { expectedRevision: draft.revision, actor: "human:owner", content });
+		const published = publishWorkflowDraft(root, created.definition.id, { expectedRevision: draft.revision + 1, actor: "human:owner", reason: "Publish human gate resume workflow." });
+		const workflowPath = join(getLetraDir(root), "workflow.json");
+		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
+		Object.assign(workflow.items[0], { workflowVersionId: published.id, workflowVersionNumber: published.number, claimedBy: "implementer", claimExecutorId: "codex", claimCapability: "write_code", claimExpiresAt: new Date(Date.now() + 60_000).toISOString() });
+		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
+		configurePassageRuntimeBindings(root);
+		const now = new Date().toISOString();
+		const run = { id: "run-human-gate-passage", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-human-gate-passage", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "waiting-human" as const };
+		createExecutionRun(root, run);
+		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1", "- [x] **AC1"));
+		const before = resolveDirection(root, { runId: run.id });
+		const passageInput = { itemId: "ITEM-1", targetStageId: "review", to: "reviewer", actor: "implementer", executorId: "codex", runId: run.id, summary: "Ready for review", evidence: ["tests passed"], expectedRevision: before.revision, reason: "Try to cross the human gate." };
+		const refused = requestPassageOperation(root, passageInput);
+		expect(refused).toMatchObject({ outcome: "rejected", reasonCode: "HUMAN_APPROVAL_REQUIRED", reason: expect.stringContaining("gate-decision") });
+		expect(JSON.parse(readFileSync(workflowPath, "utf8")).items[0].stage).toBe("code");
+
+		// A global `status: approved` in the gate file must not release the gate (AC2).
+		const gateFile = join(gateDir, "human-review.yaml");
+		writeFileSync(gateFile, readFileSync(gateFile, "utf8") + "status: approved\n");
+		const stillRefused = requestPassageOperation(root, { ...passageInput, expectedRevision: resolveDirection(root, { runId: run.id }).revision });
+		expect(stillRefused).toMatchObject({ outcome: "rejected", reasonCode: "HUMAN_APPROVAL_REQUIRED" });
+		expect(JSON.parse(readFileSync(workflowPath, "utf8")).items[0].stage).toBe("code");
+
+		const current = resolveDirection(root, { runId: run.id });
+		const decision = { itemId: "ITEM-1", decision: "approve" as const, actor: "human:owner", expectedRevision: current.revision, reason: "Human approved the review gate." };
+		const proof = signLocalOperation(root, decision.actor, "gate.decision", { itemId: decision.itemId, decision: decision.decision, expectedRevision: decision.expectedRevision, reason: decision.reason });
+		const approved = await decideGateOperation(root, { ...decision, proof });
+		expect(approved).toMatchObject({ outcome: "accepted", reasonCode: "GATE_DECISION_RECORDED", nextDirection: { item: { stage: "review" } } });
+		expect(readExecutionRuns(root).runs[0]).toMatchObject({ gateDecisions: [{ gateId: "human-review", decision: "approve", decidedBy: "human:owner" }] });
 	});
 
 	it("runs validation through the shared service and audits its result", async () => {

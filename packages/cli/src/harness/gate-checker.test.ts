@@ -211,10 +211,11 @@ describe("GateChecker", () => {
 			} as any);
 
 			expect(result.allowed).toBe(false);
-			expect(result.reason).toContain("pendente");
+			expect(result.reasonCode).toBe("HUMAN_APPROVAL_REQUIRED");
+			expect(result.reason).toContain("gate-decision");
 		});
 
-		it("allows human gate when approved", () => {
+		it("ignores a global status: approved on a human gate (ITEM-10 AC2)", () => {
 			const root = fixture();
 			writeGateFile(
 				root,
@@ -239,10 +240,11 @@ describe("GateChecker", () => {
 				createdAt: new Date().toISOString(),
 			} as any);
 
-			expect(result.allowed).toBe(true);
+			expect(result.allowed).toBe(false);
+			expect(result.reasonCode).toBe("HUMAN_APPROVAL_REQUIRED");
 		});
 
-		it("blocks automated gate when not approved", () => {
+		it("blocks automated gate without check_type (ITEM-10 AC5)", () => {
 			const root = fixture();
 			writeGateFile(
 				root,
@@ -268,9 +270,10 @@ describe("GateChecker", () => {
 			} as any);
 
 			expect(result.allowed).toBe(false);
+			expect(result.reasonCode).toBe("GATE_CHECK_UNCONFIGURED");
 		});
 
-		it("allows automated gate when approved", () => {
+		it("fails closed on automated gate without check_type even with status: approved (ITEM-10 AC5)", () => {
 			const root = fixture();
 			writeGateFile(
 				root,
@@ -295,15 +298,16 @@ describe("GateChecker", () => {
 				createdAt: new Date().toISOString(),
 			} as any);
 
-			expect(result.allowed).toBe(true);
+			expect(result.allowed).toBe(false);
+			expect(result.reasonCode).toBe("GATE_CHECK_UNCONFIGURED");
 		});
 
-		it("blocks external gate when not approved", () => {
+		it("keeps external gate blocked even with status: approved (ITEM-10 AC2)", () => {
 			const root = fixture();
 			writeGateFile(
 				root,
 				"ext-gate",
-				"id: ext-gate\ntype: external\nblocking: true\nstatus: pending\n",
+				"id: ext-gate\ntype: external\nblocking: true\nstatus: approved\n",
 			);
 			const manifest = makeManifest({
 				"ext-gate": {
@@ -324,7 +328,25 @@ describe("GateChecker", () => {
 			} as any);
 
 			expect(result.allowed).toBe(false);
-			expect(result.reason).toContain("externa");
+			expect(result.reasonCode).toBe("GATE_EXTERNAL_UNSUPPORTED");
+		});
+
+		it("never releases a human gate for any item through the gate checker (ITEM-10 AC4)", () => {
+			const root = fixture();
+			writeGateFile(
+				root,
+				"shared-human",
+				"id: shared-human\ntype: human\nblocking: true\nblocksHandoff: true\nstatus: approved\n",
+			);
+			const manifest = makeManifest({
+				"shared-human": { id: "shared-human", name: "Shared Human", type: "human", blocking: true, blocksHandoff: true, description: "Test" },
+			});
+			const checker = new GateChecker(root, manifest);
+			for (const id of ["ITEM-A", "ITEM-B"]) {
+				const item = { id, description: "test", stage: "review", createdAt: new Date().toISOString() } as any;
+				expect(checker.check("shared-human", item)).toMatchObject({ allowed: false, reasonCode: "HUMAN_APPROVAL_REQUIRED" });
+				expect(checker.checkHandoffAllowed("shared-human", item)).toMatchObject({ allowed: false, reasonCode: "HUMAN_APPROVAL_REQUIRED" });
+			}
 		});
 
 		it("uses custom decision label from gate YAML", () => {
@@ -508,10 +530,11 @@ describe("GateChecker", () => {
 
 			expect(result.allowed).toBe(false);
 			expect(result.blocksHandoff).toBe(true);
+			expect(result.reasonCode).toBe("HUMAN_APPROVAL_REQUIRED");
 			expect(result.reason).toContain("spec-approved");
 		});
 
-		it("allows handoff when gate blocksHandoff but is approved", () => {
+		it("does not release a blocksHandoff gate because the file says status: approved (ITEM-10 AC2)", () => {
 			const root = fixture();
 			writeGateFile(
 				root,
@@ -537,7 +560,8 @@ describe("GateChecker", () => {
 				createdAt: new Date().toISOString(),
 			} as any);
 
-			expect(result.allowed).toBe(true);
+			expect(result.allowed).toBe(false);
+			expect(result.reasonCode).toBe("HUMAN_APPROVAL_REQUIRED");
 		});
 
 	it("allows handoff when gate does not block handoff", () => {
@@ -573,8 +597,8 @@ describe("GateChecker", () => {
 		const root = fixture();
 		const dir = join(root, ".letra", "harness", "v0.2.0", "gates");
 		mkdirSync(dir, { recursive: true });
-		writeFileSync(join(dir, "code-reviewed.yaml"), "id: code-reviewed\ntype: automated\nblocking: true\nstatus: approved\n");
-		const manifest = makeManifest({ "code-reviewed": { id: "code-reviewed", name: "Code Reviewed", type: "automated", blocking: true, blocksHandoff: false, description: "Test" } });
+		writeFileSync(join(dir, "code-reviewed.yaml"), "id: code-reviewed\ntype: automated\nblocking: true\ncheck_type: validation\n");
+		const manifest = makeManifest({ "code-reviewed": { id: "code-reviewed", name: "Code Reviewed", type: "automated", blocking: true, blocksHandoff: false, description: "Test", check_type: "validation" } });
 		const now = new Date();
 		const result = new GateChecker(root, manifest).check("code-reviewed", {
 			id: "ITEM-1",

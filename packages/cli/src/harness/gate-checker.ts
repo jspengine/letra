@@ -17,9 +17,13 @@ export interface GateResult {
 	blocksHandoff?: boolean;
 }
 
+/**
+ * Flags legíveis do arquivo de gate em disco. O campo `status` do YAML é
+ * ignorado de propósito: aprovação de gate só existe como decisão por item
+ * (`operation gate-decision`), nunca como estado global do gate.
+ */
 interface GateRuntimeStatus {
 	blocksHandoff: boolean;
-	status: string;
 }
 
 function loadGateStatusFromDisk(root: string, gateId: string): GateRuntimeStatus | null {
@@ -36,10 +40,7 @@ function loadGateStatusFromDisk(root: string, gateId: string): GateRuntimeStatus
 		for (const f of files) {
 			if (existsSync(f)) {
 				const raw = parseSimpleYaml(readFileSync(f, "utf-8"));
-				return {
-					blocksHandoff: raw.blocksHandoff === true,
-					status: raw.status === "approved" ? "approved" : "pending",
-				};
+				return { blocksHandoff: raw.blocksHandoff === true };
 			}
 		}
 	}
@@ -123,9 +124,7 @@ export class GateChecker {
 		if (!this.getGate(gateId) && !this.getRuntimeStatus(gateId)) {
 			return { allowed: false, reasonCode: "GATE_NOT_FOUND", reason: `Gate "${gateId}" não encontrado`, blocksHandoff: true };
 		}
-		const blocksHandoff = this.checkBlocksHandoff(gateId);
-
-		if (!blocksHandoff) {
+		if (!this.checkBlocksHandoff(gateId)) {
 			return { allowed: true };
 		}
 
@@ -133,15 +132,6 @@ export class GateChecker {
 		if (!gateResult.allowed) {
 			return {
 				...gateResult,
-				blocksHandoff: true,
-			};
-		}
-
-		const runtime = this.getRuntimeStatus(gateId);
-		if (runtime && runtime.status !== "approved") {
-			return {
-				allowed: false,
-				reason: `Gate "${gateId}" blocks handoff and is not approved`,
 				blocksHandoff: true,
 			};
 		}
@@ -173,27 +163,23 @@ export class GateChecker {
 			const preCheck = this.runDeclarativeCheck(gate.pre_check, item);
 			if (!preCheck.allowed) return preCheck;
 		}
-		const runtime = this.getRuntimeStatus(gate.id);
-		if (!runtime) {
-			return { allowed: false, reason: `Gate "${gate.id}" não encontrado` };
-		}
-		if (runtime.status !== "approved") {
-			const decisionLabel = gate.decisions?.approve ?? "aprovação";
-			return { allowed: false, reason: `Gate "${gate.id}" pendente de ${decisionLabel}` };
-		}
-		return { allowed: true };
+		// Gate humano nunca é liberado por leitura: quem move o item é a
+		// decisão por item registrada em `operation gate-decision`.
+		const decisionLabel = gate.decisions?.approve ?? "aprovação";
+		return {
+			allowed: false,
+			reasonCode: "HUMAN_APPROVAL_REQUIRED",
+			reason: `Gate "${gate.id}" exige decisão humana (${decisionLabel}); registre-a com \`letra operation gate-decision\`.`,
+		};
 	}
 
 	private checkAutomatedGate(gate: Gate, item: Item): GateResult {
 		if (gate.check_type) return this.runDeclarativeCheck(gate.check_type, item);
-		const runtime = this.getRuntimeStatus(gate.id);
-		if (!runtime) {
-			return { allowed: false, reasonCode: "GATE_CHECK_UNCONFIGURED", reason: `Gate automatizado "${gate.id}" não declara check_type nem possui status verificável.` };
-		}
-		if (runtime.status !== "approved") {
-			return { allowed: false, reason: `Gate "${gate.id}" pendente de validação` };
-		}
-		return { allowed: true };
+		return {
+			allowed: false,
+			reasonCode: "GATE_CHECK_UNCONFIGURED",
+			reason: `Gate automatizado "${gate.id}" não declara check_type; declare um check ou use um gate humano com gate-decision.`,
+		};
 	}
 
 	private runDeclarativeCheck(checkType: GateCheckType, item: Item): GateResult {
@@ -286,14 +272,12 @@ export class GateChecker {
 	}
 
 	private checkExternalGate(gate: Gate): GateResult {
-		const runtime = this.getRuntimeStatus(gate.id);
-		if (!runtime) {
-			return { allowed: false, reason: `Gate "${gate.id}" não encontrado` };
-		}
-		if (runtime.status !== "approved") {
-			return { allowed: false, reason: `Gate "${gate.id}" pendente de validação externa` };
-		}
-		return { allowed: true };
+		// Sem mecanismo próprio de validação externa, falha fechado.
+		return {
+			allowed: false,
+			reasonCode: "GATE_EXTERNAL_UNSUPPORTED",
+			reason: `Gate externo "${gate.id}" não tem mecanismo de validação configurado e permanece bloqueado.`,
+		};
 	}
 
 	private checkHasSpecFile(item: Item): GateResult {
