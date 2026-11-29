@@ -24,6 +24,7 @@ import {
 	runSecurityReviewOperation,
 	migrateRunWorkflowOperation,
 	createItemOperation,
+	updateItemOperation,
 	linkItemSpecOperation,
 } from "../domain-operations/service.js";
 import { logEntry } from "../session-log.js";
@@ -167,8 +168,8 @@ export const AGENT_PROFILE_TOOLS: ReadonlySet<string> = new Set([
 	"request_handoff",
 	"request_rework",
 	// Fora (use --profile full): get_context duplica direction+spec+health;
-	// request_transition é coberto por request_passage; create_item/link_item_spec
-	// são planejamento; get_activity, get_spec_catalog, get_health, list_gates,
+	// request_transition é coberto por request_passage; create_item/update_item/
+	// link_item_spec são planejamento; get_activity, get_spec_catalog, get_health, list_gates,
 	// list_roles e workflow_* de leitura são observação/administração.
 ]);
 
@@ -442,6 +443,7 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 	});
 	server.registerTool("claim", { description: "Solicita claim exclusivo.", inputSchema: { itemId: z.string(), executorId: z.string(), capability: z.string(), expectedRevision, reason, ttlMinutes: z.number().optional(), idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => jsonText(await claimOperation(operationRoot, { ...input, actor: mcpActor() })));
 	server.registerTool("create_item", { description: "Cria item no primeiro estágio usando a operação canônica. Quem pode criar é definido só pelo campo actors do estágio no workflow. O ID incremental é padrão; itemId permite escolher ITEM-N.", inputSchema: { description: z.string().trim().min(1).max(4000), itemId: z.string().trim().optional(), spec: z.string().trim().optional(), runId: z.string().optional(), executorId: z.string().optional(), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async ({ description, itemId, spec, runId, executorId, expectedRevision: revision, reason: why, idempotencyKey }) => jsonText(await createItemOperation(operationRoot, { id: itemId, description, spec, runId, executorId, expectedRevision: revision, reason: why, idempotencyKey, actor: mcpActor() })));
+	server.registerTool("update_item", { description: "Altera a descrição de um item pela operação canônica. Quem pode alterar segue a mesma política de quem pode criar: o campo actors do estágio no workflow.", inputSchema: { itemId: z.string().trim().min(1), description: z.string().trim().min(1).max(4000), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async ({ itemId, description, expectedRevision: revision, reason: why, idempotencyKey }) => jsonText(await updateItemOperation(operationRoot, { itemId, description, expectedRevision: revision, reason: why, idempotencyKey, actor: mcpActor() })));
 	server.registerTool("link_item_spec", { description: "Vincula uma spec existente e seus ACs ao item pela operação canônica revision-aware.", inputSchema: { itemId: z.string(), specId: z.string().trim().min(1), runId: z.string(), executorId: z.string(), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => jsonText(await linkItemSpecOperation(operationRoot, { ...input, actor: mcpActor() })));
 	server.registerTool("execution_event", { description: "Registra started, heartbeat, succeeded ou failed.", inputSchema: { itemId: z.string(), status: z.enum(["started", "heartbeat", "succeeded", "failed"]), executorId: z.string(), expectedRevision, reason, message: z.string().optional(), recovery: z.enum(["retry", "release", "handoff", "human"]).optional(), errorCode: z.string().optional(), idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => jsonText(await recordExecutionEvent(operationRoot, { ...input, actor: mcpActor() })));
 	server.registerTool("submit_evidence", { description: "Registra evidência estruturada confinada.", inputSchema: { itemId: z.string(), executorId: z.string(), expectedRevision, reason, evidence: z.array(z.object({ kind: z.enum(["diff", "file", "command", "test", "artifact"]), value: z.string(), source: z.string(), observedAt: z.string().optional(), sha256: z.string().optional(), exitCode: z.number().optional() })), idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => jsonText(await submitEvidenceOperation(operationRoot, { ...input, actor: mcpActor() })));

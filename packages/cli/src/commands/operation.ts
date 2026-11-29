@@ -128,6 +128,21 @@ export default function operationCommand(): Command {
 		});
 
 	command
+		.command("update-item <item-id>")
+		.requiredOption("--description <description>", "Nova descrição do item")
+		.requiredOption("--expected-revision <revision>", "Direction revision returned by Letra")
+		.requiredOption("--reason <reason>", "Reason for the change")
+		.option("--actor <actor>", "Identidade do actor (padrão: a do runtime atual)", undefined)
+		.option("--idempotency-key <key>", "Idempotency key")
+		.action(async (itemId: string, options: { description: string; expectedRevision: string; reason: string; actor?: string; idempotencyKey?: string }) => {
+			// Who may edit is the stage's policy, as for creation; the actor is the
+			// caller's real identity, so an agent is audited as the agent (ITEM-51).
+			const actor = resolveCliActor(resolve(process.cwd()), options.actor);
+			const { updateItemOperation } = await import("../domain-operations/service.js");
+			printJson(await updateItemOperation(resolve(process.cwd()), { itemId, description: options.description, expectedRevision: options.expectedRevision, reason: options.reason, actor, idempotencyKey: options.idempotencyKey }));
+		});
+
+	command
 		.command("validate")
 		.requiredOption("--expected-revision <revision>", "Direction revision returned by Letra")
 		.requiredOption("--reason <reason>", "Reason for the operation")

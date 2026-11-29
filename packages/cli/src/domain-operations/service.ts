@@ -1081,6 +1081,20 @@ export async function updateItemOperation(
     operation: "update_item",
   });
   if (invalid) return invalid;
+  return withWorkspaceWriteLock(root, () =>
+    updateItemOperationLocked(root, input),
+  );
+}
+
+async function updateItemOperationLocked(
+  root: string,
+  input: UpdateItemInput,
+): Promise<OperationResult> {
+  const invalid = guardInvalidWorkspace(root, input, {
+    itemId: input.itemId,
+    operation: "update_item",
+  });
+  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
@@ -1097,17 +1111,12 @@ export async function updateItemOperation(
       input,
       subject,
     );
-  const humanCheck = requireLocalHumanStrict(
-    workspaceRoot,
-    input.actor,
-    "item.update",
-  );
-  if (humanCheck)
+  if (input.description !== undefined && !input.description.trim())
     return rejected(
       workspaceRoot,
       before,
-      "HUMAN_ACTOR_REQUIRED",
-      humanCheck,
+      "DESCRIPTION_REQUIRED",
+      "A descrição do item não pode ficar vazia.",
       input,
       subject,
     );
@@ -1124,7 +1133,36 @@ export async function updateItemOperation(
       input,
       subject,
     );
-  if (input.description !== undefined) item.description = input.description;
+  // Editing an item is acting in the stage it is in: the same `actors` policy
+  // that decides who may create there decides who may edit there (ADR D1–D3).
+  // The definition comes from the published version, not the stages copy.
+  const currentStage = resolveActiveFlow(workspaceRoot).flow?.stages.find(
+    (candidate) => candidate.id === item.stage,
+  );
+  const refusal = stageActorRefusal(
+    workspaceRoot,
+    currentStage?.actors ?? "any",
+    input.actor,
+    "item.update",
+  );
+  if (refusal)
+    return rejected(
+      workspaceRoot,
+      before,
+      refusal.reasonCode,
+      refusal.reason,
+      input,
+      subject,
+      // A forged human identity is fixed by the caller alone, retrying under
+      // its own identity; a human-only stage keeps the default humanRequired.
+      refusal.reasonCode === "ACTOR_IDENTITY_MISMATCH"
+        ? {
+            humanRequired: false,
+            nextCommand: `letra operation update-item ${shellArg(item.id)} --description ${shellArg(input.description?.trim() ?? item.description)} --expected-revision <revision> --reason <reason>`,
+          }
+        : {},
+    );
+  if (input.description !== undefined) item.description = input.description.trim();
   if (input.tasks !== undefined) item.tasks = input.tasks;
   workflow.updatedAt = new Date().toISOString();
   const write = await writeWorkflow(workspaceRoot, {

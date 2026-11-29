@@ -332,6 +332,71 @@ describe("domain operations", () => {
 			expect(reserved).toMatchObject({ outcome: "rejected", reasonCode: "ACTOR_IDENTITY_MISMATCH", humanRequired: false });
 			expect(JSON.parse(readFileSync(workflowPath, "utf8")).items).toEqual(itemsBefore);
 		});
+
+		describe("editing an item follows the same policy as creating it", () => {
+			async function update(root: string, actor: string, itemId: string, description: string) {
+				return updateItemOperation(root, {
+					itemId,
+					description,
+					// Item operations compare the item's direction, not the workspace's.
+					expectedRevision: resolveDirection(root, { itemId }).revision,
+					reason: "Fix the item description.",
+					actor,
+				});
+			}
+
+			function descriptionOf(root: string, itemId: string): string | undefined {
+				const workflow = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8"));
+				return workflow.items.find((item: { id: string }) => item.id === itemId)?.description;
+			}
+
+			it("lets an agent fix the description of an item in a stage open to everyone, auditing the agent", async () => {
+				const root = stageActorsFixture();
+				await create(root, "agent:claude-code", "code", "ITEM-2");
+				for (const actor of ["agent:claude-code", "mcp:analyst"]) {
+					const result = await update(root, actor, "ITEM-2", `Fixed by ${actor}.`);
+					expect(result).toMatchObject({ outcome: "accepted", reasonCode: "ITEM_UPDATED" });
+					expect(descriptionOf(root, "ITEM-2")).toBe(`Fixed by ${actor}.`);
+				}
+				const audit = loadSessionLog(root).entries.filter((entry) => entry.details?.reasonCode === "ITEM_UPDATED");
+				expect(JSON.stringify(audit)).toContain("agent:claude-code");
+			});
+
+			it("refuses an agent editing an item in a human-only stage, leaving it untouched", async () => {
+				const root = stageActorsFixture();
+				await create(root, "human:owner", "review", "ITEM-5");
+				const original = descriptionOf(root, "ITEM-5");
+				for (const actor of ["agent:claude-code", "mcp:analyst"]) {
+					const result = await update(root, actor, "ITEM-5", "Changed by an agent.");
+					expect(result).toMatchObject({ outcome: "rejected", reasonCode: "STAGE_HUMAN_ONLY", humanRequired: true });
+				}
+				expect(descriptionOf(root, "ITEM-5")).toBe(original);
+			});
+
+			it("lets the verified local human edit an item in a human-only stage", async () => {
+				const root = stageActorsFixture();
+				await create(root, "human:owner", "review", "ITEM-5");
+				const result = await update(root, "human:owner", "ITEM-5", "Changed by the owner.");
+				expect(result).toMatchObject({ outcome: "accepted", reasonCode: "ITEM_UPDATED" });
+				expect(descriptionOf(root, "ITEM-5")).toBe("Changed by the owner.");
+			});
+
+			it("refuses a human identity that does not match the local one before checking the stage", async () => {
+				const root = stageActorsFixture();
+				await create(root, "agent:claude-code", "code", "ITEM-2");
+				const result = await update(root, "human:someone-else", "ITEM-2", "Forged edit.");
+				expect(result).toMatchObject({ outcome: "rejected", reasonCode: "ACTOR_IDENTITY_MISMATCH", humanRequired: false });
+				expect(descriptionOf(root, "ITEM-2")).toBe("Created by agent:claude-code in code.");
+			});
+
+			it("refuses an empty description", async () => {
+				const root = stageActorsFixture();
+				await create(root, "agent:claude-code", "code", "ITEM-2");
+				const result = await update(root, "agent:claude-code", "ITEM-2", "   ");
+				expect(result).toMatchObject({ outcome: "rejected", reasonCode: "DESCRIPTION_REQUIRED" });
+				expect(descriptionOf(root, "ITEM-2")).toBe("Created by agent:claude-code in code.");
+			});
+		});
 	});
 
 	it("reclaims an expired Run using the same item direction revision returned by get_direction", async () => {
