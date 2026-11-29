@@ -33,7 +33,7 @@ import {
 interface TemplateStage {
 	id: string;
 	name: string;
-	zone?: "todo" | "doing" | "done";
+	zone?: import("@letra/types").StageZone | import("@letra/types").LegacyStageZone;
 }
 
 const LEGACY_BOOTSTRAP_TEMPLATES: Record<string, { name: string; stages: TemplateStage[] }> = {

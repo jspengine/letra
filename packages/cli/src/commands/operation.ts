@@ -1,6 +1,8 @@
 import { resolve } from "node:path";
 import { Command, Option } from "commander";
-import { resolveCliActor } from "../identity/agent-runtime.js";
+import { resolveCliActor, resolveCliOnBehalfOf } from "../identity/agent-runtime.js";
+import { presenceProofFor } from "../identity/policy-presence.js";
+import { itemActionPresenceDetails, PRESENCE_OPERATIONS, transitionPresenceDetails } from "../workflow-policy/policy.js";
 import { activityOperation, migrateRunWorkflowOperation } from "../domain-operations/service.js";
 import { signWithHumanPresence } from "../identity/presence.js";
 
@@ -120,11 +122,16 @@ export default function operationCommand(): Command {
 		.command("activate-work <item-id>")
 		.requiredOption("--expected-revision <revision>", "Direction revision returned by Letra")
 		.requiredOption("--reason <reason>", "Human prioritization reason")
-		.option("--actor <actor>", "Identidade humana", undefined)
+		.option("--actor <actor>", "Identidade do actor (padrão: a do runtime atual)", undefined)
 		.action(async (itemId: string, options: { expectedRevision: string; reason: string; actor: string }) => {
-			const actor = resolveCliActor(resolve(process.cwd()), options.actor);
-			const { activateWorkOperation } = await import("../domain-operations/service.js");
-			printJson(await activateWorkOperation(resolve(process.cwd()), { itemId, expectedRevision: options.expectedRevision, reason: options.reason, actor }));
+			// ITEM-69: who may activate is the workflow's `activate` policy; the CLI
+			// has no human check of its own and asks for presence only if declared.
+			const root = resolve(process.cwd());
+			const actor = resolveCliActor(root, options.actor);
+			const onBehalfOf = resolveCliOnBehalfOf(root, actor);
+			const { activateWorkOperation, effectiveItemActionPolicy } = await import("../domain-operations/service.js");
+			const proof = await presenceProofFor(root, { actor, onBehalfOf }, effectiveItemActionPolicy(root, { action: "activate", itemId }), PRESENCE_OPERATIONS.activate, itemActionPresenceDetails({ itemId, expectedRevision: options.expectedRevision }), { summary: `Ativar o ${itemId}: ${options.reason}`, expected: itemId });
+			printJson(await activateWorkOperation(root, { itemId, expectedRevision: options.expectedRevision, reason: options.reason, actor, onBehalfOf, proof }));
 		});
 
 	command
@@ -137,9 +144,29 @@ export default function operationCommand(): Command {
 		.action(async (itemId: string, options: { description: string; expectedRevision: string; reason: string; actor?: string; idempotencyKey?: string }) => {
 			// Who may edit is the stage's policy, as for creation; the actor is the
 			// caller's real identity, so an agent is audited as the agent (ITEM-51).
-			const actor = resolveCliActor(resolve(process.cwd()), options.actor);
-			const { updateItemOperation } = await import("../domain-operations/service.js");
-			printJson(await updateItemOperation(resolve(process.cwd()), { itemId, description: options.description, expectedRevision: options.expectedRevision, reason: options.reason, actor, idempotencyKey: options.idempotencyKey }));
+			const root = resolve(process.cwd());
+			const actor = resolveCliActor(root, options.actor);
+			const onBehalfOf = resolveCliOnBehalfOf(root, actor);
+			const { updateItemOperation, effectiveItemActionPolicy } = await import("../domain-operations/service.js");
+			const proof = await presenceProofFor(root, { actor, onBehalfOf }, effectiveItemActionPolicy(root, { action: "update", itemId }), PRESENCE_OPERATIONS.update, itemActionPresenceDetails({ itemId, expectedRevision: options.expectedRevision }), { summary: `Alterar o ${itemId}: ${options.reason}`, expected: itemId });
+			printJson(await updateItemOperation(root, { itemId, description: options.description, expectedRevision: options.expectedRevision, reason: options.reason, actor, onBehalfOf, proof, idempotencyKey: options.idempotencyKey }));
+		});
+
+	command
+		.command("delete-item <item-id>")
+		.requiredOption("--expected-revision <revision>", "Direction revision returned by Letra")
+		.requiredOption("--reason <reason>", "Reason for removing the item")
+		.option("--actor <actor>", "Identidade do actor (padrão: a do runtime atual)", undefined)
+		.option("--idempotency-key <key>", "Idempotency key")
+		.action(async (itemId: string, options: { expectedRevision: string; reason: string; actor?: string; idempotencyKey?: string }) => {
+			// ITEM-69 AC6: removal follows the workflow's `delete` policy for the
+			// item's stage; the actor is the caller's real identity (ITEM-51).
+			const root = resolve(process.cwd());
+			const actor = resolveCliActor(root, options.actor);
+			const onBehalfOf = resolveCliOnBehalfOf(root, actor);
+			const { deleteItemOperation, effectiveItemActionPolicy } = await import("../domain-operations/service.js");
+			const proof = await presenceProofFor(root, { actor, onBehalfOf }, effectiveItemActionPolicy(root, { action: "delete", itemId }), PRESENCE_OPERATIONS.delete, itemActionPresenceDetails({ itemId, expectedRevision: options.expectedRevision }), { summary: `Remover o ${itemId}: ${options.reason}`, expected: itemId });
+			printJson(await deleteItemOperation(root, { itemId, expectedRevision: options.expectedRevision, reason: options.reason, actor, onBehalfOf, proof, idempotencyKey: options.idempotencyKey }));
 		});
 
 	command
@@ -161,12 +188,13 @@ export default function operationCommand(): Command {
 		.action(async (itemId: string, options: { decision: "approve" | "request-changes" | "reject"; expectedRevision: string; reason: string }) => {
 			const root = resolve(process.cwd());
 			const actor = resolveCliActor(root);
+			const onBehalfOf = resolveCliOnBehalfOf(root, actor);
 			const details = { itemId, decision: options.decision, expectedRevision: options.expectedRevision, reason: options.reason };
-			const proof = actor.startsWith("human:")
-				? (await signWithHumanPresence(root, actor, "gate.decision", details, { summary: `Decisão "${options.decision}" no gate do ${itemId}: ${options.reason}`, expected: itemId })).proof
-				: undefined;
-			const { decideGateOperation } = await import("../domain-operations/service.js");
-			printJson(await decideGateOperation(root, { ...details, actor, proof }));
+			// ITEM-69: the presence of a gate decision is the one the workflow
+			// declares; a human gate without a declaration still asks (ITEM-10).
+			const { decideGateOperation, effectiveGateDecisionPolicy } = await import("../domain-operations/service.js");
+			const proof = await presenceProofFor(root, { actor, onBehalfOf }, effectiveGateDecisionPolicy(root, { itemId, decision: options.decision }), "gate.decision", details, { summary: `Decisão "${options.decision}" no gate do ${itemId}: ${options.reason}`, expected: itemId });
+			printJson(await decideGateOperation(root, { ...details, actor, onBehalfOf, proof }));
 		});
 
 	command.command("evidence <item-id>")
@@ -251,14 +279,20 @@ export default function operationCommand(): Command {
 					idempotencyKey?: string;
 				},
 			) => {
-				const { requestTransitionOperation } = await import("../domain-operations/service.js");
+				const root = resolve(process.cwd());
+				const { requestTransitionOperation, effectiveTransitionPolicy } = await import("../domain-operations/service.js");
+				const onBehalfOf = resolveCliOnBehalfOf(root, options.actor);
+				const from = (await import("./flow-init.js")).loadWorkflow(root)?.items.find((item) => item.id === itemId)?.stage ?? "";
+				const proof = await presenceProofFor(root, { actor: options.actor, onBehalfOf }, effectiveTransitionPolicy(root, { itemId, targetStageId: options.to }), PRESENCE_OPERATIONS.transition, transitionPresenceDetails({ itemId, from, to: options.to, expectedRevision: options.expectedRevision }), { summary: `Mover o ${itemId} para ${options.to}: ${options.reason}`, expected: itemId });
 				printJson(
-					await requestTransitionOperation(resolve(process.cwd()), {
+					await requestTransitionOperation(root, {
 						itemId,
 						targetStageId: options.to,
 						expectedRevision: options.expectedRevision,
 						reason: options.reason,
 						actor: options.actor,
+						onBehalfOf,
+						proof,
 						idempotencyKey: options.idempotencyKey,
 					}),
 				);
@@ -277,8 +311,12 @@ export default function operationCommand(): Command {
 		.option("--actor <actor>", "Source role", "agent:codex")
 		.option("--idempotency-key <key>", "Idempotency key")
 		.action(async (itemId: string, options: { stage: string; to: string; executor: string; summary: string; expectedRevision: string; reason: string; evidence: string[]; actor: string; run?: string; idempotencyKey?: string }) => {
-			const { requestPassageOperation } = await import("../domain-operations/service.js");
-			printJson(await requestPassageOperation(resolve(process.cwd()), { itemId, targetStageId: options.stage, to: options.to, executorId: options.executor, runId: options.run, summary: options.summary, evidence: options.evidence, expectedRevision: options.expectedRevision, reason: options.reason, actor: options.actor, idempotencyKey: options.idempotencyKey }));
+			const root = resolve(process.cwd());
+			const { requestPassageOperation, effectiveTransitionPolicy } = await import("../domain-operations/service.js");
+			const onBehalfOf = resolveCliOnBehalfOf(root, options.actor);
+			const from = (await import("./flow-init.js")).loadWorkflow(root)?.items.find((item) => item.id === itemId)?.stage ?? "";
+			const proof = await presenceProofFor(root, { actor: options.actor, onBehalfOf }, effectiveTransitionPolicy(root, { itemId, targetStageId: options.stage }), PRESENCE_OPERATIONS.transition, transitionPresenceDetails({ itemId, from, to: options.stage, expectedRevision: options.expectedRevision }), { summary: `Passar o ${itemId} para ${options.stage}: ${options.reason}`, expected: itemId });
+			printJson(await requestPassageOperation(root, { itemId, targetStageId: options.stage, to: options.to, executorId: options.executor, runId: options.run, summary: options.summary, evidence: options.evidence, expectedRevision: options.expectedRevision, reason: options.reason, actor: options.actor, onBehalfOf, proof, idempotencyKey: options.idempotencyKey }));
 		});
 
 	command

@@ -1,3 +1,4 @@
+import { normalizeStageZone } from "@letra/types";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { adapterDiagnosticFiles } from "../../adapters/registry.js";
@@ -63,7 +64,7 @@ export const harnessStaleDetector: Detector = {
 			);
 			const backlogStageIds = new Set(
 				(workflow?.stages || [])
-					.filter((s) => s.id === "backlog" || s.zone === "todo")
+					.filter((s) => s.id === "backlog" || normalizeStageZone(s.zone) === "preparation")
 					.map((s) => s.id),
 			);
 			let activeStageId: string | undefined;

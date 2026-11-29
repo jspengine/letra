@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import type { Workflow } from "../../commands/flow-init.js";
+import type { UpdateWorkflowConfigOptions, Workflow } from "../../commands/flow-init.js";
 import { createRequestContext } from "../request-context.js";
 import { createSpecRoutes, type SpecRouteDependencies } from "./spec-routes.js";
 
@@ -29,24 +29,50 @@ function response() {
 
 function dependencies() {
 	const writeSpec = vi.fn();
-	const writeWorkflow = vi.fn();
+	// Stands in for the workflow re-read under the lock (ITEM-79).
+	const stored = workflow();
+	const updateWorkflowConfig = vi.fn(
+		async (_root: string, options: UpdateWorkflowConfigOptions) => {
+			options.mutate(stored);
+			return { ok: true as const, workflow: stored, filesUpdated: [] };
+		},
+	);
 	return {
 		deps: {
 			loadResolvedSpecs: vi.fn().mockReturnValue([]),
 			writeSpec,
 			clearSpec: vi.fn(),
 			validateSpec: vi.fn().mockReturnValue({ id: "auth", issues: [], valid: true }),
-			writeWorkflow,
+			updateWorkflowConfig,
 			broadcast: vi.fn(),
 		} as unknown as SpecRouteDependencies,
 		writeSpec,
-		writeWorkflow,
+		updateWorkflowConfig,
+		stored,
 	};
 }
 
 describe("spec routes", () => {
+	it("ITEM-79: PUT writes only the spec file, not the workflow", async () => {
+		const { deps, writeSpec, updateWorkflowConfig } = dependencies();
+		const context = createRequestContext(
+			request("PUT", '{"content":"# Spec v2"}'),
+			response(),
+			new URL("http://localhost/api/specs/auth"),
+			{
+				workspaceRoot: "C:\\workspace",
+				workspaceDir: "C:\\workspace\\.letra",
+				workflow: workflow(),
+			},
+		);
+
+		await expect(createSpecRoutes(deps)(context)).resolves.toBe(true);
+		expect(writeSpec).toHaveBeenCalledWith("C:\\workspace\\.letra", "auth", "# Spec v2");
+		expect(updateWorkflowConfig).not.toHaveBeenCalled();
+	});
+
 	it("writes spec content and workflow links through explicit gateways", async () => {
-		const { deps, writeSpec, writeWorkflow } = dependencies();
+		const { deps, writeSpec, updateWorkflowConfig, stored } = dependencies();
 		const res = response();
 		const context = createRequestContext(
 			request("POST", '{"id":"auth","content":"# Spec"}'),
@@ -61,10 +87,11 @@ describe("spec routes", () => {
 
 		await expect(createSpecRoutes(deps)(context)).resolves.toBe(true);
 		expect(writeSpec).toHaveBeenCalledWith("C:\\workspace\\.letra", "auth", "# Spec");
-		expect(writeWorkflow).toHaveBeenCalledWith(
+		expect(updateWorkflowConfig).toHaveBeenCalledWith(
 			"C:\\workspace",
 			expect.objectContaining({ source: "web-ui" }),
 		);
+		expect(stored.specLinks).toEqual({ auth: { path: "specs/auth/spec.md" } });
 	});
 
 	it("delegates validation to the spec service", async () => {

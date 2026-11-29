@@ -1,3 +1,4 @@
+import { publishSigned } from "../test/publish-signed.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
@@ -11,7 +12,7 @@ import { claimCanonically } from "../test/canonical-claim.js";
 import { ensureSharedHarness } from "../workspace/resolution.js";
 import { resolveAgentDirection, resolveDirection } from "../agent-direction/service.js";
 import { resolveLocalIdentity } from "../identity/service.js";
-import { createWorkflowDefinition, publishWorkflowDraft } from "../workflow-versions/service.js";
+import { createWorkflowDefinition } from "../workflow-versions/service.js";
 import * as syncCommand from "./sync.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -252,7 +253,7 @@ describe("FlowServer HTTP API integration", () => {
 				actor: identity.id,
 				content: { name: "Parallel execution integration", initialStageId: "code", stages: [{ id: "code", transitions: [{ target: "review" }] }, { id: "review", final: true }] },
 			});
-			const published = publishWorkflowDraft(root, created.definition.id, { expectedRevision: 1, actor: identity.id, reason: "Pin parallel integration Runs." });
+			const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: identity.id, reason: "Pin parallel integration Runs." });
 			const workflow = createTestWorkflow();
 			for (const [id, description] of [["ITEM-E2E-A", "Agent A task"], ["ITEM-E2E-B", "Agent B task"]]) {
 				workflow.items.push({ id, description, stage: "code", createdAt: new Date().toISOString(), spec: "auth", workflowVersionId: published.id } as Item);

@@ -1,3 +1,4 @@
+import { normalizeStageZone } from "@letra/types";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Detector, DiagnosticResult } from "../types.js";
@@ -15,7 +16,7 @@ function loadActiveStages(workflowPath: string): Set<string> {
 		const active = new Set<string>();
 		if (hasZoneInfo) {
 			for (const s of stages) {
-				if (s.zone === "doing" || s.zone === "done") {
+				if (normalizeStageZone(s.zone) === "flow" || normalizeStageZone(s.zone) === "done") {
 					active.add(s.id);
 				}
 			}

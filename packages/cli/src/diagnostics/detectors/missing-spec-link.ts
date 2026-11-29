@@ -1,3 +1,4 @@
+import { normalizeStageZone } from "@letra/types";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Detector, DiagnosticResult } from "../types.js";
@@ -18,7 +19,7 @@ export const missingSpecLinkDetector: Detector = {
 		const backlogStageIds = new Set(
 			stages
 				.filter(
-					(s: { id: string; zone?: string }) => s.zone === "todo" || s.id === "backlog",
+					(s: { id: string; zone?: string }) => normalizeStageZone(s.zone) === "preparation" || s.id === "backlog",
 				)
 				.map((s: { id: string }) => s.id),
 		);

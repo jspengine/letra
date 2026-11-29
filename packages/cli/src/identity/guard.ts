@@ -13,7 +13,8 @@ export const OPERATION_REQUIRED_LEVELS = {
 	"workflow.transition.force": "local",
 	"workflow.activate": "local",
 	"gate.decision": "signed",
-	"workflow.publish": "local",
+	// ITEM-69 AC11: publishing decides the policy, presence included, so it is signed.
+	"workflow.publish": "signed",
 	"workflow.rollback": "signed",
 	"run.workflow.migrate": "signed",
 } as const satisfies Record<string, OperationLevel>;

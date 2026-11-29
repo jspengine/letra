@@ -1,3 +1,4 @@
+import { normalizeStageZone } from "@letra/types";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -60,7 +61,7 @@ function findActiveItem(workflow: Workflow) {
 	const activeStages = workflow.stages
 		.filter(
 			(s) =>
-				s.zone === "doing" ||
+				normalizeStageZone(s.zone) === "flow" ||
 				(!s.zone && s.order > 0 && s.order < workflow.stages.length - 1),
 		)
 		.map((s) => s.id);

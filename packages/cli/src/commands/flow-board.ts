@@ -1,3 +1,4 @@
+import { normalizeStageZone } from "@letra/types";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
@@ -7,7 +8,7 @@ import { loadWorkflow } from "./flow-init.js";
 import type { Workflow } from "./flow-init.js";
 import { getLetraDir } from "./../workspace/resolver.js";
 
-type BoardStage = Pick<ResolvedFlowStage, "id" | "name" | "order" | "zone">;
+type BoardStage = Pick<ResolvedFlowStage, "id" | "name" | "order"> & { zone?: Workflow["stages"][number]["zone"] };
 
 export function resolveBoardStages(
 	workflow: Workflow,
@@ -91,7 +92,7 @@ export function flowBoard(root: string): void {
 
 	const backlogStageIds = new Set(
 		boardStages
-			.filter((stage) => stage.zone === "todo" || stage.id === "backlog")
+			.filter((stage) => normalizeStageZone(stage.zone) === "preparation" || stage.id === "backlog")
 			.map((stage) => stage.id),
 	);
 

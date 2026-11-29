@@ -1,3 +1,4 @@
+import { publishSigned } from "../test/publish-signed.js";
 import { existsSync, mkdtempSync, mkdirSync, cpSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +28,7 @@ import operationCommand from "../commands/operation.js";
 import { signLocalOperation } from "../identity/signing.js";
 import { setHumanPresenceConfirmerForTests } from "../identity/presence.js";
 import { createExecutionRun, readExecutionRuns, updateExecutionRun } from "../execution-runs/store.js";
-import { createWorkflowDefinition, createWorkflowDraft, publishWorkflowDraft, updateWorkflowDraft } from "../workflow-versions/service.js";
+import { createWorkflowDefinition, createWorkflowDraft, updateWorkflowDraft } from "../workflow-versions/service.js";
 import { commitWorkspaceTransaction, setWorkspaceTransactionFailureInjectorForTests } from "./workspace-transaction.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { RepetitionPolicy } from "../workflow-versions/repetition-policy.js";
@@ -186,7 +187,7 @@ function authorizedPassageFixture(
 			],
 		},
 	});
-	const published = publishWorkflowDraft(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish role-separated passage." });
+	const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish role-separated passage." });
 	const rolesRoot = join(root, ".letra", "harness", "v0.2.0", "roles");
 	writeFileSync(join(rolesRoot, "implementer.yaml"), "id: implementer\nlabel: Implementer\nallowedStages:\n  - code\ncapabilities:\n  - read_code\n  - write_code\n  - run_tests\n");
 	writeFileSync(join(rolesRoot, "reviewer.yaml"), "id: reviewer\nlabel: Reviewer\nallowedStages:\n  - review\n  - done\ncapabilities:\n  - read_code\n  - review_code\n  - run_tests\n");
@@ -268,7 +269,7 @@ describe("domain operations", () => {
 				},
 			});
 			const draft = createWorkflowDraft(root, created.definition.id, "human:owner");
-			publishWorkflowDraft(root, created.definition.id, { expectedRevision: draft.revision, actor: "human:owner", reason: "Publish stage actors workflow." });
+			publishSigned(root, created.definition.id, { expectedRevision: draft.revision, actor: "human:owner", reason: "Publish stage actors workflow." });
 			return root;
 		}
 
@@ -656,7 +657,7 @@ describe("domain operations", () => {
 		const latestContent = structuredClone(draft.content);
 		latestContent.stages.find((stage) => stage.id === "review")!.preferredExecutor = "codex";
 		updateWorkflowDraft(root, workflowId, { expectedRevision: draft.revision, actor: "human:owner", content: latestContent });
-		publishWorkflowDraft(root, workflowId, { expectedRevision: draft.revision + 1, actor: "human:owner", reason: "Change the active version executor preference." });
+		publishSigned(root, workflowId, { expectedRevision: draft.revision + 1, actor: "human:owner", reason: "Change the active version executor preference." });
 		expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0].workflowVersionId).toBe(pinnedVersionId);
 
 		const passage = requestPassageOperation(root, input);
@@ -771,7 +772,7 @@ describe("domain operations", () => {
 				],
 			},
 		});
-		const published = publishWorkflowDraft(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Pin arbitrary workflow." });
+		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Pin arbitrary workflow." });
 		const workflowPath = join(root, ".letra", "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.items[0].stage = "intake";
@@ -798,7 +799,7 @@ describe("domain operations", () => {
 		configureHarness(root);
 		configurePassageRuntimeBindings(root);
 		const created = createWorkflowDefinition(root, { name: "Passage", actor: "human:owner", content: { name: "Passage", initialStageId: "code", stages: [{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] }, { id: "review", allow: ["reviewer"], final: true }] } });
-		const published = publishWorkflowDraft(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish passage flow." });
+		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish passage flow." });
 		const workflowPath = join(root, ".letra", "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { workflowVersionId: published.id, workflowVersionNumber: published.number, claimedBy: "implementer", claimExecutorId: "codex", claimCapability: "write_code", claimRevision: "sha256:claim", claimExpiresAt: new Date(Date.now() + 60_000).toISOString(), claimTtlMinutes: 30 });
@@ -866,7 +867,7 @@ describe("domain operations", () => {
 		configureHarness(root);
 		configurePassageRuntimeBindings(root);
 		const created = createWorkflowDefinition(root, { name: "Passage recovery", actor: "human:owner", content: { name: "Passage recovery", initialStageId: "code", stages: [{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] }, { id: "review", allow: ["reviewer"], final: true }] } });
-		const published = publishWorkflowDraft(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish recoverable passage." });
+		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish recoverable passage." });
 		const workflowPath = join(root, ".letra", "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { workflowVersionId: published.id, claimedBy: "implementer", claimExecutorId: "codex", claimExpiresAt: new Date(Date.now() + 60_000).toISOString() });
@@ -894,7 +895,7 @@ describe("domain operations", () => {
 		configureHarness(root);
 		configurePassageRuntimeBindings(root);
 		const created = createWorkflowDefinition(root, { name: "Passage", actor: "human:owner", content: { name: "Passage", initialStageId: "code", stages: [{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] }, { id: "review", allow: ["reviewer"], final: true }] } });
-		const published = publishWorkflowDraft(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish passage flow." });
+		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish passage flow." });
 		const workflowPath = join(root, ".letra", "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { workflowVersionId: published.id, claimedBy: "implementer", claimExecutorId: "codex", claimExpiresAt: new Date(Date.now() + 60_000).toISOString() });
@@ -947,12 +948,12 @@ describe("domain operations", () => {
 		writeFileSync(join(root, "specs", "controlled-operation", "spec.md"), "# Spec\n- [ ] **AC1**: migration test\n");
 		const actor = "human:owner";
 		const definition = createWorkflowDefinition(root, { name: "Migration", actor, content: { name: "Migration", initialStageId: "code", stages: [{ id: "code", transitions: [{ target: "review" }] }, { id: "review", final: true }] } });
-		const v1 = publishWorkflowDraft(root, definition.definition.id, { expectedRevision: 1, actor, reason: "v1" });
+		const v1 = publishSigned(root, definition.definition.id, { expectedRevision: 1, actor, reason: "v1" });
 		const draft = JSON.parse(JSON.stringify(v1.content));
 		// Publish a second immutable version with the same stage contract.
 		createWorkflowDraft(root, definition.definition.id, actor, 1);
 		updateWorkflowDraft(root, definition.definition.id, { expectedRevision: 1, actor, content: draft });
-		const v2 = publishWorkflowDraft(root, definition.definition.id, { expectedRevision: 2, actor, reason: "v2" });
+		const v2 = publishSigned(root, definition.definition.id, { expectedRevision: 2, actor, reason: "v2" });
 		const now = new Date().toISOString();
 		const run = { id: "run-migrate", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "agent:test", identityId: "test", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-1", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: v1.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
 		createExecutionRun(root, run);
@@ -976,7 +977,7 @@ describe("domain operations", () => {
 		writeFileSync(join(root, "specs", "controlled-operation", "spec.md"), "# Spec\n- [ ] **AC1**: migration test\n");
 		const actor = "human:owner";
 		const definition = createWorkflowDefinition(root, { name: "Migration", actor, content: { name: "Migration", initialStageId: "code", stages: [{ id: "code", final: true }] } });
-		const v1 = publishWorkflowDraft(root, definition.definition.id, { expectedRevision: 1, actor, reason: "v1" });
+		const v1 = publishSigned(root, definition.definition.id, { expectedRevision: 1, actor, reason: "v1" });
 		createWorkflowDraft(root, definition.definition.id, actor, 1);
 		const now = new Date().toISOString();
 		const run = { id: "run-stale", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "agent:test", identityId: "test", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: actor, referenceId: "grant-1", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: v1.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
@@ -1041,7 +1042,7 @@ describe("domain operations", () => {
 				],
 			},
 		});
-		const published = publishWorkflowDraft(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish security hook flow." });
+		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish security hook flow." });
 		const workflowPath = join(root, ".letra", "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { stage: "security", workflowVersionId: published.id, workflowVersionNumber: published.number, securityBaseline: captureSecurityBaseline(root) });
@@ -1202,7 +1203,7 @@ describe("domain operations", () => {
 		const root = fixture();
 		configureHarness(root);
 		const created = createWorkflowDefinition(root, { name: "AC Run", actor: "human:owner", content: { name: "AC Run", initialStageId: "code", stages: [{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] }, { id: "review", allow: ["reviewer"], final: true }] } });
-		const published = publishWorkflowDraft(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish AC Run flow." });
+		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish AC Run flow." });
 		const workflowPath = join(root, ".letra", "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { workflowVersionId: published.id, claimedBy: "implementer", claimExecutorId: "codex", claimExpiresAt: new Date(Date.now() + 60_000).toISOString() });
@@ -1241,7 +1242,7 @@ describe("domain operations", () => {
 			actor: "human:owner",
 			content: { name: "Audit Run workflow", initialStageId: "code", stages: [{ id: "code", transitions: [{ target: "review" }] }, { id: "review", final: true }] },
 		});
-		const published = publishWorkflowDraft(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Pin workflow for audit test." });
+		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Pin workflow for audit test." });
 		const workflowPath = join(root, ".letra", "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.items[0].workflowVersionId = published.id;
@@ -2072,7 +2073,7 @@ it("allows a backward correction via rework operation without the destination ex
 	writeFileSync(join(rolesDir, "implementer.yaml"), "id: implementer\nlabel: Implementer\nallowedStages:\n  - code\ncapabilities:\n  - read_code\n  - write_code\n  - run_tests\n");
 	writeFileSync(join(rolesDir, "reviewer.yaml"), "id: reviewer\nlabel: Reviewer\nallowedStages:\n  - review\ncapabilities:\n  - read_code\n  - review_code\n  - run_tests\n");
 		updateWorkflowDraft(root, created.definition.id, { expectedRevision: draft.revision, actor: "human:owner", content });
-		const published = publishWorkflowDraft(root, created.definition.id, { expectedRevision: draft.revision + 1, actor: "human:owner", reason: "Publish human gate resume workflow." });
+		const published = publishSigned(root, created.definition.id, { expectedRevision: draft.revision + 1, actor: "human:owner", reason: "Publish human gate resume workflow." });
 		const workflowPath = join(getLetraDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { workflowVersionId: published.id, workflowVersionNumber: published.number, claimedBy: "implementer", claimExecutorId: "codex", claimCapability: "write_code", claimExpiresAt: new Date(Date.now() + 60_000).toISOString() });
@@ -2126,7 +2127,7 @@ it("allows a backward correction via rework operation without the destination ex
 	writeFileSync(join(rolesDir, "implementer.yaml"), "id: implementer\nlabel: Implementer\nallowedStages:\n  - code\ncapabilities:\n  - read_code\n  - write_code\n  - run_tests\n");
 	writeFileSync(join(rolesDir, "reviewer.yaml"), "id: reviewer\nlabel: Reviewer\nallowedStages:\n  - review\ncapabilities:\n  - read_code\n  - review_code\n  - run_tests\n");
 		updateWorkflowDraft(root, created.definition.id, { expectedRevision: draft.revision, actor: "human:owner", content });
-		const published = publishWorkflowDraft(root, created.definition.id, { expectedRevision: draft.revision + 1, actor: "human:owner", reason: "Publish human gate resume workflow." });
+		const published = publishSigned(root, created.definition.id, { expectedRevision: draft.revision + 1, actor: "human:owner", reason: "Publish human gate resume workflow." });
 		const workflowPath = join(getLetraDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { workflowVersionId: published.id, workflowVersionNumber: published.number, claimedBy: "implementer", claimExecutorId: "codex", claimCapability: "write_code", claimExpiresAt: new Date(Date.now() + 60_000).toISOString() });
@@ -2293,7 +2294,7 @@ it("allows a backward correction via rework operation without the destination ex
 		const root = fixture();
 		configureHarness(root);
 		const created = createWorkflowDefinition(root, { name: "Validation Run", actor: "human:owner", content: { name: "Validation Run", initialStageId: "code", stages: [{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] }, { id: "review", allow: ["reviewer"], final: true }] } });
-		const published = publishWorkflowDraft(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish validation flow." });
+		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish validation flow." });
 		const workflowPath = join(root, ".letra", "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { workflowVersionId: published.id, claimedBy: "implementer", claimExecutorId: "codex", claimExpiresAt: new Date(Date.now() + 60_000).toISOString() });

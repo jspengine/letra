@@ -141,7 +141,7 @@ export interface FlowStage {
 	id: string;
 	name: string;
 	order: number;
-	zone: "todo" | "doing" | "done";
+	zone: import("@letra/types").StageZone | import("@letra/types").LegacyStageZone;
 	description?: string;
 	agents: string[];
 	gate: string | null;

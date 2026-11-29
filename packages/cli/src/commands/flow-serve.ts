@@ -2,8 +2,8 @@ import { type IncomingMessage, type ServerResponse, createServer } from "node:ht
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { detectProjectName, loadWorkflow, writeWorkflow } from "./flow-init.js";
-import type { Workflow } from "./flow-init.js";
+import { detectProjectName, loadWorkflow, updateWorkflowConfig, writeWorkflow } from "./flow-init.js";
+import type { WebhookConfig, Workflow } from "./flow-init.js";
 import {
 	loadHarness,
 	resolveHarnessRoot,
@@ -240,7 +240,7 @@ export class FlowServer {
 				writeSpec,
 				clearSpec,
 				validateSpec,
-				writeWorkflow,
+				updateWorkflowConfig,
 				broadcast: () => this.broadcast(),
 			}),
 		);
@@ -283,7 +283,7 @@ export class FlowServer {
 		);
 		this.router.register(
 			createWorkflowRoutes({
-				writeWorkflow,
+				updateWorkflowConfig,
 				resolveActiveFlow: resolveActiveFlowFor,
 				detectWorkspaceName: detectProjectName,
 				loadHarness: (workspaceRoot) =>
@@ -624,27 +624,44 @@ export class FlowServer {
 			timestamp: new Date().toISOString(),
 			...payload,
 		});
+		const delivered = new Map<string, Pick<WebhookConfig, "lastStatus" | "lastSentAt">>();
 		for (const wh of matching) {
+			let lastStatus: WebhookConfig["lastStatus"];
 			try {
 				const res = await fetch(wh.url, {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body,
 				});
-				wh.lastStatus = res.ok ? "ok" : "error";
+				lastStatus = res.ok ? "ok" : "error";
 			} catch {
-				wh.lastStatus = "error";
+				lastStatus = "error";
 			}
-			wh.lastSentAt = new Date().toISOString();
+			delivered.set(wh.id, { lastStatus, lastSentAt: new Date().toISOString() });
 		}
-		writeWorkflow(workspaceRoot, {
-			workflow: wf,
-			source: "web-ui",
-			skipAdapters: true,
-			skipSitrep: true,
-			skipLog: true,
-			quiet: true,
-		});
+		// ITEM-79: the fetches above take as long as the receivers do, and the
+		// next stage's agent claims in that window. Write only the delivery
+		// status, on the workflow re-read under the lock, matched by id; a
+		// webhook removed meanwhile is skipped.
+		try {
+			const written = await updateWorkflowConfig(workspaceRoot, {
+				source: "web-ui",
+				skipAdapters: true,
+				skipSitrep: true,
+				skipLog: true,
+				quiet: true,
+				keepUpdatedAt: true,
+				mutate: (current) => {
+					for (const wh of current.webhooks ?? []) {
+						const status = delivered.get(wh.id);
+						if (status) Object.assign(wh, status);
+					}
+				},
+			});
+			if (!written.ok) console.error(`Webhook status not recorded (${event}): ${written.error}`);
+		} catch (error) {
+			console.error(`Webhook status not recorded (${event}): ${(error as Error).message}`);
+		}
 	}
 
 	start(): Promise<void> {

@@ -1,5 +1,6 @@
 import { readdirSync, existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { normalizeStageZone } from "@letra/types";
 import { parseSimpleYaml } from "./parse";
 import type {
 	ActivityActionHint,
@@ -356,9 +357,8 @@ export function loadHarness(root: string): HarnessManifest | null {
 					id: String(s.id ?? ""),
 					name: String(s.name ?? s.id ?? ""),
 					order: typeof s.order === "number" ? s.order : Number(s.order ?? 0),
-					zone: ["todo", "doing", "done"].includes(s.zone)
-						? (s.zone as StageDef["zone"])
-						: undefined,
+					// ITEM-69: old zones (todo, doing) read as preparation and flow.
+					zone: normalizeStageZone(s.zone),
 					description: String(s.description ?? ""),
 					agents: Array.isArray(s.agents)
 						? s.agents.map((a: any) => String(a))

@@ -17,7 +17,7 @@ function sources(overrides: Partial<ActivityContextSources> = {}): ActivityConte
 			id: "neutral-stage",
 			name: "Neutral Stage",
 			order: 1,
-			zone: "doing",
+			zone: "flow",
 			roleIds: [],
 			roles: [],
 			agents: [],

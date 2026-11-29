@@ -33,7 +33,7 @@ const activeFlow: ResolvedFlowDefinition = {
 			id: "alpha-x",
 			name: "Intent Work",
 			order: 0,
-			zone: "doing",
+			zone: "flow",
 			roleIds: ["operator"],
 			roles: [],
 			agents: ["operator"],

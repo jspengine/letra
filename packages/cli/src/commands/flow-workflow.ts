@@ -14,6 +14,7 @@ import {
 	rollbackWorkflowVersion,
 	updateWorkflowDraft,
 	validateWorkflowContent,
+	workflowPublicationDetails,
 	type WorkflowDefinitionContent,
 } from "../workflow-versions/service.js";
 import { loadHarness, resolveHarnessRoot } from "../harness/loader.js";
@@ -122,11 +123,19 @@ export function workflowValidateCommand(root: string, workflowId: string): void 
 }
 
 /**
- * Publica um rascunho como nova versão.
+ * Publica um rascunho como nova versão. Publicar decide a política do
+ * workflow, inclusive quem assina as decisões de gate, então exige a
+ * assinatura com presença (ITEM-69 AC11): a pessoa confirma no terminal; dentro
+ * de um agente, de um pipe ou de um script nenhuma prova é emitida e o domínio
+ * recusa com SIGNED_OPERATION_REQUIRED, sem publicar nada.
  */
-export function workflowPublishCommand(root: string, workflowId: string, actor: string, expectedRevision: number, reason: string): void {
+export async function workflowPublishCommand(root: string, workflowId: string, actor: string, expectedRevision: number, reason: string): Promise<void> {
 	try {
-		const published = publishWorkflowDraft(root, workflowId, { expectedRevision, actor, reason });
+		const draft = getWorkflowDraft(root, workflowId);
+		const proof = actor.startsWith("human:")
+			? (await signWithHumanPresence(root, actor, "workflow.publish", workflowPublicationDetails(draft.content, reason), { summary: `Publicar o rascunho do workflow ${workflowId} como nova versão.`, expected: workflowId })).proof
+			: undefined;
+		const published = publishWorkflowDraft(root, workflowId, { expectedRevision, actor, reason, proof });
 		section("Workflow published");
 		console.log(`  Version:  ${published.number}`);
 		console.log(`  ID:       ${published.id}`);
@@ -134,6 +143,7 @@ export function workflowPublishCommand(root: string, workflowId: string, actor: 
 		console.log(`  Hash:     ${published.contentHash}`);
 	} catch (error) {
 		console.log(chalk.red(`Erro: ${(error as Error).message}`));
+		process.exitCode = 1;
 	}
 }
 

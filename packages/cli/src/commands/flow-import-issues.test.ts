@@ -1,9 +1,10 @@
+import { publishSigned } from "../test/publish-signed.js";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadSessionLog } from "../session-log.js";
-import { createWorkflowDefinition, createWorkflowDraft, publishWorkflowDraft } from "../workflow-versions/service.js";
+import { createWorkflowDefinition, createWorkflowDraft } from "../workflow-versions/service.js";
 import { backlogImportGitHub, backlogImportLinear } from "./flow-import-issues.js";
 import { type Workflow, saveWorkflow } from "./flow-init.js";
 
@@ -223,7 +224,7 @@ describe("flow-import-issues", () => {
 				},
 			});
 			const draft = createWorkflowDraft(tmpDir, created.definition.id, "human:owner");
-			publishWorkflowDraft(tmpDir, created.definition.id, { expectedRevision: draft.revision, actor: "human:owner", reason: "Publish import policy." });
+			publishSigned(tmpDir, created.definition.id, { expectedRevision: draft.revision, actor: "human:owner", reason: "Publish import policy." });
 		}
 
 		let previousExitCode: typeof process.exitCode;

@@ -3,9 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { BOARD_EXECUTOR_ID, activateFromBoard, boardClaimRequest, isBacklogActivation, stageExitRequiresGateDecision } from "./board-passage";
 
 describe("backlog activation", () => {
-	it("treats leaving a todo-zone stage as activation, not a passage", () => {
-		expect(isBacklogActivation(stage({ id: "backlog", zone: "todo" }))).toBe(true);
-		expect(isBacklogActivation(stage({ id: "design", zone: "doing" }))).toBe(false);
+	it("treats leaving a preparation stage without roles as activation, not a passage", () => {
+		// ITEM-69: the server reads `todo` as `preparation` and `doing` as `flow`.
+		expect(isBacklogActivation(stage({ id: "backlog", zone: "preparation" }))).toBe(true);
+		expect(isBacklogActivation(stage({ id: "design", zone: "flow" }))).toBe(false);
 		expect(isBacklogActivation(null)).toBe(false);
 	});
 
