@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
+import { surfacePayload } from "../domain-operations/compact-result.js";
 import { Command } from "commander";
 import { loadWorkflow } from "./flow-init.js";
 import { logEntry } from "../session-log.js";
@@ -179,7 +180,7 @@ export default function acCommand() {
 				idempotencyKey: options.idempotencyKey,
 			});
 			if (result.outcome !== "accepted") throw new Error(`${result.reasonCode}: ${result.reason}`);
-			console.log(JSON.stringify(result, null, 2));
+			console.log(JSON.stringify(surfacePayload(result), null, 2));
 		});
 
 	cmd.command("list")

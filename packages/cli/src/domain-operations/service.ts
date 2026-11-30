@@ -9,6 +9,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
+import { nextOf, type OperationNext } from "./compact-result.js";
 import { join, resolve } from "node:path";
 import type {
   AgentDirectionSnapshot,
@@ -220,6 +221,8 @@ export interface OperationResult {
   /** Refusals only: the next step belongs to a human, not to the agent. */
   humanRequired?: boolean;
   nextDirection: AgentDirectionSnapshot;
+  /** ITEM-92: what is pending after the operation; the compact response and the idempotency store keep this instead of the direction. */
+  next?: OperationNext;
   validation?: ValidationSummary;
   workspace?: WorkspaceIntegrityDiagnostic;
   securityReview?: SecurityReviewReport;
@@ -428,7 +431,23 @@ function evidenceKind(value: string): "file" | "command" {
 
 interface IdempotencyRecord {
   fingerprint: string;
-  result: OperationResult;
+  /** ITEM-92: when the direction of the first answer was generated; a replay of an unchanged workspace rebuilds an identical direction. */
+  directionGeneratedAt?: string;
+  result: Omit<OperationResult, "nextDirection"> & {
+    nextDirection?: AgentDirectionSnapshot;
+  };
+}
+/** ITEM-92: the store keeps the compact form of a result, never the direction. */
+function idempotencyRecordFor(
+  input: OperationContext,
+  value: OperationResult,
+): IdempotencyRecord {
+  const { nextDirection, ...compact } = value;
+  return {
+    fingerprint: inputFingerprint(input),
+    directionGeneratedAt: nextDirection?.generatedAt,
+    result: compact,
+  };
 }
 function idempotencyPath(root: string): string {
   return join(getLetraDir(root), "operations", "idempotency.json");
@@ -551,9 +570,30 @@ function replayIdempotent(
         input,
         { operation: "idempotency" },
       );
-    return record.result;
+    return {
+      ...record.result,
+      nextDirection: replayDirection(root, input, record.directionGeneratedAt),
+    };
   } catch {
     return null;
+  }
+}
+/**
+ * ITEM-92: the store holds no direction, but the dispatcher reads
+ * `nextDirection` from the domain result, also on a replay. It is rebuilt from
+ * the current direction; the compact response (revision, `next`) comes from
+ * the stored record, so a replay prints what the first call printed.
+ */
+function replayDirection(
+  root: string,
+  input: OperationContext,
+  generatedAt?: string,
+): AgentDirectionSnapshot {
+  try {
+    const direction = directionForOperation(root, input);
+    return generatedAt ? { ...direction, generatedAt } : direction;
+  } catch {
+    return undefined as unknown as AgentDirectionSnapshot;
   }
 }
 function rememberIdempotent(
@@ -574,10 +614,7 @@ function rememberIdempotent(
     } catch {
       /* first operation */
     }
-    records[input.idempotencyKey!] = {
-      fingerprint: inputFingerprint(input),
-      result: value,
-    };
+    records[input.idempotencyKey!] = idempotencyRecordFor(input, value);
     const temp = `${file}.tmp-${process.pid}-${Date.now()}`;
     mkdirSync(join(getLetraDir(root), "operations"), { recursive: true });
     writeFileSync(temp, JSON.stringify(records, null, 2), "utf8");
@@ -1468,6 +1505,7 @@ function result(
     reasonCode,
     reason,
     nextDirection,
+    next: nextOf(nextDirection),
     ...extra,
   };
 }
@@ -4484,10 +4522,7 @@ export function requestPassageOperation(
         subject,
       );
     }
-    records[input.idempotencyKey] = {
-      fingerprint: inputFingerprint(input),
-      result: output,
-    };
+    records[input.idempotencyKey] = idempotencyRecordFor(input, output);
     idempotencyWrites = [
       {
         path: idempotencyFile,

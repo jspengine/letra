@@ -13,6 +13,7 @@ import { join, relative, sep } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { resolveFallbackDirection } from "../agent-direction/fallback.js";
+import { surfacePayload } from "../domain-operations/compact-result.js";
 import { loadWorkflow } from "../commands/flow-init.js";
 import { withDirectionScope } from "../commands/direction.js";
 import {
@@ -221,8 +222,14 @@ function operationMeasures(
 	root: string,
 	measures: Record<string, Measure>,
 ): void {
-	const body = JSON.stringify(result, null, 2);
+	// ITEM-92: `operation.<name>` is what the surfaces (CLI printJson, MCP jsonText)
+	// print: the compact response. `.domain` is the whole domain result and
+	// `.next_direction` the direction part the surfaces no longer repeat.
+	const body = JSON.stringify(surfacePayload(result), null, 2);
 	measures[`operation.${name}`] = measureText(normalizeRoot(body, root));
+	measures[`operation.${name}.domain`] = measureText(
+		normalizeRoot(JSON.stringify(result, null, 2), root),
+	);
 	measures[`operation.${name}.next_direction`] = measureText(
 		normalizeRoot(JSON.stringify(result.nextDirection, null, 2), root),
 	);
