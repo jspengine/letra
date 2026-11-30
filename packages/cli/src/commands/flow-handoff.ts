@@ -3,6 +3,7 @@ import chalk from "chalk";
 import { resolveCliActor } from "../identity/agent-runtime.js";
 import { type Item, loadWorkflow } from "./flow-init.js";
 import { loadHarness, resolveHarnessRoot, DEFAULT_HARNESS_VERSION } from "../harness/loader.js";
+import { isDoneStage } from "../flow-definition/stage-kinds.js";
 import {
 	directionForOperation,
 	directionForRunAwareOperation,
@@ -37,10 +38,7 @@ export async function handoffItem(
 		process.exit(1);
 	}
 
-	if (
-		item.stage === "done" ||
-		workflow.stages.find((s) => s.id === item.stage)?.zone === "done"
-	) {
+	if (isDoneStage(workflow.stages.find((s) => s.id === item.stage))) {
 		console.log(chalk.red(`Cannot handoff ${itemId}: item is already completed`));
 		process.exit(1);
 	}

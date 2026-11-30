@@ -3,6 +3,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Detector, DiagnosticResult } from "../types.js";
 import { getLetraDir } from "./../../workspace/resolver.js";
+import { isPreparationStage, lastFlowStage } from "../../flow-definition/stage-kinds.js";
 
 const STALE_AC_PATTERN = /-\s\[ \]\s\*\*`([^`]+)`\*\*/g;
 const DONE_AC_PATTERN = /-\s\[x\]\s\*\*`([^`]+)`\*\*/g;
@@ -22,12 +23,8 @@ export const stageDriftDetector: Detector = {
 		const doneStageIds = stages
 			.filter((s: { zone?: string }) => s.zone === "done")
 			.map((s: { id: string }) => s.id);
-		const reviewStageIds = stages
-			.filter(
-				(s: { name?: string; id: string }) =>
-					s.name?.toLowerCase() === "review" || s.id === "review",
-			)
-			.map((s: { id: string }) => s.id);
+		// The stage where finished work waits to be accepted: the last of the zone `flow`, by declaration, not by name.
+		const reviewStageIds = [lastFlowStage(stages)?.id].filter((id): id is string => typeof id === "string");
 
 		for (const item of items) {
 			if (!item.spec) continue;
@@ -43,7 +40,7 @@ export const stageDriftDetector: Detector = {
 
 			const pctDone = doneMatches.length / totalACs;
 			const isInReview = reviewStageIds.includes(item.stage);
-			const isInBacklog = item.stage === "backlog";
+			const isInBacklog = isPreparationStage(stages.find((s: { id: string }) => s.id === item.stage), stages);
 
 			if (pctDone === 1 && (isInReview || isInBacklog)) {
 				results.push({
@@ -60,7 +57,7 @@ export const stageDriftDetector: Detector = {
 							(i: { id: string }) => i.id === item.id,
 						);
 						if (target) {
-							target.stage = doneStageIds[0] || "done";
+							target.stage = doneStageIds[0] ?? target.stage;
 							target.updatedAt = new Date().toISOString();
 						}
 						const after = JSON.stringify(newWorkflow, null, 2);

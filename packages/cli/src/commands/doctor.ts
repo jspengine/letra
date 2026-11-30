@@ -1,9 +1,17 @@
 import { resolve } from "node:path";
 import { Command } from "commander";
 import { inspectWorkspaceIntegrity } from "../workspace/integrity.js";
+import { detectStageDivergence, type StageDivergence } from "../workspace/stage-divergence.js";
 
-export function doctor(root = process.cwd()): ReturnType<typeof inspectWorkspaceIntegrity> {
-	return inspectWorkspaceIntegrity(resolve(root));
+export type DoctorReport = ReturnType<typeof inspectWorkspaceIntegrity> & {
+	/** ITEM-73: things worth knowing that do not make the workspace invalid (they never change the exit code). */
+	warnings: StageDivergence[];
+};
+
+export function doctor(root = process.cwd()): DoctorReport {
+	const resolved = resolve(root);
+	const divergence = detectStageDivergence(resolved);
+	return { ...inspectWorkspaceIntegrity(resolved), warnings: divergence ? [divergence] : [] };
 }
 
 export default function doctorCommand(): Command {
@@ -25,6 +33,10 @@ export default function doctorCommand(): Command {
 			for (const drift of report.drifts) {
 				console.log(`  ${drift.code}: ${drift.paths.join(" ↔ ")}`);
 				console.log(`    recovery: ${drift.recovery}`);
+			}
+			for (const warning of report.warnings) {
+				console.log(`  ⚠ ${warning.code}: ${warning.message}`);
+				console.log(`    recovery: ${warning.recovery}`);
 			}
 			if (!report.ok) process.exitCode = 2;
 		});

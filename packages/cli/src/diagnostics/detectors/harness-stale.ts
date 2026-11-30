@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { adapterDiagnosticFiles } from "../../adapters/registry.js";
 import type { Detector, DiagnosticResult } from "../types.js";
 import { getLetraDir } from "./../../workspace/resolver.js";
+import { isDoneStage, isPreparationStage } from "../../flow-definition/stage-kinds.js";
 
 const ADAPTER_FILES = adapterDiagnosticFiles();
 const BOOTSTRAP_MARKERS = ["# Letra Agent Bootstrap", "letra direction --json"];
@@ -59,12 +60,12 @@ export const harnessStaleDetector: Detector = {
 		if (staleTools.length > 0) {
 			const doneStageIds = new Set(
 				(workflow?.stages || [])
-					.filter((s) => s.id === "done" || s.zone === "done")
+					.filter((s) => isDoneStage(s))
 					.map((s) => s.id),
 			);
 			const backlogStageIds = new Set(
 				(workflow?.stages || [])
-					.filter((s) => s.id === "backlog" || normalizeStageZone(s.zone) === "preparation")
+					.filter((s) => isPreparationStage(s, workflow?.stages || []))
 					.map((s) => s.id),
 			);
 			let activeStageId: string | undefined;

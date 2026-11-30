@@ -7,6 +7,7 @@ import type { ResolvedFlowStage } from "../flow-definition/types.js";
 import { loadWorkflow } from "./flow-init.js";
 import type { Workflow } from "./flow-init.js";
 import { getLetraDir } from "./../workspace/resolver.js";
+import { isPreparationStage } from "../flow-definition/stage-kinds.js";
 
 type BoardStage = Pick<ResolvedFlowStage, "id" | "name" | "order"> & { zone?: Workflow["stages"][number]["zone"] };
 
@@ -92,7 +93,7 @@ export function flowBoard(root: string): void {
 
 	const backlogStageIds = new Set(
 		boardStages
-			.filter((stage) => normalizeStageZone(stage.zone) === "preparation" || stage.id === "backlog")
+			.filter((stage) => isPreparationStage(stage, boardStages))
 			.map((stage) => stage.id),
 	);
 

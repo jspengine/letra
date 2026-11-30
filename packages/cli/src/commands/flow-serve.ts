@@ -497,6 +497,13 @@ export class FlowServer {
 					const registry = loadRuntimeAgentRegistry(this.activeWorkspaceRoot, workflow);
 					return resolveRuntimeBinding({ registry, workflow, manifest: active.harness ?? manifest, stageId: stage.id, actor, capability, executors: runtimeExecutors });
 				},
+				// ITEM-73: the published workflow says where `security_review` applies; a stage is never recognized by its name.
+				runsSecurityReview: (stage, item) => {
+					const workflow = this.loadWorkflow();
+					if (!workflow) return false;
+					const flow = resolveActiveFlowFor(this.activeWorkspaceRoot, workflow, { itemId: item.id, workflowVersionId: item.workflowVersionId }).flow;
+					return flow?.operations?.security_review?.allowedInStages?.includes(stage.id) === true;
+				},
 				blocksHandoff: (stage, item) => {
 					const gate = stage.gate ? manifest?.gates[stage.gate] : undefined;
 					// A human gate protects entry into the next role. The role that
