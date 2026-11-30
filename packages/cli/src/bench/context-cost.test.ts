@@ -97,7 +97,11 @@ describe("context-cost benchmark", () => {
 			const repeated = report.measures[`operation.${name}.next_direction`];
 			expect(whole?.bytes).toBeGreaterThan(0);
 			expect(repeated?.bytes).toBeGreaterThan(0);
-			expect(repeated?.bytes).toBeLessThan(whole?.bytes ?? 0);
+			// ITEM-92: `operation.<name>` is the compact surface output; the direction
+			// is part of the domain result only.
+			const domain = report.measures[`operation.${name}.domain`];
+			expect(repeated?.bytes).toBeLessThan(domain?.bytes ?? 0);
+			expect(whole?.bytes).toBeLessThan(domain?.bytes ?? 0);
 		}
 		expect(report.detail.operationReasonCodes).toEqual({
 			claim: "CLAIM_ACCEPTED",

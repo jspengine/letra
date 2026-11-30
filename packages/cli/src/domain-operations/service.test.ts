@@ -1514,7 +1514,7 @@ describe("domain operations", () => {
 		setHumanPresenceConfirmerForTests(async () => null);
 		const decision = await gateDecisionCli(resolveAgentDirection(root, "ITEM-1").revision);
 
-		expect(decision).toMatchObject({ outcome: "accepted", reasonCode: "GATE_DECISION_RECORDED", nextDirection: { item: { stage: "code" }, pendingAC: { id: "AC1" } } });
+		expect(decision).toMatchObject({ outcome: "accepted", reasonCode: "GATE_DECISION_RECORDED", next: { stage: "code", pendingAC: { id: "AC1" } } });
 		expect(readFileSync(join(root, ".letra", "specs", "controlled-operation", "spec.md"), "utf8")).toContain("- [ ] **AC1**");
 	});
 
@@ -1629,7 +1629,7 @@ describe("domain operations", () => {
 		}
 		const decision = JSON.parse(output.join(""));
 
-		expect(decision).toMatchObject({ outcome: "accepted", reasonCode: "GATE_DECISION_RECORDED", nextDirection: { item: { stage: "code" }, pendingAC: { id: "AC1" } } });
+		expect(decision).toMatchObject({ outcome: "accepted", reasonCode: "GATE_DECISION_RECORDED", next: { stage: "code", pendingAC: { id: "AC1" } } });
 		expect(readFileSync(join(root, ".letra", "specs", "controlled-operation", "spec.md"), "utf8")).toContain("- [ ] **AC1**");
 	});
 
