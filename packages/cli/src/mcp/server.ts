@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { surfacePayload } from "../domain-operations/compact-result.js";
 import { join, resolve } from "node:path";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -58,7 +59,8 @@ interface ActiveSpecPayload {
 
 function jsonText(value: unknown) {
 	return {
-		content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
+		// ITEM-92: an operation result is printed compact; `get_direction` has the direction.
+		content: [{ type: "text" as const, text: JSON.stringify(surfacePayload(value), null, 2) }],
 	};
 }
 

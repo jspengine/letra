@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { Command, Option } from "commander";
+import { surfacePayload } from "../domain-operations/compact-result.js";
 import { resolveCliActor, resolveCliOnBehalfOf } from "../identity/agent-runtime.js";
 import { presenceProofFor } from "../identity/policy-presence.js";
 import { itemActionPresenceDetails, PRESENCE_OPERATIONS, transitionPresenceDetails } from "../workflow-policy/policy.js";
@@ -31,7 +32,8 @@ function collectEvidence(value: string, previous: string[]): string[] {
  * not a refusal, and keeps 0; read-only payloads (activity) have no outcome.
  */
 export function printJson(value: unknown): void {
-	process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
+	// ITEM-92: an operation result prints its compact form; the direction stays in `letra direction`.
+	process.stdout.write(`${JSON.stringify(surfacePayload(value), null, 2)}\n`);
 	if (isRejected(value)) process.exitCode = 1;
 }
 
