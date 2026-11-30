@@ -5,6 +5,7 @@ import chalk from "chalk";
 import { loadWorkflow } from "./flow-init.js";
 import { readFocusFile } from "../adapters/focus-sync.js";
 import { regenerateLocationAdapters } from "../adapters/regenerate.js";
+import { applyUsageHook, type UsageHookResult } from "../adapters/claude-settings.js";
 import { clearWorkspaceCache, getLetraDir, LETRA_FOLDER, resolveWorkspaceRoot } from "./../workspace/resolver.js";
 import { inspectWorkspaceIntegrity } from "../workspace/integrity.js";
 import { logEntry } from "../session-log.js";
@@ -183,16 +184,47 @@ export function syncMirror(rootPath: string, options: MirrorOptions) {
 	return { ok: true, code: options.dryRun ? "WORKSPACE_SYNC_DRY_RUN" : "WORKSPACE_SYNCED", filesUpdated, warnings, report };
 }
 
+/**
+ * ITEM-93: opt-in usage hook of Claude Code. Only runs when the user passes
+ * `--usage-hook` or `--remove-usage-hook`; plain `letra sync` never gets here.
+ */
+export function applyUsageHookOption(
+	rootPath: string,
+	options: { install?: boolean; remove?: boolean; dryRun?: boolean },
+): UsageHookResult | null {
+	if (!options.install && !options.remove) return null;
+	if (options.install && options.remove) throw new Error("Use either --usage-hook or --remove-usage-hook, not both.");
+	const project = resolveWorkspaceRoot(rootPath).locationPath;
+	return applyUsageHook(project, options.install ? "install" : "remove", { dryRun: options.dryRun });
+}
+
 export default function () {
 	const cmd = new Command("sync").description("Sync workflow state to all adapters");
 
 	cmd.option("--dry-run", "Show what would be done without writing")
+		.option("--usage-hook", "Opt in: add the Claude Code Stop/SubagentStop hook that records real token usage (.claude/settings.json)")
+		.option("--remove-usage-hook", "Remove the usage hook previously added by --usage-hook")
 		.option("--mirror <direction>", "Reconcile explicitly: workspace-to-location, location-to-workspace or link-to-workspace")
 		.option("--backup", "Back up the existing .letra-link before changing it")
 		.option("--fix", "Apply reconciliation (default behavior)")
-		.action(async (opts: { dryRun?: boolean; fix?: boolean; mirror?: MirrorDirection; backup?: boolean }) => {
+		.action(async (opts: { dryRun?: boolean; fix?: boolean; mirror?: MirrorDirection; backup?: boolean; usageHook?: boolean; removeUsageHook?: boolean }) => {
 			const root = resolve(process.cwd());
 			const isDryRun = !!opts.dryRun;
+			if (opts.usageHook || opts.removeUsageHook) {
+				try {
+					const hook = applyUsageHookOption(root, { install: opts.usageHook, remove: opts.removeUsageHook, dryRun: isDryRun });
+					const verb = opts.usageHook ? "instalado" : "removido";
+					console.log(
+						hook?.changed
+							? chalk.green(`✓ Hook de uso ${isDryRun ? "seria " : ""}${verb}: ${hook.path}`)
+							: chalk.gray(`Hook de uso já estava ${opts.usageHook ? "instalado" : "ausente"}: ${hook?.path}`),
+					);
+				} catch (error) {
+					console.log(chalk.red(`✗ ${error instanceof Error ? error.message : String(error)}`));
+					process.exitCode = 1;
+					return;
+				}
+			}
 			if (opts.mirror) {
 				const result = syncMirror(root, { direction: opts.mirror, dryRun: isDryRun, backup: opts.backup });
 				if (!result.ok) {

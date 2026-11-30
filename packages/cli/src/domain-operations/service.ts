@@ -110,6 +110,7 @@ import {
 import { loadAgents } from "../agents/service.js";
 import { executorSupports } from "../agents/runtime-binding.js";
 import { isMcpActor, resolveClaimActor, resolveOperationActor } from "./operation-actor.js";
+import { validateExecutionUsage, type ExecutionUsage } from "../usage/execution-usage.js";
 
 /**
  * Transport that carried the operation, for audit entries. The concrete client
@@ -293,6 +294,8 @@ export interface ExecutionEventInput extends OperationContext {
   message?: string;
   recovery?: "retry" | "release" | "handoff" | "human";
   errorCode?: string;
+  /** ITEM-93: real token usage reported by an adapter without hooks. */
+  usage?: ExecutionUsage;
 }
 
 export interface EvidenceInput extends OperationContext {
@@ -2652,6 +2655,20 @@ export async function recordExecutionEvent(
   const subject = { itemId: input.itemId, operation: input.status };
   const stale = checkRevision(workspaceRoot, before, input, subject);
   if (stale) return stale;
+  let usage: ExecutionUsage | undefined;
+  if (input.usage !== undefined) {
+    const checked = validateExecutionUsage(input.usage);
+    if ("error" in checked)
+      return rejected(
+        workspaceRoot,
+        before,
+        "USAGE_INVALID",
+        checked.error,
+        input,
+        subject,
+      );
+    usage = checked.usage;
+  }
   if (!input.actor?.trim())
     return rejected(
       workspaceRoot,
@@ -2807,6 +2824,7 @@ export async function recordExecutionEvent(
                   finishedAt: now,
                   summary: input.message,
                   evidenceIds: current.evidence.map((evidence) => evidence.id),
+                  ...(usage ? { usage } : {}),
                 }
               : current.result,
         }),
@@ -2843,6 +2861,7 @@ export async function recordExecutionEvent(
       runId: currentRun?.id,
       runRevision: currentRun?.revision,
       cycle: currentRun?.cycle.number,
+      ...(usage ? { usage } : {}),
     },
   });
   return rememberIdempotent(

@@ -1,4 +1,6 @@
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { recordAgentUsage, type UsageHookPayload } from "../usage/record.js";
 import chalk from "chalk";
 import { Command } from "commander";
 import { queryLog, logEntry, pruneSessionLog } from "../session-log.js";
@@ -100,6 +102,28 @@ export default function () {
 			const root = resolve(process.cwd());
 			logEntry(root, "session_end", "Sessão encerrada", { itemId: options.item });
 			console.log(chalk.green("Fim de sessão registrado."));
+		});
+
+	cmd.command("usage")
+		.description("Record real token usage from a Claude Code Stop/SubagentStop hook payload read from stdin (counts only)")
+		.action(async () => {
+			try {
+				const chunks: Buffer[] = [];
+				for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+				const text = Buffer.concat(chunks).toString("utf8");
+				let payload: UsageHookPayload;
+				try {
+					payload = JSON.parse(text) as UsageHookPayload;
+				} catch {
+					throw new Error("stdin is not the JSON payload of a Claude Code hook.");
+				}
+				const root = typeof payload.cwd === "string" && existsSync(payload.cwd) ? resolve(payload.cwd) : resolve(process.cwd());
+				recordAgentUsage(root, payload);
+			} catch (error) {
+				// A hook must never break the agent: report on stderr, exit 1 (non-blocking for Claude Code).
+				process.stderr.write(`letra log usage: ${error instanceof Error ? error.message : String(error)}\n`);
+				process.exitCode = 1;
+			}
 		});
 
 	cmd.command("prune")

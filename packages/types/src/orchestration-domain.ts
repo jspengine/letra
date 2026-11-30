@@ -12,7 +12,7 @@ export interface EvidenceEntity { id: string; itemId: string; kind: "diff" | "fi
 export interface RunAuthorization { kind: "claim" | "handoff" | "manual"; actorId: string; referenceId: string; grantedAt: string; revision: string; }
 export interface RunLease { expiresAt: string; heartbeatAt: string | null; ttlMinutes: number; }
 export interface RunCycle { number: number; startedAt: string; endedAt: string | null; }
-export interface RunResult { outcome: "succeeded" | "failed" | "cancelled"; finishedAt: string; summary?: string; evidenceIds: string[]; }
+export interface RunResult { outcome: "succeeded" | "failed" | "cancelled"; finishedAt: string; summary?: string; evidenceIds: string[]; /** Real token usage reported by the adapter through execution_event (ITEM-93). */ usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number; model?: string }; }
 export interface RunEntity {
 	id: string;
 	workspaceId: string;
