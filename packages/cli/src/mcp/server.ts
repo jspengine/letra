@@ -7,6 +7,8 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import type { ResolvedFlowRole } from "@letra/types";
 import { leanDirection, staticContent, staticKeyOf } from "../agent-direction/lean.js";
+import { answerSince, INVALID_SINCE, invalidSinceMessage, isRevision } from "../agent-direction/since.js";
+import { directionScope } from "../commands/direction.js";
 import { resolveDirection } from "../agent-direction/service.js";
 import { loadWorkflow } from "../commands/flow-init.js";
 import { loadHarnessForWorkflow, resolveActiveFlowFor } from "../flow-definition/resolve.js";
@@ -295,18 +297,31 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 			description:
 				"Retorna a direção vigente e versionada do harness para o workspace atual. Operações e gates: static.*.ref via load_reference.",
 			inputSchema: {
-				runId: z.string().optional(),
-				executorId: z.string().optional(),
-				itemId: z.string().optional(),
-			},
+					runId: z.string().optional(),
+					executorId: z.string().optional(),
+					itemId: z.string().optional(),
+					since: z.string().optional(),
+				},
 			annotations: readOnlyAnnotations,
 		},
-		async (args: { runId?: string; executorId?: string; itemId?: string }) => {
-			const blocked = blockedRead();
-			if (blocked) return jsonText(blocked);
-			try {
-				// ITEM-46: the lean form, same revision as the full direction.
-				return jsonText(leanDirection(auditRead("direction", resolveDirection(workspaceRoot, args)), workspaceRoot));
+		async (args: { runId?: string; executorId?: string; itemId?: string; since?: string }) => {
+				const blocked = blockedRead();
+				if (blocked) return jsonText(blocked);
+				// ITEM-47: `since` is checked here, not by the schema, so the refusal is a
+				// plain answer and the schema adds only a few tokens to tools/list.
+				if (args.since !== undefined && !isRevision(args.since)) {
+					return jsonText({ reasonCode: INVALID_SINCE, message: invalidSinceMessage(args.since) });
+				}
+				try {
+					const { since, ...target } = args;
+					const direction = auditRead("direction", resolveDirection(workspaceRoot, target));
+					// ITEM-46: the lean form, same revision as the full direction.
+					const lean = leanDirection(direction, workspaceRoot);
+					// ITEM-47: the revision the agent holds is the current one, or it is not.
+					if (since !== undefined) {
+						return jsonText(answerSince({ revision: direction.revision, scope: directionScope(direction, target.itemId) }, lean, since));
+					}
+					return jsonText(lean);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				return jsonText({ reasonCode: message.split(":")[0], message });
