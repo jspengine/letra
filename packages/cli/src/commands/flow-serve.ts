@@ -23,8 +23,6 @@ import {
 	getActiveEntries,
 } from "../health-record.js";
 import { logEntry, queryLog, queryLogWithMeta } from "../session-log.js";
-import { clearFocusFile } from "../adapters/focus-sync.js";
-import { writeFocusWithRecommendations } from "../adapters/focus-recommendations.js";
 import { pulse } from "./pulse.js";
 import { sitrep } from "./sitrep.js";
 import { resolveActiveFlowFor } from "../flow-definition/resolve.js";
@@ -41,8 +39,6 @@ import {
 	buildRequestedActivityContext,
 	contextFileExists,
 	readDecisions,
-	readFocusDocument,
-	readFocusState,
 } from "../flow-serve/context.js";
 import {
 	analyzeWorkspaceSetup,
@@ -214,7 +210,6 @@ export class FlowServer {
 					createItemRoutes({
 						writeWorkflow,
 						loadHealthRecord,
-						writeFocusFile: writeFocusWithRecommendations,
 						logEntry,
 						resolveActiveFlow: resolveActiveFlowFor,
 						decideGateOperation: (root, input) => decideGateOperation(root, input),
@@ -264,13 +259,9 @@ export class FlowServer {
 		);
 		this.router.register(
 			createContextRoutes({
-				clearFocusFile,
-				writeFocusFile: writeFocusWithRecommendations,
 				logEntry,
 				queryLog,
 				queryLogWithMeta,
-				readFocusState,
-				readFocusDocument,
 				readDecisions,
 				readAllowedContextFile,
 				contextFileExists,

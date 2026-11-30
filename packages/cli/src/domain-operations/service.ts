@@ -49,7 +49,6 @@ import {
   shellArg,
 } from "./operation-commands.js";
 import { generateAdapters } from "../adapters/generate.js";
-import { writeFocusWithRecommendations } from "../adapters/focus-recommendations.js";
 import { loadWorkflow, MAX_STORED_REWORKS, writeWorkflow } from "../commands/flow-init.js";
 import { validate, type ValidationSummary } from "../commands/validate.js";
 import { resolveActiveFlow } from "../flow-definition/resolve.js";
@@ -853,7 +852,7 @@ async function createItemOperationLocked(
     write = await writeWorkflow(workspaceRoot, {
       workflow,
       source: "mcp-create-item",
-      primaryItemId: run?.itemId ?? item.id,
+      itemId: run?.itemId ?? item.id,
       skipAdapters: true,
       skipEngine: true,
       skipSitrep: true,
@@ -1079,7 +1078,7 @@ async function linkItemSpecOperationLocked(
     write = await writeWorkflow(workspaceRoot, {
       workflow,
       source: "mcp-link-item-spec",
-      primaryItemId: item.id,
+      itemId: item.id,
       skipAdapters: true,
       skipEngine: true,
       skipSitrep: true,
@@ -1224,7 +1223,7 @@ async function updateItemOperationLocked(
   const write = await writeWorkflow(workspaceRoot, {
     workflow,
     source: "web-ui",
-    primaryItemId: item.id,
+    itemId: item.id,
     skipSitrep: true,
     quiet: true,
     expectedRevision: before.revision,
@@ -2453,7 +2452,7 @@ async function claimOperationLocked(
     const writeResult = await writeWorkflow(workspaceRoot, {
       workflow,
       source: "flow-claim",
-      primaryItemId: item.id,
+      itemId: item.id,
       skipSitrep: true,
       skipLog: true,
       skipAdapters: true,
@@ -2579,7 +2578,7 @@ async function claimOperationLocked(
           const restored = await writeWorkflow(workspaceRoot, {
             workflow: pristine,
             source: "flow-claim",
-            primaryItemId: item.id,
+            itemId: item.id,
             skipSitrep: true,
             skipLog: true,
             skipAdapters: true,
@@ -2815,7 +2814,7 @@ export async function recordExecutionEvent(
   const writeResult = await writeWorkflow(workspaceRoot, {
     workflow,
     source: "flow-claim",
-    primaryItemId: item.id,
+    itemId: item.id,
     skipSitrep: true,
     skipLog: true,
     quiet: true,
@@ -2995,7 +2994,7 @@ export async function runValidationOperation(
     const write = await writeWorkflow(workspaceRoot, {
       workflow,
       source: "flow-validate",
-      primaryItemId: item.id,
+      itemId: item.id,
       skipAdapters: true,
       skipSitrep: true,
       skipLog: true,
@@ -3253,7 +3252,7 @@ export async function runSecurityReviewOperation(
   const writeResult = await writeWorkflow(workspaceRoot, {
     workflow,
     source: "security-review",
-    primaryItemId: item.id,
+    itemId: item.id,
     skipAdapters: true,
     skipSitrep: true,
     skipLog: true,
@@ -3839,7 +3838,7 @@ export async function requestTransitionOperation(
   const writeResult = await writeWorkflow(workspaceRoot, {
     workflow,
     source: "flow-move",
-    primaryItemId: item.id,
+    itemId: item.id,
     skipSitrep: true,
     skipLog: true,
     quiet: true,
@@ -3873,8 +3872,6 @@ export async function requestTransitionOperation(
       closeRunsError = error instanceof Error ? error.message : String(error);
     }
   }
-  if (item.spec)
-    writeFocusWithRecommendations(workspaceRoot, item.spec, item.id);
 
   const after = directionForOperation(workspaceRoot, input);
   const entry = audit(workspaceRoot, "agent_transition_requested", before, {
@@ -4835,13 +4832,12 @@ export async function activateWorkOperation(
   item.claimCapability = undefined;
   item.claimRevision = undefined;
   item.claimTtlMinutes = undefined;
-  workflow.primaryItemId = item.id;
   workflow.updatedAt = now.toISOString();
   const expectedRevision = directionForOperation(workspaceRoot, input).revision;
   const writeResult = await writeWorkflow(workspaceRoot, {
     workflow,
     source: "flow-handoff",
-    primaryItemId: item.id,
+    itemId: item.id,
     skipSitrep: true,
     skipLog: true,
     quiet: true,
@@ -4857,8 +4853,6 @@ export async function activateWorkOperation(
       input,
       subject,
     );
-  if (item.spec)
-    writeFocusWithRecommendations(workspaceRoot, item.spec, item.id);
   const after = directionForOperation(workspaceRoot, input);
   const entry = audit(workspaceRoot, "handoff", before, {
     outcome: "accepted",
@@ -4945,7 +4939,7 @@ export async function releaseClaimOperation(
   const writeResult = await writeWorkflow(workspaceRoot, {
     workflow,
     source: "flow-release",
-    primaryItemId: item.id,
+    itemId: item.id,
     skipSitrep: true,
     skipLog: true,
     quiet: true,
@@ -5115,7 +5109,7 @@ export async function reclaimExpiredClaimsOperation(
   const write = await writeWorkflow(workspaceRoot, {
     workflow,
     source: "orchestrator-reclaim",
-    primaryItemId: input.itemId,
+    itemId: input.itemId,
     skipSitrep: true,
     skipLog: true,
     quiet: true,
@@ -5218,7 +5212,7 @@ export async function rollbackHandoffOperation(
   const writeResult = await writeWorkflow(workspaceRoot, {
     workflow,
     source: "flow-handoff-rollback",
-    primaryItemId: item.id,
+    itemId: item.id,
     skipSitrep: true,
     skipLog: true,
     quiet: true,
@@ -5527,7 +5521,7 @@ export async function requestReworkOperation(
   const writeResult = await writeWorkflow(workspaceRoot, {
     workflow,
     source: "flow-handoff",
-    primaryItemId: item.id,
+    itemId: item.id,
     skipSitrep: true,
     skipLog: true,
     quiet: true,
@@ -5543,8 +5537,6 @@ export async function requestReworkOperation(
       input,
       subject,
     );
-  if (item.spec)
-    writeFocusWithRecommendations(workspaceRoot, item.spec, item.id);
   const after = directionForOperation(workspaceRoot, input);
   const entry = audit(workspaceRoot, "agent_transition_requested", before, {
     outcome: "accepted",

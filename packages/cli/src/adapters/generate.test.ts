@@ -23,13 +23,6 @@ describe("adapters", () => {
 			const snapshot = buildHarnessSnapshot(tmpDir, { source: "init" });
 			expect(snapshot.hasWorkflow).toBe(false);
 			expect(snapshot.items).toEqual([]);
-			expect(snapshot.hasFocus).toBe(false);
-		});
-
-		it("detects focus.md when present", () => {
-			writeFileSync(join(tmpDir, ".letra", "focus.md"), "# Focus: test\n");
-			const snapshot = buildHarnessSnapshot(tmpDir, { source: "init" });
-			expect(snapshot.hasFocus).toBe(true);
 		});
 
 		it("filters items by active stage", () => {
@@ -88,7 +81,6 @@ describe("adapters", () => {
 				join(specDir, "spec.md"),
 				"# Spec: Ruler Header\n\n## Acceptance Criteria\n- [ ] **AC 1**: Desc\n- [x] **AC 2**: Desc\n",
 			);
-			writeFileSync(join(tmpDir, ".letra", "focus.md"), "# Focus: ruler-header\n");
 
 			const snapshot = buildHarnessSnapshot(tmpDir, {
 				source: "flow-move",
@@ -113,7 +105,7 @@ describe("adapters", () => {
 			});
 
 			expect(content).not.toContain("@.letra/context.md");
-			expect(content).toContain("@.letra/focus.md");
+			expect(content).not.toContain("focus.md");
 			expect(content).toContain("## Regras");
 			expect(content).not.toContain("ITEM-33:");
 			expect(content).not.toContain("## Sinais de trabalho");
@@ -526,7 +518,9 @@ describe("adapters", () => {
 			});
 			const lines = content.split("\n");
 			const cmdLines = lines.filter((l) => l.trimStart().startsWith("`letra"));
-			expect(cmdLines).toHaveLength(12);
+			// ITEM-78: `letra focus <spec>` and `letra focus --clear` left the menu.
+			expect(cmdLines).toHaveLength(10);
+			expect(cmdLines.some((line) => line.includes("letra focus"))).toBe(false);
 		});
 
 		it("each command is inline code with one-line description", () => {
@@ -811,11 +805,10 @@ describe("adapters", () => {
 			expect(opencodeContent).toContain("# Letra Agent Bootstrap");
 		});
 
-		it("adds clickable file links for rules, focus, spec and active item", () => {
+		it("adds clickable file links for rules, spec and active item, and never mentions focus", () => {
 			const specDir = join(tmpDir, ".letra", "specs", "auth");
 			mkdirSync(specDir, { recursive: true });
 			writeFileSync(join(specDir, "spec.md"), "# Spec: Auth\n");
-			writeFileSync(join(tmpDir, ".letra", "focus.md"), "# Focus: auth\n**Item**: ITEM-1\n");
 			writeFileSync(join(tmpDir, ".letra", "workflow.json"), "{}");
 
 			generateAdapters(tmpDir, ["opencode"], {
@@ -842,6 +835,8 @@ describe("adapters", () => {
 			expect(content).not.toContain("ITEM-1");
 			expect(content).not.toContain("Authentication");
 			expect(content).not.toContain("Spec: auth");
+			expect(content).not.toContain("focus.md");
+			expect(content).not.toContain("letra focus");
 		});
 
 		it("generates adapters for multiple tools in single event", () => {

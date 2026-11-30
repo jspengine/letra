@@ -1,7 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { readFocusFile } from "./focus-sync.js";
 import { loadHealthRecord } from "../health-record.js";
 import type {
 	GenerateOptions,
@@ -125,13 +124,11 @@ export function buildHarnessSnapshot(root: string, options: GenerateOptions): Ha
 	const isWorkspace = options.workspaceDir !== undefined;
 	const stateDir = isWorkspace ? (options.workspaceDir ?? root) : root;
 	const dotLetra = isWorkspace ? stateDir : getLetraDir(stateDir);
-	const hasFocus = existsSync(join(dotLetra, "focus.md"));
 	const buildReferenceLinks = (specName: string | null): HarnessSnapshot["referenceLinks"] => ({
 		context: pathToFileURL(join(dotLetra, "context.md")).href,
 		constitution: pathToFileURL(join(dotLetra, "constitution.md")).href,
 		glossary: pathToFileURL(join(dotLetra, "glossary.md")).href,
 		constraints: pathToFileURL(join(dotLetra, "constraints.md")).href,
-		focus: hasFocus ? pathToFileURL(join(dotLetra, "focus.md")).href : null,
 		spec: specName ? pathToFileURL(join(dotLetra, "specs", specName, "spec.md")).href : null,
 		workflow: pathToFileURL(join(dotLetra, "workflow.json")).href,
 	});
@@ -142,10 +139,9 @@ export function buildHarnessSnapshot(root: string, options: GenerateOptions): Ha
 			workflowName: "letra",
 			hasWorkflow: false,
 			items: [],
-			hasFocus,
 			primaryItemId: null,
-			focusSpec: null,
-			focusPath: null,
+			specName: null,
+			specPath: null,
 			referenceLinks: buildReferenceLinks(null),
 			pendingACs: 0,
 			totalACs: 0,
@@ -186,22 +182,16 @@ export function buildHarnessSnapshot(root: string, options: GenerateOptions): Ha
 		claimedAt: item.claimedAt,
 	}));
 
-	let focusSpec: string | null = null;
-	let focusPath: string | null = null;
+	let specName: string | null = null;
+	let specPath: string | null = null;
 
-	const parsedFocus = readFocusFile(root);
-	if (parsedFocus) {
-		focusSpec = parsedFocus.specName;
-		focusPath = `specs/${parsedFocus.specName}/`;
-	} else {
-		const primaryItem = items.find((i) => i.id === primaryItemId);
-		if (primaryItem?.spec) {
-			focusSpec = primaryItem.spec;
-			focusPath = `specs/${primaryItem.spec}/`;
-		}
+	const primaryItem = items.find((i) => i.id === primaryItemId);
+	if (primaryItem?.spec) {
+		specName = primaryItem.spec;
+		specPath = `specs/${primaryItem.spec}/`;
 	}
 
-	const acCounts = countACs(dotLetra, focusSpec);
+	const acCounts = countACs(dotLetra, specName);
 	const lastSession = loadLastSession(dotLetra);
 
 	const healthRecord = loadHealthRecord(root);
@@ -317,11 +307,10 @@ export function buildHarnessSnapshot(root: string, options: GenerateOptions): Ha
 			: { id: activeStageId, name: activeStageId },
 		nextStage,
 		items,
-		hasFocus,
 		primaryItemId,
-		focusSpec,
-		focusPath,
-		referenceLinks: buildReferenceLinks(focusSpec),
+		specName,
+		specPath,
+		referenceLinks: buildReferenceLinks(specName),
 		pendingACs: acCounts.pending,
 		totalACs: acCounts.total,
 		lastSession,

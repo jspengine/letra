@@ -24,7 +24,6 @@ const workflow: Workflow = {
 	createdAt: "2026-07-01T09:00:00.000Z",
 	updatedAt: now,
 	tools: ["codex", "opencode"],
-	primaryItemId: "ITEM-76",
 	specLinks: {
 		"ds-catalog": { path: ".letra/specs/ds-catalog/spec.md" },
 		"ux-release-readiness": { path: ".letra/specs/ux-release-readiness/spec.md" },
@@ -308,7 +307,6 @@ function createMockFetch() {
 		const path = new URL(url, "http://storybook.local").pathname;
 		const query = new URL(url, "http://storybook.local").searchParams;
 
-		if (path === "/api/focus") return jsonResponse({ active: true, spec: "ds-catalog" });
 		if (path === "/api/health") {
 			return jsonResponse({
 				active: [
@@ -369,7 +367,6 @@ function createMockFetch() {
 				layers: {
 					l1: [{ path: ".letra/context.md", content: markdownContext }],
 					l2: {
-						focus: { specName: "ds-catalog", content: "# Focus: ds-catalog" },
 						spec: {
 							path: ".letra/specs/ds-catalog/spec.md",
 							content: specs[0].content,

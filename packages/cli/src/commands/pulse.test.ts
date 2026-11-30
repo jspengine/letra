@@ -327,4 +327,20 @@ describe("pulse", () => {
 
 		expect(result.currentItem?.spec).toBeNull();
 	});
-});
+
+	it("ITEM-78 AC8: never reports a desynchronized focus and never touches focus.md", async () => {
+		writeWorkflow(dir);
+		const focusFile = join(dir, ".letra", "focus.md");
+		writeFileSync(focusFile, "# Focus: some-other-spec\n**Item**: ITEM-2\n");
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		const result = await pulse(dir, { json: false });
+		const printed = log.mock.calls.map((call) => String(call[0])).join("\n");
+
+		expect(printed).not.toContain("Foco dessincronizado");
+		expect(printed).not.toContain("letra focus");
+		expect("focusDiverged" in result).toBe(false);
+		expect(readFileSync(focusFile, "utf8")).toBe("# Focus: some-other-spec\n**Item**: ITEM-2\n");
+		const json = await pulse(dir, { json: true });
+		expect("focusDiverged" in json).toBe(false);
+	});});

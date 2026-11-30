@@ -1,6 +1,6 @@
 import type { AgentDirectionSnapshot } from "@letra/types";
 
-export type AdapterSource = "init" | "flow-move" | "focus" | "flow-ac" | "sync";
+export type AdapterSource = "init" | "flow-move" | "flow-ac" | "sync";
 
 export interface HarnessDirectionCommand {
 	command: string;
@@ -58,16 +58,14 @@ export interface HarnessSnapshot {
 	activeStage?: { id: string; name: string };
 	nextStage?: { id: string; name: string };
 	items: HarnessItem[];
-	hasFocus: boolean;
 	primaryItemId: string | null;
-	focusSpec: string | null;
-	focusPath: string | null;
+	specName: string | null;
+	specPath: string | null;
 	referenceLinks: {
 		context: string;
 		constitution: string;
 		glossary: string;
 		constraints: string;
-		focus: string | null;
 		spec: string | null;
 		workflow: string;
 	};

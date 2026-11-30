@@ -22,8 +22,7 @@ describe("resolved specs and catalog disposition", () => {
 		writeFileSync(join(root, ".letra", "spec-catalog.json"), JSON.stringify({
 			schemaVersion: "1",
 			generatedAt: new Date().toISOString(),
-			source: { workflowPath: ".letra/workflow.json", specsPath: ".letra/specs/", focusPath: ".letra/focus.md" },
-			currentFocus: { spec: "active-spec", itemId: "ITEM-1" },
+			source: { workflowPath: ".letra/workflow.json", specsPath: ".letra/specs/" },
 			dispositionsPath: ".letra/spec-dispositions.json",
 			specs: [
 				{ id: "active-spec", path: ".letra/specs/active-spec/spec.md", status: "active", valid: true, itemIds: [], stages: [], lastUsedAt: null, lastUseSource: "unknown", dependencies: [], disposition: { specId: "active-spec", disposition: "active" } },

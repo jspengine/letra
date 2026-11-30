@@ -11,16 +11,10 @@ const L1_FILES = [".letra/constitution.md", ".letra/glossary.md", ".letra/constr
 function formatL1(snapshot: HarnessSnapshot, format: AdapterFormat): string {
 	if (format === "at") {
 		const lines = L1_FILES.map((path) => `@${path}`);
-		if (snapshot.hasFocus) lines.push("@.letra/focus.md");
 		return lines.join("\n");
 	}
 
 	const lines = [...L1_FILES.map((path) => `- ${path}`)];
-	if (snapshot.hasFocus) {
-		lines.push("- .letra/focus.md");
-	} else {
-		lines.push("- .letra/focus.md");
-	}
 	return lines.join("\n");
 }
 
@@ -31,9 +25,8 @@ function formatMarkdownReferences(snapshot: HarnessSnapshot): string {
 		`- [Glossary](${links.glossary})`,
 		`- [Constraints](${links.constraints})`,
 	];
-	if (links.focus) lines.push(`- [Focus](${links.focus})`);
-	if (links.spec && snapshot.focusSpec) {
-		lines.push(`- [Spec: ${snapshot.focusSpec}](${links.spec})`);
+	if (links.spec && snapshot.specName) {
+		lines.push(`- [Spec: ${snapshot.specName}](${links.spec})`);
 	}
 	if (snapshot.primaryItemId) {
 		lines.push(`- [${snapshot.primaryItemId}](${links.workflow})`);
@@ -67,9 +60,9 @@ function formatProtocol(snapshot: HarnessSnapshot): string | null {
 		"PASSO OBRIGATÓRIO #3: Leia .letra/context.md somente quando precisar de memória humana curada de produto/domínio",
 	];
 
-	if (snapshot.focusSpec) {
+	if (snapshot.specName) {
 		lines.push(
-			`PASSO OBRIGATÓRIO #4: Leia a seção relevante de specs/${snapshot.focusSpec}/spec.md no diretório de dados do workspace — ACs do item`,
+			`PASSO OBRIGATÓRIO #4: Leia a seção relevante de specs/${snapshot.specName}/spec.md no diretório de dados do workspace — ACs do item`,
 		);
 	} else if (primaryItem?.spec) {
 		lines.push(
@@ -79,36 +72,6 @@ function formatProtocol(snapshot: HarnessSnapshot): string | null {
 		lines.push(
 			"PASSO OBRIGATÓRIO #4: Sem item atribuído, aguarde atribuição ou selecione um item pela operação canônica antes de ler sua spec",
 		);
-	}
-
-	return lines.join("\n");
-}
-
-// P2 — Foco Atual
-function formatFocus(snapshot: HarnessSnapshot): string | null {
-	if (!snapshot.hasWorkflow) return null;
-
-	const primaryItem = snapshot.primaryItemId
-		? snapshot.items.find((i) => i.id === snapshot.primaryItemId)
-		: undefined;
-
-	if (!primaryItem) return null;
-
-	const lines: string[] = [`Item: ${primaryItem.id} · ${primaryItem.description}`];
-
-	if (snapshot.focusSpec) lines.push(`Spec: ${snapshot.focusSpec}`);
-
-	if (snapshot.activeStage) {
-		const stageLine = `Estágio: ${snapshot.activeStage.name}`;
-		if (snapshot.nextStage) {
-			lines.push(`${stageLine} → ${snapshot.nextStage.name}`);
-		} else {
-			lines.push(stageLine);
-		}
-	}
-
-	if (snapshot.totalACs > 0) {
-		lines.push(`ACs: ${snapshot.pendingACs}/${snapshot.totalACs} pendentes`);
 	}
 
 	return lines.join("\n");
@@ -142,7 +105,7 @@ function formatProhibitionRules(): string {
 	return [
 		"**Violação = Erro Grave**",
 		"",
-		"- Não edite workflow.json manualmente — use `letra flow` e `letra focus`",
+		"- Não edite workflow.json manualmente — use `letra flow` e `letra operation`",
 		"- Crie specs no diretório de dados do workspace, em `specs/`, usando `letra spec new`",
 		"- Não pule os passos obrigatórios de início acima",
 		"- Execute `letra validate` antes de mover item entre estágios",
@@ -424,10 +387,8 @@ function formatCommands(): string {
 		"  `letra health ack <id>`          — Reconhecer alerta",
 		"  `letra health dismiss <id>`      — Descartar alerta",
 		"  `letra health scan`              — Re-executar verificações",
-		"  `letra direction --json`         — Direção viva para agentes",
+		"  `letra direction --item <ITEM-ID> --json` — Direção viva do item, com objetivo da spec e retrabalho",
 		"  `letra flow move <id> --to <s>`  — Mover item entre estágios",
-		"  `letra focus <spec>`             — Definir foco",
-		"  `letra focus --clear`            — Limpar foco",
 	].join("\n");
 }
 
@@ -482,8 +443,6 @@ export function formatAdapterContent(
 				`Read the following files before starting any task:\n${L1_FILES.map((p) => `- ${p}`).join("\n")}`,
 			);
 		}
-		if (snapshot.hasFocus)
-			sections[1] += format === "at" ? "\n@.letra/focus.md" : "\n- .letra/focus.md";
 		sections.push(`## Referências\n\n${formatMarkdownReferences(snapshot)}`);
 		sections.push(...["", formatRulesText(), "", refusalRuleSection(1)]);
 		return sections.join("\n");
@@ -493,11 +452,6 @@ export function formatAdapterContent(
 
 	const protocol = formatProtocol(snapshot);
 	if (protocol) sections.push(protocol);
-
-	const focus = formatFocus(snapshot);
-	if (focus) {
-		sections.push(`## Foco Atual\n\n${focus}`);
-	}
 
 	const phase = formatPhase(snapshot);
 	if (phase) {

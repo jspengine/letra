@@ -9,8 +9,6 @@ import { Command } from "commander";
 import { loadWorkflow } from "./flow-init.js";
 import type { Workflow, Item } from "./flow-init.js";
 import { loadHealthRecord, getSummary } from "../health-record.js";
-import { readFocusFile, syncFocus } from "../adapters/focus-sync.js";
-import { resolveFocusRecommendations } from "../adapters/focus-recommendations.js";
 import { resolveWorkspaceRoot } from "../workspace/resolver.js";
 import { getLetraDir } from "./../workspace/resolver.js";
 
@@ -152,7 +150,7 @@ export async function pulse(
 		if (options?.json) {
 			console.log(JSON.stringify(empty, null, 2));
 		} else {
-			renderPulseText(empty, false, statePath);
+			renderPulseText(empty, statePath);
 		}
 		return empty;
 	}
@@ -214,35 +212,16 @@ export async function pulse(
 			: null,
 	};
 
-	const focusRoot = resolution.type === "local" ? rootPath : statePath;
-	const focusResult = syncFocus(
-		focusRoot,
-		workflow,
-		currentItem ? resolveFocusRecommendations(focusRoot, currentItem.id) : [],
-	);
-	if (focusResult.cleared) {
-		console.log(
-			chalk.yellow("  focus.md limpo — item referenciado não encontrado no workflow"),
-		);
-	}
-
-	const focusData = readFocusFile(focusRoot);
-	let focusDiverged = false;
-	if (focusData && currentItem?.spec && focusData.specName !== currentItem.spec) {
-		focusDiverged = true;
-	}
-
 	if (options?.json) {
-		const pulseJson = { ...pulseData, focusDiverged };
-		console.log(JSON.stringify(pulseJson, null, 2));
+		console.log(JSON.stringify(pulseData, null, 2));
 	} else {
-		renderPulseText(pulseData, focusDiverged, statePath);
+		renderPulseText(pulseData, statePath);
 	}
 
 	return pulseData;
 }
 
-function renderPulseText(data: PulseData, focusDiverged = false, statePath?: string): void {
+function renderPulseText(data: PulseData, statePath?: string): void {
 	const dateStr = new Date(data.pulseAt).toLocaleDateString("pt-BR", {
 		day: "2-digit",
 		month: "2-digit",
@@ -334,12 +313,6 @@ function renderPulseText(data: PulseData, focusDiverged = false, statePath?: str
 		console.log(
 			`  ${chalk.gray(`Próximo item na fila: ${data.nextItem.id} · ${data.nextItem.description} (${data.nextItem.stage})`)}`,
 		);
-	}
-	if (focusDiverged) {
-		console.log(
-			`  ${chalk.red.bold("⚠ Foco dessincronizado!")} focus.md aponta para spec diferente do item ativo`,
-		);
-		console.log(`    ${chalk.gray("→ Corra `letra focus <spec>` para corrigir")}`);
 	}
 	console.log();
 }

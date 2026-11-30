@@ -74,9 +74,7 @@ export async function push(
 	// Generate adapter artifacts in the external governance directory, never in
 	// the project checkout.
 	if (effectiveTools && effectiveTools.length > 0) {
-		const activeStage = workflow.primaryItemId
-			? workflow.items.find((i) => i.id === workflow.primaryItemId)?.stage
-			: workflow.items[0]?.stage;
+		const activeStage = workflow.items[0]?.stage;
 		for (const tool of effectiveTools) {
 			files.push(`adapters/${tool}/`);
 			if (!dryRun) generateAdapters(join(workspaceDir, "adapters", tool), [tool], {
@@ -87,7 +85,7 @@ export async function push(
 					items: workflow.items,
 				},
 				activeStageId: activeStage || workflow.stages[0]?.id || "backlog",
-				primaryItemId: workflow.primaryItemId || workflow.items[0]?.id,
+				primaryItemId: workflow.items[0]?.id,
 				workspaceDir,
 				contentRoot: workspaceDir,
 			});

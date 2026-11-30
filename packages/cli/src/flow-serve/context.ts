@@ -24,27 +24,6 @@ export function buildRequestedActivityContext(workspaceRoot: string, activityPar
 	});
 }
 
-export function readFocusState(workspaceDir: string): {
-	active: boolean;
-	spec?: string;
-	itemId?: string;
-} {
-	const focusFile = join(workspaceDir, "focus.md");
-	if (!existsSync(focusFile)) return { active: false };
-	const lines = readFileSync(focusFile, "utf-8").split(/\r?\n/);
-	const itemLine = lines.find((line) => line.startsWith("**Item**: "));
-	return {
-		active: true,
-		spec: lines[0]?.replace(/^#\s*/, "") || "",
-		itemId: itemLine?.replace("**Item**: ", "") || undefined,
-	};
-}
-
-export function readFocusDocument(workspaceDir: string): string | null {
-	const focusFile = join(workspaceDir, "focus.md");
-	return existsSync(focusFile) ? readFileSync(focusFile, "utf-8") : null;
-}
-
 export function readDecisions(workspaceDir: string): Array<{ name: string; content: string }> {
 	const decisionsDir = join(workspaceDir, "decisions");
 	if (!existsSync(decisionsDir)) return [];
