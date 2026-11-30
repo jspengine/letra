@@ -23,7 +23,6 @@ describe("spec catalog", () => {
 			"# Feature\n\nThe prose mentions unlinked-spec but it is not a dependency.\n\n## Dependencies\n- core-spec\n\n## Acceptance Criteria\n- [ ] AC1\n",
 		);
 		writeFileSync(join(specs, "unlinked-spec", "spec.md"), "# Unlinked\n");
-		writeFileSync(join(root, ".letra", "focus.md"), "# Focus: feature-spec\n");
 		mkdirSync(join(root, ".letra", "session-log", "2026", "09"), { recursive: true });
 		writeFileSync(
 			join(root, ".letra", "session-log", "2026", "09", "11.jsonl"),
@@ -55,7 +54,7 @@ describe("spec catalog", () => {
 		if (existsSync(root)) rmSync(root, { recursive: true, force: true });
 	});
 
-	it("inventories every spec directory and workflow link with status, last use, explicit dependencies, and focus relation", () => {
+	it("inventories every spec directory and workflow link with status, last use, explicit dependencies, and workflow link", () => {
 		const catalog = buildSpecCatalog(root, workflow);
 		const specs = new Map(catalog.specs.map((spec) => [spec.id, spec]));
 
@@ -66,7 +65,7 @@ describe("spec catalog", () => {
 			lastUsedAt: "2026-09-11T11:00:00.000Z",
 			lastUseSource: "session-log",
 			dependencies: ["core-spec"],
-			direction: { relationship: "current-focus", focus: true },
+			direction: { relationship: "workflow-linked" },
 		});
 		expect(specs.get("feature-spec")?.dependencies).not.toContain("unlinked-spec");
 		expect(specs.get("core-spec")).toMatchObject({ status: "completed", itemIds: ["ITEM-2"] });
@@ -76,7 +75,6 @@ describe("spec catalog", () => {
 		expect(catalog.items).toHaveLength(3);
 		expect(catalog.items.find((item) => item.id === "ITEM-1")).toMatchObject({ spec: "feature-spec", resolvedSpec: "feature-spec", consolidatedFrom: null, specDisposition: "active" });
 		expect(catalog.items.find((item) => item.id === "ITEM-3")).toMatchObject({ spec: "missing-spec", resolvedSpec: "missing-spec", consolidatedFrom: null, specDisposition: "missing" });
-		expect(catalog.currentFocus).toEqual({ spec: "feature-spec", itemId: "ITEM-1" });
 	});
 
 	it("writes and reads the canonical inventory in the resolved Letra data directory", () => {

@@ -21,7 +21,6 @@ const ALLOWED_WRITERS: Record<string, string> = {
 	"diagnostics/engine.ts": "health auto-fix (stage drift), with a snapshot before the write",
 	"commands/flow-serve.ts":
 		"webhook delivery status, through updateWorkflowConfig matched by webhook id (ITEM-79); touches no item",
-	"commands/focus.ts": "focus.md pointer; removed by ITEM-78",
 	"flow-serve/routes/workflow-routes.ts":
 		"workspace configuration from the board (name, description, adapters, locations, template), through updateWorkflowConfig (ITEM-79), behind the human session (AC5); stages are refused (AC6)",
 	"flow-serve/routes/spec-routes.ts":

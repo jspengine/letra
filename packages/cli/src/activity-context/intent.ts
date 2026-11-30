@@ -197,7 +197,6 @@ export function resolveActivityIntent(
 			: null;
 	const compatibilityContext: CompatibilityIntentContext = {
 		specName: sources.spec?.name ?? null,
-		hasFocus: !!sources.focus,
 		hasCurrentItem: !!sources.currentItem,
 		review: review
 			? {

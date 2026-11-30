@@ -33,8 +33,6 @@ export interface ActivityContextSources {
 	activePhaseHarness: PhaseHarnessConfig | null;
 	activeReviewExpectation: ReviewExpectationConfig | null;
 	activeGateExpectation: GateExpectationConfig | null;
-	focus: null;
-	focusDiverged: boolean;
 	spec: SpecMeta | null;
 	activeAlerts: HealthEntry[];
 	lastActions: LogEntry[];
@@ -116,12 +114,11 @@ export function loadActivityContextSources(root: string, itemId?: string | null,
 		itemId: itemId ?? undefined,
 		workflowVersionId: selectedRun?.workflowVersionId,
 	});
-	const focus = null;
-	const focusedItem =
+	const selectedItem =
 		workflow && itemId
 			? (workflow.items.find((item) => item.id === itemId) ?? null)
 			: null;
-	const currentItem = focusedItem ?? null;
+	const currentItem = selectedItem ?? null;
 	const currentPhase = currentItem?.currentPhase ?? null;
 	const activeFlowStage = currentItem
 		? (flowResolution.flow?.stages.find((stage) => stage.id === currentItem.stage) ?? null)
@@ -141,7 +138,6 @@ export function loadActivityContextSources(root: string, itemId?: string | null,
 		activePhaseHarness?.gate ??
 		activeFlowStage?.activity?.gate ??
 		null;
-	const focusDiverged = false;
 	const specName = currentItem?.spec ?? null;
 	const spec = loadSpecMeta(root, specName);
 	const activeAlerts = getActiveEntries(loadHealthRecord(root));
@@ -156,8 +152,6 @@ export function loadActivityContextSources(root: string, itemId?: string | null,
 		activePhaseHarness,
 		activeReviewExpectation,
 		activeGateExpectation,
-		focus,
-		focusDiverged,
 		spec,
 		activeAlerts,
 		lastActions,

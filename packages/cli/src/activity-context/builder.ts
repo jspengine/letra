@@ -13,7 +13,6 @@ import { resolveDirection } from "../agent-direction/service.js";
 function buildSignals(
 	activity: ActivityKind,
 	intentSignal: { code: string; message: string } | null,
-	focusDiverged: boolean,
 	alertCount: number,
 	highSeverityCount: number,
 	hasCurrentItem: boolean,
@@ -25,13 +24,6 @@ function buildSignals(
 			level: "warning",
 			code: "no-current-item",
 			message: "Nenhuma execução atribuída. Aguarde uma atribuição ou selecione uma execução explicitamente.",
-		});
-	}
-	if (focusDiverged) {
-		signals.push({
-			level: "error",
-			code: "focus-diverged",
-			message: "O foco visual diverge da execução. A direção da execução permanece canônica.",
 		});
 	}
 	if (alertCount > 0) {
@@ -148,7 +140,6 @@ export function buildActivityContext(options: BuildActivityContextOptions): Acti
 		signals: buildSignals(
 			activity,
 			intent.signal,
-			sources.focusDiverged,
 			sources.activeAlerts.length,
 			highSeverityCount,
 			!!currentItem,

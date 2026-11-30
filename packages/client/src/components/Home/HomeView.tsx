@@ -40,12 +40,6 @@ interface Props {
 	onTabChange?: (tab: "work" | "activity") => void;
 }
 
-interface FocusData {
-	active: boolean;
-	spec?: string;
-	itemId?: string;
-}
-
 interface HealthEntry {
 	id?: string;
 	type?: string;
@@ -730,7 +724,6 @@ function SignalSheet({
 }
 
 export default function HomeView({ workflow, activeFlow, onTabChange }: Props) {
-	const [focus, setFocus] = useState<FocusData | null>(null);
 	const [signals, setSignals] = useState<AttentionSignal[]>([]);
 	const [healthSummary, setHealthSummary] = useState<HealthSummaryView | null>(null);
 	const [signalsAvailable, setSignalsAvailable] = useState(true);
@@ -780,9 +773,8 @@ export default function HomeView({ workflow, activeFlow, onTabChange }: Props) {
 			setLoading(true);
 			setError(false);
 
-			const [focusResult, healthResult, snapshotsResult, logResult] =
+			const [healthResult, snapshotsResult, logResult] =
 				await Promise.allSettled([
-					fetch("/api/focus").then((response) => response.json()),
 					fetch("/api/health").then((response) => response.json()),
 					fetch("/api/diagnostics/snapshots?limit=20").then((response) =>
 						response.json(),
@@ -791,10 +783,6 @@ export default function HomeView({ workflow, activeFlow, onTabChange }: Props) {
 				]);
 
 			if (cancelled) return;
-
-			if (focusResult.status === "fulfilled") {
-				setFocus(focusResult.value);
-			}
 
 			const snapshots =
 				snapshotsResult.status === "fulfilled"
@@ -829,7 +817,6 @@ export default function HomeView({ workflow, activeFlow, onTabChange }: Props) {
 			}
 
 			if (
-				focusResult.status === "rejected" &&
 				healthResult.status === "rejected" &&
 				logResult.status === "rejected"
 			) {
@@ -867,10 +854,8 @@ export default function HomeView({ workflow, activeFlow, onTabChange }: Props) {
 	const selectedStageName = selectedItem
 		? (stages.find((stage) => stage.id === selectedItem.stage)?.name ?? null)
 		: null;
-	const primaryItemId = focus?.itemId ?? workflow.primaryItemId ?? workflow.items[0]?.id;
-	const primaryItem = primaryItemId
-		? workflow.items.find((item) => item.id === primaryItemId)
-		: undefined;
+	// ITEM-78: no item is "the" current one; the supervision shows the item an agent has claimed, if any.
+	const primaryItem = workflow.items.find((item) => !!item.claimedBy);
 	const primaryStageName = primaryItem
 		? (stages.find((stage) => stage.id === primaryItem.stage)?.name ?? primaryItem.stage)
 		: undefined;
@@ -880,7 +865,7 @@ export default function HomeView({ workflow, activeFlow, onTabChange }: Props) {
 				title: primaryItem.description || primaryItem.id,
 				description: "Resumo operacional do item que está no centro da supervisão agora.",
 				stage: primaryStageName,
-				spec: primaryItem.spec ?? focus?.spec,
+				spec: primaryItem.spec,
 				ageLabel: formatAgeLabel(primaryItem.createdAt),
 				actor:
 					primaryItem.claimedBy ??
@@ -956,7 +941,6 @@ export default function HomeView({ workflow, activeFlow, onTabChange }: Props) {
 						activity={activity}
 						signalsAvailable={signalsAvailable}
 						activityAvailable={activityAvailable}
-						primaryItemId={primaryItemId}
 						primaryWork={primaryWork}
 						onReviewDecision={openItem}
 						onOpenItem={openItem}
@@ -967,9 +951,9 @@ export default function HomeView({ workflow, activeFlow, onTabChange }: Props) {
 						healthBusy={healthBusy}
 					/>
 
-					{focus?.active && focus.spec ? (
+					{primaryItem?.spec ? (
 						<GovernanceSummary
-							spec={focus.spec}
+							spec={primaryItem.spec}
 							primaryItem={primaryItem}
 							primaryStageName={primaryStageName}
 						/>

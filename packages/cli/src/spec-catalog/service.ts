@@ -36,8 +36,7 @@ export interface SpecCatalogSpecEntry {
 	disposition: SpecDispositionRecord;
 	dependencies: string[];
 	direction: {
-		relationship: "current-focus" | "workflow-linked" | "unlinked";
-		focus: boolean;
+		relationship: "workflow-linked" | "unlinked";
 		indicators: string[];
 	};
 	priority: { rank: number; tier: "workspace" | "execution" | "governance" | "adapters" | "supervision" | "history" };
@@ -63,9 +62,7 @@ export interface SpecCatalog {
 	source: {
 		workflowPath: string;
 		specsPath: string;
-		focusPath: string;
 	};
-	currentFocus: { spec: string | null; itemId: string | null };
 	dispositionsPath: string;
 	specs: SpecCatalogSpecEntry[];
 	items: SpecCatalogItemEntry[];
@@ -112,13 +109,6 @@ export function loadCatalogConfig(root: string): SpecCatalogConfig {
 	} catch {
 		return DEFAULT_CATALOG_CONFIG;
 	}
-}
-
-function readFocusSpec(root: string): string | null {
-	const focusPath = join(getLetraDir(root), "focus.md");
-	if (!existsSync(focusPath)) return null;
-	const content = readFileSync(focusPath, "utf8");
-	return content.match(/^# Focus:\s*([^\r\n]+)/m)?.[1]?.trim() || null;
 }
 
 function dependenciesIn(content: string, knownSpecIds: Set<string>, currentId: string): string[] {
@@ -298,8 +288,6 @@ export function buildSpecCatalog(root: string, workflow: Workflow | null, option
 	const config = options?.config ?? loadCatalogConfig(root);
 	const letraDir = getLetraDir(root);
 	const specsDir = join(letraDir, "specs");
-	const focusSpec = readFocusSpec(root);
-	const focusItem = workflow?.items.find((item) => item.spec === focusSpec)?.id ?? null;
 	const items = workflow?.items ?? [];
 	const directories = existsSync(specsDir)
 		? readdirSync(specsDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()
@@ -335,8 +323,7 @@ export function buildSpecCatalog(root: string, workflow: Workflow | null, option
 		const active = linked.some((item) => itemStatus(workflow, item) === "active");
 		const lastUsedCandidates = linked.map((item) => lastUseByItem.get(item.id)).filter((value): value is string => Boolean(value));
 		const lastUsedAt = lastUsedCandidates.sort((left, right) => Date.parse(right) - Date.parse(left))[0] ?? null;
-		const focus = id === focusSpec;
-		const relationship = focus ? "current-focus" : linked.length > 0 ? "workflow-linked" : "unlinked";
+		const relationship = linked.length > 0 ? "workflow-linked" : "unlinked";
 		const primaryItemId = linked.length > 0
 			? linked.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))[0].id
 			: null;
@@ -352,7 +339,7 @@ export function buildSpecCatalog(root: string, workflow: Workflow | null, option
 			lastUseSource: lastUsedAt ? "session-log" : "unknown",
 			disposition: dispositions[id],
 			dependencies: dependenciesIn(content, knownSpecIds, id),
-			direction: { relationship, focus, indicators: directionMarkers(content) },
+			direction: { relationship, indicators: directionMarkers(content) },
 			priority: priorityFor(id, dispositions[id].disposition, config),
 		};
 	}));
@@ -363,9 +350,7 @@ export function buildSpecCatalog(root: string, workflow: Workflow | null, option
 		source: {
 			workflowPath: `workflow.json`,
 			specsPath: `specs/`,
-			focusPath: `focus.md`,
 		},
-		currentFocus: { spec: focusSpec, itemId: focusItem },
 		dispositionsPath: SPEC_DISPOSITIONS_FILE,
 		specs,
 		items: items.map((item): SpecCatalogItemEntry => {

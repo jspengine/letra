@@ -37,7 +37,6 @@ function createWorkflow(): Workflow {
 			},
 		],
 		tools: [],
-		primaryItemId: "ITEM-1",
 	};
 }
 

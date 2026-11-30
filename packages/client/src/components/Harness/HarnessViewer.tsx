@@ -13,13 +13,7 @@ interface LayerFile {
 	content: string;
 }
 
-interface FocusData {
-	specName?: string;
-	content?: string;
-}
-
 interface L2Data {
-	focus: FocusData | null;
 	spec: LayerFile | null;
 }
 
@@ -156,49 +150,6 @@ function L1Content({ files }: { files: LayerFile[] }) {
 function L2Content({ l2 }: { l2: L2Data }) {
 	return (
 		<div className="space-y-3">
-			{l2.focus && (
-				<div>
-					<div className="flex items-center gap-1.5 mb-1">
-						<Icon
-							name="star"
-							size={12}
-							style={{ color: "var(--color-text-secondary)" }}
-						/>
-						<span
-							className="text-xs font-mono"
-							style={{ color: "var(--color-text-secondary)" }}
-						>
-							.letra/focus.md
-						</span>
-						{l2.focus.specName && (
-							<span
-								className="text-xs px-1.5 py-0.5 rounded font-medium"
-								style={{
-									backgroundColor: "var(--color-primary)",
-									color: "var(--color-primary)",
-								}}
-							>
-								{l2.focus.specName}
-							</span>
-						)}
-					</div>
-					{l2.focus.content ? (
-						<div
-							className="p-3 rounded-[var(--radius-sm)] text-sm leading-relaxed"
-							style={{ backgroundColor: "var(--color-bg-surface)" }}
-						>
-							<Markdown content={l2.focus.content} />
-						</div>
-					) : (
-						<p
-							className="text-xs italic"
-							style={{ color: "var(--color-text-secondary)" }}
-						>
-							(sem conteúdo de foco)
-						</p>
-					)}
-				</div>
-			)}
 			{l2.spec && (
 				<div>
 					<div className="flex items-center gap-1.5 mb-1">
@@ -222,9 +173,9 @@ function L2Content({ l2 }: { l2: L2Data }) {
 					</div>
 				</div>
 			)}
-			{!l2.focus && !l2.spec && (
+			{!l2.spec && (
 				<p className="text-xs italic" style={{ color: "var(--color-text-secondary)" }}>
-					Nenhum foco ou spec ativo no momento.
+					Nenhuma spec vinculada ao item selecionado.
 				</p>
 			)}
 		</div>

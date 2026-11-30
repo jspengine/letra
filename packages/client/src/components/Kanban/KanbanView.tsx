@@ -92,7 +92,6 @@ export default function KanbanView({
 	const [draggingId, setDraggingId] = useState<string | null>(null);
 	const [specs, setSpecs] = useState<ResolvedSpec[]>([]);
 	const [itemAlerts, setItemAlerts] = useState<Record<string, number>>({});
-	const [focusItemId, setFocusItemId] = useState<string | null>(null);
 	const [loadingButtons, setLoadingButtons] = useState<Set<string>>(new Set());
 	const moveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const debouncedMove = useCallback(() => {
@@ -122,13 +121,6 @@ export default function KanbanView({
 			.then((r) => r.json())
 			.then((data) => {
 				if (data?.itemAlerts) setItemAlerts(data.itemAlerts);
-			})
-			.catch(() => {});
-		fetch("/api/focus")
-			.then((r) => r.json())
-			.then((data) => {
-				if (data?.active && data?.itemId) setFocusItemId(data.itemId);
-				else setFocusItemId(null);
 			})
 			.catch(() => {});
 	}, [specRefreshKey]);
@@ -287,7 +279,6 @@ export default function KanbanView({
 									const days = daysSince(it.createdAt);
 									const icon = daysIcon(days);
 									const isClaimed = !!it.claimedBy;
-									const isFocused = focusItemId === it.id;
 									const slug = cachedSlug(it, specs, workflow);
 									const typeTag = cachedType(it);
 									const typeColor = TYPE_COLORS[typeTag];
@@ -334,23 +325,15 @@ export default function KanbanView({
 											)}
 											style={{
 												borderColor: isClaimed
-													? "transparent"
-													: isFocused
-														? "var(--border-focus)"
+														? "transparent"
 														: stageColor
 															? `${stageColor}30`
 															: "var(--color-border)",
-												borderLeft:
-													isFocused && !isClaimed
-														? "3px solid var(--border-focus)"
-														: undefined,
 												background: stageColor
 													? `color-mix(in srgb, ${stageColor}08, var(--color-bg-surface))`
 													: undefined,
 												boxShadow: isClaimed
-													? undefined
-													: isFocused
-														? "0 0 8px color-mix(in srgb, var(--border-focus) 30%, transparent)"
+														? undefined
 														: draggingId === it.id
 															? undefined
 															: stageColor
@@ -365,15 +348,6 @@ export default function KanbanView({
 														className="font-medium text-xs truncate"
 														title={`${it.id} — ${it.description}`}
 													>
-														{isFocused && (
-															<span
-																className="inline-block w-2 h-2 rounded-full mr-1 align-middle shrink-0"
-																style={{
-																	background:
-																		"var(--border-focus)",
-																}}
-															/>
-														)}
 														{slug}
 													</span>
 													<span
@@ -450,65 +424,6 @@ export default function KanbanView({
 													</div>
 												</div>
 												<div className="hidden group-hover:flex items-center gap-1">
-													{isFocused ? (
-														<Button
-															className="text-caption px-1.5 py-0.5 rounded"
-															style={{
-																background:
-																	"var(--color-bg-surface)",
-																color: "var(--color-text-secondary)",
-															}}
-															disabled={loadingButtons.has(
-																`focus-${it.id}`,
-															)}
-															onClick={(e) => {
-																e.stopPropagation();
-																withLoading(
-																	`focus-${it.id}`,
-																	async () => {
-																		await fetch("/api/focus", {
-																			method: "DELETE",
-																		});
-																		setFocusItemId(null);
-																		debouncedMove();
-																	},
-																);
-															}}
-														>
-															{loadingButtons.has(`focus-${it.id}`)
-																? "⏳"
-																: "★ Focus"}
-														</Button>
-													) : (
-														<Button
-															className="text-caption px-1.5 py-0.5 rounded"
-															style={{
-																background: "var(--border-focus)",
-																color: "var(--color-text-primary)",
-															}}
-															disabled={loadingButtons.has(
-																`focus-${it.id}`,
-															)}
-															onClick={(e) => {
-																e.stopPropagation();
-																withLoading(
-																	`focus-${it.id}`,
-																	async () => {
-																		await fetch(
-																			`/api/items/${it.id}/focus`,
-																			{ method: "POST" },
-																		);
-																		setFocusItemId(it.id);
-																		debouncedMove();
-																	},
-																);
-															}}
-														>
-															{loadingButtons.has(`focus-${it.id}`)
-																? "⏳"
-																: "☆ Focus"}
-														</Button>
-													)}
 													{isClaimed ? (
 														<Button
 															className="text-caption px-1.5 py-0.5 rounded"

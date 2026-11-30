@@ -63,7 +63,7 @@ export class CanonicalOrchestratorGateway implements OrchestratorGateway {
 		const persisted = await persist(root, {
 			workflow,
 			source: "orchestrator-gateway",
-			primaryItemId: item.id,
+			itemId: item.id,
 			skipSitrep: true,
 			skipLog: true,
 			quiet: true,
@@ -93,7 +93,7 @@ export class CanonicalOrchestratorGateway implements OrchestratorGateway {
 		const persisted = await persist(root, {
 			workflow,
 			source: "orchestrator-gateway",
-			primaryItemId: input.itemId,
+			itemId: input.itemId,
 			skipSitrep: true,
 			skipLog: true,
 			quiet: true,
@@ -157,7 +157,7 @@ export class CanonicalOrchestratorGateway implements OrchestratorGateway {
 		const persisted = await persist(root, {
 			workflow,
 			source: "orchestrator-gateway",
-			primaryItemId: input.itemId,
+			itemId: input.itemId,
 			skipSitrep: true,
 			skipLog: true,
 			quiet: true,
