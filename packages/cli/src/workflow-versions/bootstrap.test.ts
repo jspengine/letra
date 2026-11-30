@@ -99,7 +99,10 @@ describe("AC4 — refusal names the unpublished workflow", () => {
 			tools: [],
 		});
 		const refusal = await linkItemSpecOperation(root, { itemId: "ITEM-1", specId: "x", runId: "run-none", executorId: "codex", actor: "analyst", reason: "teste", expectedRevision: directionForOperation(root, { itemId: "ITEM-1" }).revision });
-		expect(refusal).toMatchObject({ outcome: "rejected", reasonCode: "ACTIVE_RUN_REQUIRED", nextCommand: PUBLISH_INITIAL_VERSION_COMMAND, humanRequired: true });
+		// ITEM-45 AC8: the publication is the human's; the command stays in the text, not in nextCommand.
+		expect(refusal).toMatchObject({ outcome: "rejected", reasonCode: "ACTIVE_RUN_REQUIRED", humanRequired: true });
+		expect(refusal.nextCommand).toBeUndefined();
+		expect(refusal.recoveryActions).toContain(`Comando para o humano: ${PUBLISH_INITIAL_VERSION_COMMAND}`);
 		expect(refusal.reason).toContain("não tem versão de workflow publicada");
 	});
 });
