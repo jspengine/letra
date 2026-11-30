@@ -5,7 +5,7 @@ import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mc
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import type { ResolvedFlowRole } from "@letra/types";
-import { resolveAgentDirection, resolveDirection } from "../agent-direction/service.js";
+import { resolveDirection } from "../agent-direction/service.js";
 import { loadWorkflow } from "../commands/flow-init.js";
 import { loadHarnessForWorkflow, resolveActiveFlowFor } from "../flow-definition/resolve.js";
 import { getActiveEntries, loadHealthRecord } from "../health-record.js";
@@ -247,7 +247,11 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 	const expectedRevision = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 	const reason = z.string().trim().min(1).max(500);
 	const auditActor = mcpActor;
-	const auditRead = (resource: string, direction = resolveAgentDirection(workspaceRoot)) => {
+	// ITEM-40: the workspace direction an agent reads is the assigned one, the
+	// same `get_direction` returns without arguments. `resolveAgentDirection`
+	// alone ignores the active Run, so the resource and `get_context` carried a
+	// revision no operation would compare.
+	const auditRead = (resource: string, direction = resolveDirection(workspaceRoot)) => {
 		if (invalidWorkspaceDiagnostic(workspaceRoot)) return direction;
 		const key = `${resource}:${direction.revision}`;
 		if (auditedReads.has(key)) return direction;
@@ -534,7 +538,7 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 
 	const auditHarnessRead = (resource: string) => {
 		if (blockedRead()) return false;
-		const direction = resolveAgentDirection(workspaceRoot);
+		const direction = resolveDirection(workspaceRoot);
 		const key = `harness:${resource}:${direction.revision}`;
 		if (auditedReads.has(key)) return;
 		auditedReads.add(key);
