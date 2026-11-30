@@ -9,6 +9,7 @@ import type { ResolvedFlowRole } from "@letra/types";
 import { leanDirection, staticContent, staticKeyOf } from "../agent-direction/lean.js";
 import { answerSince, INVALID_SINCE, invalidSinceMessage, isRevision } from "../agent-direction/since.js";
 import { mcpServerInstructions } from "../adapters/agent-instructions.js";
+import { presentForSession, resolveSessionExecutor } from "../identity/session-executor.js";
 import { directionScope } from "../commands/direction.js";
 import { resolveDirection } from "../agent-direction/service.js";
 import { loadWorkflow } from "../commands/flow-init.js";
@@ -61,10 +62,10 @@ interface ActiveSpecPayload {
 	content: string | null;
 }
 
-function jsonText(value: unknown) {
+function jsonText(value: unknown, executorId?: string | null) {
 	return {
 		// ITEM-92: an operation result is printed compact; `get_direction` has the direction.
-		content: [{ type: "text" as const, text: JSON.stringify(surfacePayload(value), null, 2) }],
+		content: [{ type: "text" as const, text: JSON.stringify(surfacePayload(value, executorId), null, 2) }],
 	};
 }
 
@@ -228,6 +229,10 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		// ITEM-27: the orientation reaches an agent that read no file at all.
 		{ instructions: mcpServerInstructions() },
 	);
+	// ITEM-96: the executor of the session on the other end: the runtime, and the id of its session when the environment names one (else this server's pid).
+	const sessionExecutor = (): string | null =>
+		resolveSessionExecutor(process.env, { pid: process.pid, clientName: server.server.getClientVersion()?.name })?.id ?? null;
+	const reply = (value: unknown) => jsonText(value, sessionExecutor());
 	// Filtra a superfície exposta pelo perfil sem tocar em cada registro abaixo:
 	// tools fora do perfil simplesmente não são registradas (nem listadas).
 	const registerToolUnfiltered = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
@@ -308,25 +313,25 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		},
 		async (args: { runId?: string; executorId?: string; itemId?: string; since?: string }) => {
 				const blocked = blockedRead();
-				if (blocked) return jsonText(blocked);
+				if (blocked) return reply(blocked);
 				// ITEM-47: `since` is checked here, not by the schema, so the refusal is a
 				// plain answer and the schema adds only a few tokens to tools/list.
 				if (args.since !== undefined && !isRevision(args.since)) {
-					return jsonText({ reasonCode: INVALID_SINCE, message: invalidSinceMessage(args.since) });
+					return reply({ reasonCode: INVALID_SINCE, message: invalidSinceMessage(args.since) });
 				}
 				try {
 					const { since, ...target } = args;
 					const direction = auditRead("direction", resolveDirection(workspaceRoot, target));
 					// ITEM-46: the lean form, same revision as the full direction.
-					const lean = leanDirection(direction, workspaceRoot);
+					const lean = leanDirection(presentForSession(direction, sessionExecutor()), workspaceRoot);
 					// ITEM-47: the revision the agent holds is the current one, or it is not.
 					if (since !== undefined) {
-						return jsonText(answerSince({ revision: direction.revision, scope: directionScope(direction, target.itemId) }, lean, since));
+						return reply(answerSince({ revision: direction.revision, scope: directionScope(direction, target.itemId) }, lean, since));
 					}
-					return jsonText(lean);
+					return reply(lean);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
-				return jsonText({ reasonCode: message.split(":")[0], message });
+				return reply({ reasonCode: message.split(":")[0], message });
 			}
 		},
 	);
@@ -339,14 +344,14 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		},
 		async (args: { runId?: string; executorId?: string; itemId?: string }) => {
 			const blocked = blockedRead();
-			if (blocked) return jsonText(blocked);
+			if (blocked) return reply(blocked);
 			try {
 				const direction = resolveDirection(workspaceRoot, args);
 				auditRead("active-spec", direction);
-				return jsonText(safeActiveSpec(workspaceRoot, boundary, direction));
+				return reply(safeActiveSpec(workspaceRoot, boundary, direction));
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
-				return jsonText({ reasonCode: message.split(":")[0], message });
+				return reply({ reasonCode: message.split(":")[0], message });
 			}
 		},
 	);
@@ -358,9 +363,9 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		},
 		async () => {
 			const blocked = blockedRead();
-			if (blocked) return jsonText(blocked);
+			if (blocked) return reply(blocked);
 			auditRead("health");
-			return jsonText(healthPayload(workspaceRoot));
+			return reply(healthPayload(workspaceRoot));
 		},
 	);
 	server.registerTool(
@@ -378,7 +383,7 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 			annotations: verificationAnnotations,
 		},
 		async (input) =>
-			jsonText(
+			reply(
 				await runValidationOperation(operationRoot, {
 					...input,
 					actor: mcpActor(),
@@ -402,7 +407,7 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 			annotations: mutationAnnotations,
 		},
 		async (input) =>
-			jsonText(
+			reply(
 				completeAcOperation(operationRoot, {
 					...input,
 					actor: mcpActor(),
@@ -423,7 +428,7 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 			annotations: mutationAnnotations,
 		},
 		async (input) =>
-			jsonText(
+			reply(
 				await requestTransitionOperation(operationRoot, {
 					...input,
 					actor: mcpActor(),
@@ -432,9 +437,9 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 	);
 	server.registerTool("get_context", { description: "Retorna contexto operacional canônico completo.", annotations: readOnlyAnnotations }, async () => {
 		const blocked = blockedRead();
-		if (blocked) return jsonText(blocked);
+		if (blocked) return reply(blocked);
 		const direction = auditRead("context");
-		return jsonText({
+		return reply({
 			direction,
 			spec: safeActiveSpec(workspaceRoot, boundary),
 			health: healthPayload(workspaceRoot),
@@ -443,21 +448,21 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 	});
 	server.registerTool("get_activity", { description: "Retorna atividade operacional vigente.", inputSchema: { itemId: z.string().optional() }, annotations: readOnlyAnnotations }, async ({ itemId }) => {
 		const blocked = blockedRead();
-		if (blocked) return jsonText(blocked);
-		return jsonText(activityOperation(workspaceRoot, itemId));
+		if (blocked) return reply(blocked);
+		return reply(activityOperation(workspaceRoot, itemId));
 	});
 	server.registerTool("get_spec_catalog", { description: "Retorna a matriz canônica de specs, disposições e referências.", annotations: readOnlyAnnotations }, async () => {
 		const blocked = blockedRead();
-		if (blocked) return jsonText(blocked);
+		if (blocked) return reply(blocked);
 		auditRead("spec-catalog");
-		return jsonText(readSpecCatalog(workspaceRoot));
+		return reply(readSpecCatalog(workspaceRoot));
 	});
 	server.registerTool("load_reference", { description: "Carrega uma referência da direção e verifica seu hash SHA-256 atual.", inputSchema: { id: z.string(), runId: z.string().optional(), executorId: z.string().optional(), itemId: z.string().optional(), expectedSha256: z.string().regex(/^[a-f0-9]{64}$/).optional() }, annotations: readOnlyAnnotations }, async ({ id, runId, executorId, itemId, expectedSha256 }) => {
 		const blocked = blockedRead();
-		if (blocked) return jsonText(blocked);
+		if (blocked) return reply(blocked);
 		let direction: ReturnType<typeof resolveDirection>;
 		try { direction = resolveDirection(workspaceRoot, { runId, executorId, itemId }); }
-		catch (error) { const message = error instanceof Error ? error.message : String(error); return jsonText({ reasonCode: message.split(":")[0], message }); }
+		catch (error) { const message = error instanceof Error ? error.message : String(error); return reply({ reasonCode: message.split(":")[0], message }); }
 		// ITEM-46: the static parts of the flow (`static.*.ref` of the lean
 		// direction) are not files: they are the direction's own operations,
 		// gates and references, hashed over the exact content returned here.
@@ -466,19 +471,19 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 			const { content, sha256 } = staticContent(direction, staticKey);
 			const expected = expectedSha256 ?? sha256;
 			const verified = expected === sha256;
-			return jsonText({ id, status: verified ? "current" : "stale", reasonCode: verified ? null : "REFERENCE_STALE", expectedSha256: expected, sha256, verified, content });
+			return reply({ id, status: verified ? "current" : "stale", reasonCode: verified ? null : "REFERENCE_STALE", expectedSha256: expected, sha256, verified, content });
 		}
 		const reference = direction.references?.find((entry) => entry.id === id);
-		if (!reference) return jsonText({ reasonCode: "REFERENCE_NOT_FOUND", id });
+		if (!reference) return reply({ reasonCode: "REFERENCE_NOT_FOUND", id });
 		const path = boundary.assertPath(join(getLetraDir(workspaceRoot), reference.path));
-		if (!reference.available || !existsSync(path)) return jsonText({ status: "unavailable", reasonCode: "REFERENCE_UNAVAILABLE", id, path: reference.path });
+		if (!reference.available || !existsSync(path)) return reply({ status: "unavailable", reasonCode: "REFERENCE_UNAVAILABLE", id, path: reference.path });
 		const content = readFileSync(path, "utf8");
 		const sha256 = createHash("sha256").update(content).digest("hex");
 		const expected = expectedSha256 ?? reference.sha256;
 		const verified = expected === sha256;
-		return jsonText({ id, path: reference.path, status: verified ? "current" : "stale", reasonCode: verified ? null : "REFERENCE_STALE", expectedSha256: expected, sha256, verified, content });
+		return reply({ id, path: reference.path, status: verified ? "current" : "stale", reasonCode: verified ? null : "REFERENCE_STALE", expectedSha256: expected, sha256, verified, content });
 	});
-	server.registerTool("claim", { description: "Solicita claim exclusivo.", inputSchema: { itemId: z.string(), executorId: z.string(), capability: z.string(), expectedRevision, reason, ttlMinutes: z.number().optional(), idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => jsonText(await claimOperation(operationRoot, { ...input, actor: mcpActor() })));
+	server.registerTool("claim", { description: "Solicita claim exclusivo.", inputSchema: { itemId: z.string(), executorId: z.string(), capability: z.string(), expectedRevision, reason, ttlMinutes: z.number().optional(), idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await claimOperation(operationRoot, { ...input, actor: mcpActor() })));
 	// ITEM-69: who may create, change, activate and remove an item is the
 	// published workflow's policy for that action (`actions.<ação>`, else the
 	// stage's `actors`). These tools have no human check of their own; the
@@ -487,17 +492,17 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 	// prove the human asked, and the MCP never signs (`presence: required` is
 	// refused here with HUMAN_PRESENCE_REQUIRED).
 	const onBehalfOf = z.string().trim().min(1).optional().describe("Identidade humana local a pedido de quem o agente age (agent: on-request). O motor confere que é a identidade local, mas não prova o pedido.");
-	server.registerTool("create_item", { description: "Cria item no primeiro estágio usando a operação canônica. Quem pode criar é a política do workflow publicado para a ação create do estágio (actions.create; senão o campo actors do estágio). O ID incremental é padrão; itemId permite escolher ITEM-N.", inputSchema: { description: z.string().trim().min(1).max(4000), itemId: z.string().trim().optional(), spec: z.string().trim().optional(), runId: z.string().optional(), executorId: z.string().optional(), expectedRevision, reason, onBehalfOf, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async ({ description, itemId, spec, runId, executorId, expectedRevision: revision, reason: why, onBehalfOf: requester, idempotencyKey }) => jsonText(await createItemOperation(operationRoot, { id: itemId, description, spec, runId, executorId, expectedRevision: revision, reason: why, idempotencyKey, actor: mcpActor(), onBehalfOf: requester })));
-	server.registerTool("update_item", { description: "Altera a descrição de um item pela operação canônica. Quem pode alterar é a política do workflow publicado para a ação update do estágio do item (actions.update; senão o campo actors do estágio).", inputSchema: { itemId: z.string().trim().min(1), description: z.string().trim().min(1).max(4000), expectedRevision, reason, onBehalfOf, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async ({ itemId, description, expectedRevision: revision, reason: why, onBehalfOf: requester, idempotencyKey }) => jsonText(await updateItemOperation(operationRoot, { itemId, description, expectedRevision: revision, reason: why, idempotencyKey, actor: mcpActor(), onBehalfOf: requester })));
-	server.registerTool("activate_work", { description: "Ativa um item: entrega-o ao primeiro estágio com papel, com handoff durável. Quem pode ativar é a política do workflow publicado para a ação activate do estágio de origem (actions.activate; senão o campo actors do estágio).", inputSchema: { itemId: z.string().trim().min(1), expectedRevision, reason, onBehalfOf }, annotations: mutationAnnotations }, async ({ itemId, expectedRevision: revision, reason: why, onBehalfOf: requester }) => jsonText(await activateWorkOperation(operationRoot, { itemId, expectedRevision: revision, reason: why, actor: mcpActor(), onBehalfOf: requester })));
-	server.registerTool("delete_item", { description: "Remove um item pela operação canônica. Quem pode remover é a política do workflow publicado para a ação delete do estágio do item (actions.delete; senão o campo actors do estágio). Para impedir agentes, o workflow declara delete: { actors: [human] }.", inputSchema: { itemId: z.string().trim().min(1), expectedRevision, reason, onBehalfOf, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async ({ itemId, expectedRevision: revision, reason: why, onBehalfOf: requester, idempotencyKey }) => jsonText(await deleteItemOperation(operationRoot, { itemId, expectedRevision: revision, reason: why, idempotencyKey, actor: mcpActor(), onBehalfOf: requester })));
-	server.registerTool("link_item_spec", { description: "Vincula uma spec existente e seus ACs ao item pela operação canônica revision-aware.", inputSchema: { itemId: z.string(), specId: z.string().trim().min(1), runId: z.string(), executorId: z.string(), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => jsonText(await linkItemSpecOperation(operationRoot, { ...input, actor: mcpActor() })));
-	server.registerTool("execution_event", { description: "Registra started, heartbeat, succeeded ou failed.", inputSchema: { itemId: z.string(), status: z.enum(["started", "heartbeat", "succeeded", "failed"]), executorId: z.string(), expectedRevision, reason, message: z.string().optional(), recovery: z.enum(["retry", "release", "handoff", "human"]).optional(), errorCode: z.string().optional(), usage: z.object({ inputTokens: z.number().min(0), outputTokens: z.number().min(0), cacheReadTokens: z.number().min(0).optional(), cacheCreationTokens: z.number().min(0).optional(), model: z.string().optional() }).optional(), idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => jsonText(await recordExecutionEvent(operationRoot, { ...input, actor: mcpActor() })));
-	server.registerTool("submit_evidence", { description: "Registra evidência estruturada confinada.", inputSchema: { itemId: z.string(), executorId: z.string(), expectedRevision, reason, evidence: z.array(z.object({ kind: z.enum(["diff", "file", "command", "test", "artifact"]), value: z.string(), source: z.string(), observedAt: z.string().optional(), sha256: z.string().optional(), exitCode: z.number().optional() })), idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => jsonText(await submitEvidenceOperation(operationRoot, { ...input, actor: mcpActor() })));
-	server.registerTool("security_review", { description: "Executa a revisão de Security escopada ao item, usando baseline e política do harness.", inputSchema: { itemId: z.string(), executorId: z.string(), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => jsonText(await runSecurityReviewOperation(operationRoot, { ...input, actor: mcpActor() })));
-	server.registerTool("request_handoff", { description: "Solicita handoff atômico.", inputSchema: { itemId: z.string(), to: z.string(), executorId: z.string(), summary: z.string(), evidence: z.array(z.string()), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => jsonText(await requestHandoffOperation(operationRoot, { ...input, actor: mcpActor() })));
-	server.registerTool("request_passage", { description: "Valida e comita transição, handoff e Run pela operação canônica.", inputSchema: { itemId: z.string(), targetStageId: z.string(), to: z.string(), executorId: z.string(), runId: z.string().trim().min(1).optional(), summary: z.string(), evidence: z.array(z.string()), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => jsonText(await requestPassageOperation(operationRoot, { ...input, actor: mcpActor() })));
-	server.registerTool("request_rework", { description: "Solicita retrabalho conforme a configuração declarativa do estágio.", inputSchema: { itemId: z.string(), expectedRevision, reason, acceptanceCriteria: z.array(z.object({ id: z.string().optional(), description: z.string().min(1) })).default([]) }, annotations: mutationAnnotations }, async (input) => jsonText(await requestReworkOperation(operationRoot, { ...input, actor: mcpActor() })));
+	server.registerTool("create_item", { description: "Cria item no primeiro estágio usando a operação canônica. Quem pode criar é a política do workflow publicado para a ação create do estágio (actions.create; senão o campo actors do estágio). O ID incremental é padrão; itemId permite escolher ITEM-N.", inputSchema: { description: z.string().trim().min(1).max(4000), itemId: z.string().trim().optional(), spec: z.string().trim().optional(), runId: z.string().optional(), executorId: z.string().optional(), expectedRevision, reason, onBehalfOf, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async ({ description, itemId, spec, runId, executorId, expectedRevision: revision, reason: why, onBehalfOf: requester, idempotencyKey }) => reply(await createItemOperation(operationRoot, { id: itemId, description, spec, runId, executorId, expectedRevision: revision, reason: why, idempotencyKey, actor: mcpActor(), onBehalfOf: requester })));
+	server.registerTool("update_item", { description: "Altera a descrição de um item pela operação canônica. Quem pode alterar é a política do workflow publicado para a ação update do estágio do item (actions.update; senão o campo actors do estágio).", inputSchema: { itemId: z.string().trim().min(1), description: z.string().trim().min(1).max(4000), expectedRevision, reason, onBehalfOf, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async ({ itemId, description, expectedRevision: revision, reason: why, onBehalfOf: requester, idempotencyKey }) => reply(await updateItemOperation(operationRoot, { itemId, description, expectedRevision: revision, reason: why, idempotencyKey, actor: mcpActor(), onBehalfOf: requester })));
+	server.registerTool("activate_work", { description: "Ativa um item: entrega-o ao primeiro estágio com papel, com handoff durável. Quem pode ativar é a política do workflow publicado para a ação activate do estágio de origem (actions.activate; senão o campo actors do estágio).", inputSchema: { itemId: z.string().trim().min(1), expectedRevision, reason, onBehalfOf }, annotations: mutationAnnotations }, async ({ itemId, expectedRevision: revision, reason: why, onBehalfOf: requester }) => reply(await activateWorkOperation(operationRoot, { itemId, expectedRevision: revision, reason: why, actor: mcpActor(), onBehalfOf: requester })));
+	server.registerTool("delete_item", { description: "Remove um item pela operação canônica. Quem pode remover é a política do workflow publicado para a ação delete do estágio do item (actions.delete; senão o campo actors do estágio). Para impedir agentes, o workflow declara delete: { actors: [human] }.", inputSchema: { itemId: z.string().trim().min(1), expectedRevision, reason, onBehalfOf, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async ({ itemId, expectedRevision: revision, reason: why, onBehalfOf: requester, idempotencyKey }) => reply(await deleteItemOperation(operationRoot, { itemId, expectedRevision: revision, reason: why, idempotencyKey, actor: mcpActor(), onBehalfOf: requester })));
+	server.registerTool("link_item_spec", { description: "Vincula uma spec existente e seus ACs ao item pela operação canônica revision-aware.", inputSchema: { itemId: z.string(), specId: z.string().trim().min(1), runId: z.string(), executorId: z.string(), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await linkItemSpecOperation(operationRoot, { ...input, actor: mcpActor() })));
+	server.registerTool("execution_event", { description: "Registra started, heartbeat, succeeded ou failed.", inputSchema: { itemId: z.string(), status: z.enum(["started", "heartbeat", "succeeded", "failed"]), executorId: z.string(), expectedRevision, reason, message: z.string().optional(), recovery: z.enum(["retry", "release", "handoff", "human"]).optional(), errorCode: z.string().optional(), usage: z.object({ inputTokens: z.number().min(0), outputTokens: z.number().min(0), cacheReadTokens: z.number().min(0).optional(), cacheCreationTokens: z.number().min(0).optional(), model: z.string().optional() }).optional(), idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await recordExecutionEvent(operationRoot, { ...input, actor: mcpActor() })));
+	server.registerTool("submit_evidence", { description: "Registra evidência estruturada confinada.", inputSchema: { itemId: z.string(), executorId: z.string(), expectedRevision, reason, evidence: z.array(z.object({ kind: z.enum(["diff", "file", "command", "test", "artifact"]), value: z.string(), source: z.string(), observedAt: z.string().optional(), sha256: z.string().optional(), exitCode: z.number().optional() })), idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await submitEvidenceOperation(operationRoot, { ...input, actor: mcpActor() })));
+	server.registerTool("security_review", { description: "Executa a revisão de Security escopada ao item, usando baseline e política do harness.", inputSchema: { itemId: z.string(), executorId: z.string(), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await runSecurityReviewOperation(operationRoot, { ...input, actor: mcpActor() })));
+	server.registerTool("request_handoff", { description: "Solicita handoff atômico.", inputSchema: { itemId: z.string(), to: z.string(), executorId: z.string(), summary: z.string(), evidence: z.array(z.string()), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await requestHandoffOperation(operationRoot, { ...input, actor: mcpActor() })));
+	server.registerTool("request_passage", { description: "Valida e comita transição, handoff e Run pela operação canônica.", inputSchema: { itemId: z.string(), targetStageId: z.string(), to: z.string(), executorId: z.string(), runId: z.string().trim().min(1).optional(), summary: z.string(), evidence: z.array(z.string()), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await requestPassageOperation(operationRoot, { ...input, actor: mcpActor() })));
+	server.registerTool("request_rework", { description: "Solicita retrabalho conforme a configuração declarativa do estágio.", inputSchema: { itemId: z.string(), expectedRevision, reason, acceptanceCriteria: z.array(z.object({ id: z.string().optional(), description: z.string().min(1) })).default([]) }, annotations: mutationAnnotations }, async (input) => reply(await requestReworkOperation(operationRoot, { ...input, actor: mcpActor() })));
 
 	server.registerResource(
 		"direction",
@@ -698,9 +703,9 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		},
 		async () => {
 			const blocked = blockedRead();
-			if (blocked) return jsonText(blocked);
+			if (blocked) return reply(blocked);
 			auditHarnessRead("gates");
-			return jsonText(collectGates(workspaceRoot));
+			return reply(collectGates(workspaceRoot));
 		},
 	);
 	server.registerTool(
@@ -711,9 +716,9 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 			},
 			async () => {
 				const blocked = blockedRead();
-				if (blocked) return jsonText(blocked);
+				if (blocked) return reply(blocked);
 				auditHarnessRead("roles");
-				return jsonText(collectRoles(workspaceRoot));
+				return reply(collectRoles(workspaceRoot));
 			},
 		);
 
@@ -721,31 +726,31 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		server.registerTool(
 			"workflow_list_definitions",
 			{ description: "Lista todas as definições de workflow do workspace.", annotations: readOnlyAnnotations },
-			async () => jsonText(listWorkflowDefinitions(workspaceRoot)),
+			async () => reply(listWorkflowDefinitions(workspaceRoot)),
 		);
 
 		server.registerTool(
 			"workflow_list_versions",
 			{ description: "Lista todas as versões publicadas de um workflow.", inputSchema: { workflowId: z.string() }, annotations: readOnlyAnnotations },
-			async ({ workflowId }) => jsonText(listWorkflowVersions(workspaceRoot, workflowId)),
+			async ({ workflowId }) => reply(listWorkflowVersions(workspaceRoot, workflowId)),
 		);
 
 		server.registerTool(
 			"workflow_get_version",
 			{ description: "Obtém uma versão específica de um workflow.", inputSchema: { workflowId: z.string(), versionNumber: z.number() }, annotations: readOnlyAnnotations },
-			async ({ workflowId, versionNumber }) => jsonText(getWorkflowVersion(workspaceRoot, workflowId, versionNumber)),
+			async ({ workflowId, versionNumber }) => reply(getWorkflowVersion(workspaceRoot, workflowId, versionNumber)),
 		);
 
 		server.registerTool(
 			"workflow_get_active",
 			{ description: "Obtém a versão ativa de um workflow.", inputSchema: { workflowId: z.string() }, annotations: readOnlyAnnotations },
-			async ({ workflowId }) => jsonText(getActiveWorkflowVersion(workspaceRoot, workflowId)),
+			async ({ workflowId }) => reply(getActiveWorkflowVersion(workspaceRoot, workflowId)),
 		);
 
 		server.registerTool(
 			"workflow_get_draft",
 			{ description: "Obtém o rascunho atual de um workflow.", inputSchema: { workflowId: z.string() }, annotations: readOnlyAnnotations },
-			async ({ workflowId }) => jsonText(getWorkflowDraft(workspaceRoot, workflowId)),
+			async ({ workflowId }) => reply(getWorkflowDraft(workspaceRoot, workflowId)),
 		);
 
 		server.registerTool(
@@ -759,7 +764,7 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 				const actor = requireHumanActor();
 				const details = { runId: input.runId, toWorkflowVersionId: input.toWorkflowVersionId, toStageId: input.toStageId, expectedRunRevision: input.expectedRunRevision, expectedDirectionRevision: input.expectedRevision, reason: input.reason };
 				const proof = signLocalOperation(workspaceRoot, actor, "run.workflow.migrate", details);
-				return jsonText(migrateRunWorkflowOperation(operationRoot, { ...input, actor, proof }));
+				return reply(migrateRunWorkflowOperation(operationRoot, { ...input, actor, proof }));
 			},
 		);
 
@@ -770,7 +775,7 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 						inputSchema: { name: z.string(), description: z.string().optional() },
 						annotations: mutationAnnotations,
 					},
-					async (input) => jsonText(createWorkflowDefinition(workspaceRoot, { ...input, actor: requireHumanActor() })),
+					async (input) => reply(createWorkflowDefinition(workspaceRoot, { ...input, actor: requireHumanActor() })),
 				);
 
 				server.registerTool(
@@ -780,7 +785,7 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 						inputSchema: { workflowId: z.string(), basedOnVersionNumber: z.number().optional() },
 						annotations: mutationAnnotations,
 					},
-					async ({ workflowId, basedOnVersionNumber }) => jsonText(createWorkflowDraft(workspaceRoot, workflowId, requireHumanActor(), basedOnVersionNumber)),
+					async ({ workflowId, basedOnVersionNumber }) => reply(createWorkflowDraft(workspaceRoot, workflowId, requireHumanActor(), basedOnVersionNumber)),
 				);
 
 				server.registerTool(
@@ -795,13 +800,13 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 					},
 					annotations: mutationAnnotations,
 				},
-				async (input) => jsonText(updateWorkflowDraft(workspaceRoot, input.workflowId, { actor: requireHumanActor(), expectedRevision: input.expectedRevision, content: input.content as Parameters<typeof updateWorkflowDraft>[2]["content"], changeSummary: input.changeSummary })),
+				async (input) => reply(updateWorkflowDraft(workspaceRoot, input.workflowId, { actor: requireHumanActor(), expectedRevision: input.expectedRevision, content: input.content as Parameters<typeof updateWorkflowDraft>[2]["content"], changeSummary: input.changeSummary })),
 			);
 
 			server.registerTool(
 				"workflow_validate_draft",
 				{ description: "Valida o conteúdo do rascunho atual.", inputSchema: { workflowId: z.string() }, annotations: verificationAnnotations },
-				async ({ workflowId }) => jsonText(validateWorkflowContent(getWorkflowDraft(workspaceRoot, workflowId).content)),
+				async ({ workflowId }) => reply(validateWorkflowContent(getWorkflowDraft(workspaceRoot, workflowId).content)),
 			);
 
 			server.registerTool(
@@ -811,7 +816,7 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 					inputSchema: { workflowId: z.string(), expectedRevision: z.number(), reason },
 					annotations: mutationAnnotations,
 				},
-				async (input) => jsonText(publishWorkflowDraft(workspaceRoot, input.workflowId, { expectedRevision: input.expectedRevision, actor: requireHumanActor(), reason: input.reason })),
+				async (input) => reply(publishWorkflowDraft(workspaceRoot, input.workflowId, { expectedRevision: input.expectedRevision, actor: requireHumanActor(), reason: input.reason })),
 			);
 
 			server.registerTool(
@@ -821,7 +826,7 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 							inputSchema: { workflowId: z.string(), versionNumber: z.number(), reason },
 							annotations: mutationAnnotations,
 						},
-						async (input) => { const actor = requireHumanActor(); const proof = signLocalOperation(workspaceRoot, actor, "workflow.rollback", { workflowId: input.workflowId, versionNumber: input.versionNumber, reason: input.reason }); return jsonText(rollbackWorkflowVersion(workspaceRoot, input.workflowId, { versionNumber: input.versionNumber, actor, reason: input.reason, proof })); },
+						async (input) => { const actor = requireHumanActor(); const proof = signLocalOperation(workspaceRoot, actor, "workflow.rollback", { workflowId: input.workflowId, versionNumber: input.versionNumber, reason: input.reason }); return reply(rollbackWorkflowVersion(workspaceRoot, input.workflowId, { versionNumber: input.versionNumber, actor, reason: input.reason, proof })); },
 					);
 
 					return server;

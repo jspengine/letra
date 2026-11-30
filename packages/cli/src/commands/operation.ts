@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { Command, Option } from "commander";
 import { surfacePayload } from "../domain-operations/compact-result.js";
 import { resolveCliActor, resolveCliOnBehalfOf } from "../identity/agent-runtime.js";
+import { resolveSessionExecutor } from "../identity/session-executor.js";
 import { presenceProofFor } from "../identity/policy-presence.js";
 import { itemActionPresenceDetails, PRESENCE_OPERATIONS, transitionPresenceDetails } from "../workflow-policy/policy.js";
 import { activityOperation, migrateRunWorkflowOperation } from "../domain-operations/service.js";
@@ -33,8 +34,18 @@ function collectEvidence(value: string, previous: string[]): string[] {
  */
 export function printJson(value: unknown): void {
 	// ITEM-92: an operation result prints its compact form; the direction stays in `letra direction`.
-	process.stdout.write(`${JSON.stringify(surfacePayload(value), null, 2)}\n`);
+	process.stdout.write(`${JSON.stringify(surfacePayload(value, resolveSessionExecutor()?.id), null, 2)}\n`);
 	if (isRejected(value)) process.exitCode = 1;
+}
+
+/**
+ * ITEM-96: the executor of an operation is the one the caller names, else the one of the
+ * agent session running the command. A person at a terminal has none and must say which.
+ */
+export function requireExecutor(explicit?: string): string {
+	const id = explicit?.trim() || resolveSessionExecutor()?.id;
+	if (!id) throw new Error("EXECUTOR_REQUIRED: informe --executor <executor-id>; fora de um agente o Letra não deriva um executor.");
+	return id;
 }
 
 function isRejected(value: unknown): boolean {
@@ -96,7 +107,7 @@ export default function operationCommand(): Command {
 	command
 		.command("event <item-id>")
 		.requiredOption("--status <status>", "started, heartbeat, succeeded ou failed")
-		.requiredOption("--executor <executor-id>", "Executor externo")
+		.option("--executor <executor-id>", "Executor externo (padrão: o executor da sessão do agente)")
 		.requiredOption("--expected-revision <revision>", "Direction revision returned by Letra")
 		.requiredOption("--reason <reason>", "Reason for the operation")
 		.option("--actor <actor>", "Identidade do actor", "agent:codex")
@@ -108,12 +119,12 @@ export default function operationCommand(): Command {
 		.action(async (itemId: string, options: { status: "started" | "heartbeat" | "succeeded" | "failed"; executor: string; expectedRevision: string; reason: string; actor: string; message?: string; recovery?: "retry" | "release" | "handoff" | "human"; errorCode?: string; usageJson?: string; idempotencyKey?: string }) => {
 			const { recordExecutionEvent } = await import("../domain-operations/service.js");
 			const usage = options.usageJson === undefined ? undefined : parseUsageJson(options.usageJson);
-			printJson(await recordExecutionEvent(resolve(process.cwd()), { itemId, status: options.status, executorId: options.executor, expectedRevision: options.expectedRevision, reason: options.reason, actor: options.actor, message: options.message, recovery: options.recovery, errorCode: options.errorCode, ...(usage ? { usage } : {}), idempotencyKey: options.idempotencyKey }));
+			printJson(await recordExecutionEvent(resolve(process.cwd()), { itemId, status: options.status, executorId: requireExecutor(options.executor), expectedRevision: options.expectedRevision, reason: options.reason, actor: options.actor, message: options.message, recovery: options.recovery, errorCode: options.errorCode, ...(usage ? { usage } : {}), idempotencyKey: options.idempotencyKey }));
 		});
 
 	command
 		.command("claim <item-id>")
-		.requiredOption("--executor <executor-id>", "Executor externo")
+		.option("--executor <executor-id>", "Executor externo (padrão: o executor da sessão do agente)")
 		.requiredOption("--capability <capability>", "Capability usada")
 		.requiredOption("--expected-revision <revision>", "Direction revision returned by Letra")
 		.requiredOption("--reason <reason>", "Reason for the operation")
@@ -122,13 +133,13 @@ export default function operationCommand(): Command {
 		.option("--idempotency-key <key>", "Chave idempotente da operação")
 		.action(async (itemId: string, options: { executor: string; capability: string; expectedRevision: string; reason: string; actor: string; ttl: number; idempotencyKey?: string }) => {
 			const { claimOperation } = await import("../domain-operations/service.js");
-			printJson(await claimOperation(resolve(process.cwd()), { itemId, executorId: options.executor, capability: options.capability, expectedRevision: options.expectedRevision, reason: options.reason, actor: options.actor, ttlMinutes: options.ttl, idempotencyKey: options.idempotencyKey }));
+			printJson(await claimOperation(resolve(process.cwd()), { itemId, executorId: requireExecutor(options.executor), capability: options.capability, expectedRevision: options.expectedRevision, reason: options.reason, actor: options.actor, ttlMinutes: options.ttl, idempotencyKey: options.idempotencyKey }));
 		});
 	command
 		.command("link-item-spec <item-id>")
 		.requiredOption("--spec <spec-id>", "Existing spec ID under workspace data directory")
 		.requiredOption("--run <run-id>", "Selected Run ID")
-		.requiredOption("--executor <executor-id>", "Executor that owns the selected Run")
+		.option("--executor <executor-id>", "Executor that owns the selected Run (padrão: o executor da sessão do agente)")
 		.requiredOption("--expected-revision <revision>", "Direction revision returned by Letra")
 		.requiredOption("--reason <reason>", "Reason for linking the spec")
 		.option("--actor <actor>", "Stage actor", "agent:codex")
@@ -139,7 +150,7 @@ export default function operationCommand(): Command {
 				itemId,
 				specId: options.spec,
 				runId: options.run,
-				executorId: options.executor,
+				executorId: requireExecutor(options.executor),
 				expectedRevision: options.expectedRevision,
 				reason: options.reason,
 				actor: options.actor,
@@ -227,7 +238,7 @@ export default function operationCommand(): Command {
 		});
 
 	command.command("evidence <item-id>")
-		.requiredOption("--executor <executor-id>", "Executor externo")
+		.option("--executor <executor-id>", "Executor externo (padrão: o executor da sessão do agente)")
 		.requiredOption("--expected-revision <revision>", "Direction revision")
 		.requiredOption("--reason <reason>", "Reason")
 		.requiredOption("--kind <kind>", "diff, file, command, test ou artifact")
@@ -237,11 +248,11 @@ export default function operationCommand(): Command {
 		.option("--idempotency-key <key>", "Chave idempotente da operação")
 		.action(async (itemId: string, options: { executor: string; expectedRevision: string; reason: string; kind: "diff" | "file" | "command" | "test" | "artifact"; value: string; source: string; actor: string; idempotencyKey?: string }) => {
 			const { submitEvidenceOperation } = await import("../domain-operations/service.js");
-			printJson(await submitEvidenceOperation(resolve(process.cwd()), { itemId, executorId: options.executor, expectedRevision: options.expectedRevision, reason: options.reason, actor: options.actor, evidence: [{ kind: options.kind, value: options.value, source: options.source }], idempotencyKey: options.idempotencyKey }));
+			printJson(await submitEvidenceOperation(resolve(process.cwd()), { itemId, executorId: requireExecutor(options.executor), expectedRevision: options.expectedRevision, reason: options.reason, actor: options.actor, evidence: [{ kind: options.kind, value: options.value, source: options.source }], idempotencyKey: options.idempotencyKey }));
 		});
 	command.command("handoff <item-id>")
 		.requiredOption("--to <actor>", "Destino")
-		.requiredOption("--executor <executor-id>", "Executor")
+		.option("--executor <executor-id>", "Executor (padrão: o executor da sessão do agente)")
 		.requiredOption("--summary <summary>", "Resumo")
 		.requiredOption("--expected-revision <revision>", "Direction revision")
 		.requiredOption("--reason <reason>", "Reason")
@@ -254,7 +265,7 @@ export default function operationCommand(): Command {
 		.option("--idempotency-key <key>", "Chave idempotente da operação")
 		.action(async (itemId: string, options: { to: string; executor: string; summary: string; expectedRevision: string; reason: string; evidence: string[]; actor: string; idempotencyKey?: string }) => {
 			const { requestHandoffOperation } = await import("../domain-operations/service.js");
-			printJson(await requestHandoffOperation(resolve(process.cwd()), { itemId, to: options.to, executorId: options.executor, summary: options.summary, evidence: options.evidence, expectedRevision: options.expectedRevision, reason: options.reason, actor: options.actor, idempotencyKey: options.idempotencyKey }));
+			printJson(await requestHandoffOperation(resolve(process.cwd()), { itemId, to: options.to, executorId: requireExecutor(options.executor), summary: options.summary, evidence: options.evidence, expectedRevision: options.expectedRevision, reason: options.reason, actor: options.actor, idempotencyKey: options.idempotencyKey }));
 		});
 
 	command
@@ -331,7 +342,7 @@ export default function operationCommand(): Command {
 	command.command("passage <item-id>")
 		.requiredOption("--stage <stage-id>", "Configured destination stage")
 		.requiredOption("--to <actor>", "Configured destination role")
-		.requiredOption("--executor <executor-id>", "Source executor")
+		.option("--executor <executor-id>", "Source executor (padrão: o executor da sessão do agente)")
 		.requiredOption("--summary <summary>", "Handoff summary")
 		.requiredOption("--expected-revision <revision>", "Direction revision")
 		.requiredOption("--reason <reason>", "Reason")
@@ -345,7 +356,7 @@ export default function operationCommand(): Command {
 			const onBehalfOf = resolveCliOnBehalfOf(root, options.actor);
 			const from = (await import("./flow-init.js")).loadWorkflow(root)?.items.find((item) => item.id === itemId)?.stage ?? "";
 			const proof = await presenceProofFor(root, { actor: options.actor, onBehalfOf }, effectiveTransitionPolicy(root, { itemId, targetStageId: options.stage }), PRESENCE_OPERATIONS.transition, transitionPresenceDetails({ itemId, from, to: options.stage, expectedRevision: options.expectedRevision }), { summary: `Passar o ${itemId} para ${options.stage}: ${options.reason}`, expected: itemId });
-			printJson(await requestPassageOperation(root, { itemId, targetStageId: options.stage, to: options.to, executorId: options.executor, runId: options.run, summary: options.summary, evidence: options.evidence, expectedRevision: options.expectedRevision, reason: options.reason, actor: options.actor, onBehalfOf, proof, idempotencyKey: options.idempotencyKey }));
+			printJson(await requestPassageOperation(root, { itemId, targetStageId: options.stage, to: options.to, executorId: requireExecutor(options.executor), runId: options.run, summary: options.summary, evidence: options.evidence, expectedRevision: options.expectedRevision, reason: options.reason, actor: options.actor, onBehalfOf, proof, idempotencyKey: options.idempotencyKey }));
 		});
 
 	command

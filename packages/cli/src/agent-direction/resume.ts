@@ -11,6 +11,7 @@ import { loadWorkflow, type Item, type Workflow } from "../commands/flow-init.js
 import { isRunActiveForDirection, readExecutionRuns } from "../execution-runs/store.js";
 import { itemsInFinalStage } from "../execution-runs/final-stage.js";
 import { resolveActiveFlowFor } from "../flow-definition/resolve.js";
+import { withSessionExecutor } from "../identity/session-executor.js";
 import { queryLog } from "../session-log.js";
 import { resolveWorkspaceRoot } from "../workspace/resolver.js";
 import { resolveDirection } from "./service.js";
@@ -25,6 +26,8 @@ export interface ResumeHandoff {
 	status: string | null;
 	timestamp: string;
 	expired: boolean;
+	/** ITEM-96: the reservation lapsed with nobody holding the item: any eligible actor may claim it. */
+	pool: boolean;
 }
 
 export interface ResumeItem {
@@ -51,6 +54,8 @@ export interface ResumeHuman {
 
 export interface Resume {
 	workspace: { root: string; dataPath: string };
+	/** ITEM-96: the executor of the session that asked (null for a person at a terminal). */
+	executor: string | null;
 	inProgress: ResumeItem[];
 	human: ResumeHuman[];
 	next: { itemId: string; stage: string; description: string } | null;
@@ -133,7 +138,7 @@ function nextBacklogItem(workflow: Workflow, taken: ReadonlySet<string>): Resume
 		: null;
 }
 
-export function buildResume(root: string, now = Date.now()): Resume {
+export function buildResume(root: string, now = Date.now(), executorId: string | null = null): Resume {
 	const workspace = resolveWorkspaceRoot(root);
 	const workflow = loadWorkflow(root);
 	const result: Resume = {
@@ -141,6 +146,7 @@ export function buildResume(root: string, now = Date.now()): Resume {
 			root: workspace.workspaceRoot.replace(/\\/g, "/"),
 			dataPath: workspace.workspaceDir.replace(/\\/g, "/"),
 		},
+		executor: executorId,
 		inProgress: [],
 		human: [],
 		next: null,
@@ -188,6 +194,10 @@ export function buildResume(root: string, now = Date.now()): Resume {
 			if (!snapshotItem) continue;
 			const waitingOnHuman =
 				pendingHandoffToHuman(item) || direction.run?.status === "waiting-human";
+			const handoffExpired =
+				item.handoff !== undefined &&
+				(item.handoff.status === undefined || item.handoff.status === "pending") &&
+				Date.parse(item.handoff.expiresAt) < now;
 			const handoff = item.handoff
 				? {
 						from: item.handoff.from,
@@ -195,10 +205,8 @@ export function buildResume(root: string, now = Date.now()): Resume {
 						summary: clip(item.handoff.summary ?? "", HANDOFF_SUMMARY_MAX),
 						status: item.handoff.status ?? null,
 						timestamp: item.handoff.timestamp,
-						expired:
-							(item.handoff.status === undefined ||
-								item.handoff.status === "pending") &&
-							Date.parse(item.handoff.expiresAt) < now,
+						expired: handoffExpired,
+							pool: handoffExpired && !item.claimedBy && !item.handoff.to.startsWith("human"),
 					}
 				: null;
 			result.inProgress.push({
@@ -210,7 +218,7 @@ export function buildResume(root: string, now = Date.now()): Resume {
 				claimExpiresAt: snapshotItem.claimExpiresAt ?? null,
 				pendingAC: direction.pendingAC,
 				handoff,
-				nextCommand: waitingOnHuman ? null : directionNextCommand(direction),
+				nextCommand: waitingOnHuman ? null : withSessionExecutor(directionNextCommand(direction), executorId),
 				waitingOnHuman,
 			});
 			const gate = humanGateName(root, workflow, item);
@@ -260,6 +268,7 @@ function renderWith(resume: Resume, limits: RenderLimits): string {
 		`Letra resume — ${resume.workspace.root}`,
 		`Dados: ${resume.workspace.dataPath}`,
 	];
+	if (resume.executor) lines.push(`Executor: ${resume.executor}`);
 	if (resume.inProgress.length === 0) {
 		lines.push(
 			resume.next
@@ -280,7 +289,7 @@ function renderWith(resume: Resume, limits: RenderLimits): string {
 					`  AC pendente: ${item.pendingAC.id} ${clip(item.pendingAC.description, 80)}`,
 				);
 			if (item.handoff) {
-				const state = item.handoff.expired ? "vencido" : (item.handoff.status ?? "?");
+				const state = item.handoff.pool ? "venceu sem claim: no pool" : item.handoff.expired ? "vencido" : (item.handoff.status ?? "?");
 				const summary =
 					limits.summaryMax > 0
 						? `: ${clip(item.handoff.summary, limits.summaryMax)}`

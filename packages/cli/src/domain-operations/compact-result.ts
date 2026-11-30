@@ -8,6 +8,7 @@
  * it (`get_direction`, `letra direction`).
  */
 import type { AgentDirectionSnapshot } from "@letra/types";
+import { withSessionExecutor } from "../identity/session-executor.js";
 import type { OperationResult } from "./service.js";
 
 /** Longest `pendingAC.description` an operation response carries. */
@@ -50,7 +51,7 @@ export function isOperationResult(value: unknown): value is OperationResult {
 }
 
 /** The compact response, identical for the CLI and MCP surfaces. */
-export function compactOperationResult(result: OperationResult): Record<string, unknown> {
+export function compactOperationResult(result: OperationResult, executorId?: string | null): Record<string, unknown> {
 	const next = result.next ?? nextOf(result.nextDirection);
 	const compact: Record<string, unknown> = {
 		outcome: result.outcome,
@@ -62,7 +63,13 @@ export function compactOperationResult(result: OperationResult): Record<string, 
 	};
 	// ITEM-45: an accepted operation carries the next step when the direction
 	// it returns has an obvious one; a refusal carries its own command.
-	const nextCommand = result.nextCommand ?? (result.outcome === "accepted" ? result.nextDirection?.nextCommand : undefined);
+	// ITEM-96: a refusal echoes the executor the caller sent, so it is kept as it is; the next step of the
+	// direction names the stage's preferred executor, and the session that asked gets its own.
+	const nextCommand =
+		result.nextCommand ??
+		(result.outcome === "accepted"
+			? withSessionExecutor(result.nextDirection?.nextCommand, executorId)
+			: undefined);
 	if (nextCommand !== undefined) compact.nextCommand = nextCommand;
 	if (result.humanRequired !== undefined) compact.humanRequired = result.humanRequired;
 	if (result.recoveryActions !== undefined) compact.recoveryActions = result.recoveryActions;
@@ -84,6 +91,6 @@ export function compactOperationResult(result: OperationResult): Record<string, 
 }
 
 /** The value a surface prints: the compact response for an operation result, anything else untouched. */
-export function surfacePayload(value: unknown): unknown {
-	return isOperationResult(value) ? compactOperationResult(value) : value;
+export function surfacePayload(value: unknown, executorId?: string | null): unknown {
+	return isOperationResult(value) ? compactOperationResult(value, executorId) : value;
 }
