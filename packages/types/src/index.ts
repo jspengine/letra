@@ -378,6 +378,14 @@ export interface AgentDirectionSnapshot {
 	} | null;
 	commands: AgentDirectionCommand[];
 	/**
+	 * ITEM-45: the principal next step of the item, a command that runs as it is
+	 * (actor, executor, capability and this direction's own revision). Absent
+	 * when Letra does not know the right command or the step is not a command
+	 * (nothing to do, a human decision, the agent's own work). Plain top-level
+	 * field, so a lean projection of the direction keeps it.
+	 */
+	nextCommand?: string;
+	/**
 	 * `command` is the real CLI command when it differs from the operation id
 	 * (e.g. security_review → `letra security review`); `humanRequired` marks
 	 * operations only a human may perform (spec recusas-que-ensinam AC5).
