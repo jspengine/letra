@@ -17,6 +17,7 @@ import acCommand from "./commands/ac.js";
 import backupsCommand from "./commands/backups.js";
 import activityContextCommand from "./commands/activity-context.js";
 import directionCommand from "./commands/direction.js";
+import resumeCommand from "./commands/resume.js";
 import mcpCommand from "./commands/mcp.js";
 import operationCommand from "./commands/operation.js";
 import { init } from "./commands/init.js";
@@ -174,6 +175,7 @@ program
 program.addCommand(acCommand());
 program.addCommand(activityContextCommand());
 program.addCommand(directionCommand());
+program.addCommand(resumeCommand());
 program.addCommand(mcpCommand());
 program.addCommand(operationCommand());
 program.addCommand(decisionCommand());

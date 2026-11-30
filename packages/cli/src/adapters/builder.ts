@@ -55,27 +55,22 @@ function countACs(
 	return { pending, total, pendingIds };
 }
 
+/** Reads that every agent turn writes say nothing about what the last session did. */
+const READ_NOISE = new Set(["agent_direction_read", "constitution_read"]);
+
+/** ITEM-48: the last session comes from the daily JSONL files (and the legacy file), newest first. */
 function loadLastSession(stateDir: string): { lastDate: string; actionsSummary: string } | null {
-	let logPath = join(stateDir, "session-log.json");
-	if (!existsSync(logPath)) {
-		const legacy = join(getLetraDir(stateDir), "session-log.json");
-		if (!existsSync(legacy)) return null;
-		logPath = legacy;
-	}
 	try {
-		const log = JSON.parse(readFileSync(logPath, "utf-8"));
-		const entries = log.entries || [];
-		if (entries.length === 0) return null;
+		const entries = queryLog(stateDir, { limit: 40 })
+			.filter((entry) => !READ_NOISE.has(entry.action))
+			.slice(0, 5);
 		const lastEntry = entries[0];
-		const actions = entries
-			.slice(0, 5)
-			.map(
-				(e: { action: string; description: string }) =>
-					`${e.action}: ${e.description?.slice(0, 50)}`,
-			);
+		if (!lastEntry) return null;
 		return {
 			lastDate: new Date(lastEntry.timestamp).toLocaleString("pt-BR"),
-			actionsSummary: actions.join("\n  • "),
+			actionsSummary: entries
+				.map((e) => `${e.action}: ${e.description?.slice(0, 50)}`)
+				.join("\n  • "),
 		};
 	} catch {
 		return null;

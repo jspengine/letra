@@ -41,6 +41,13 @@ import {
 } from "../workflow-versions/service.js";
 import { evaluateTransitionRepetition } from "../workflow-versions/repetition-policy.js";
 import { PUBLISH_INITIAL_VERSION_COMMAND } from "../workflow-versions/bootstrap.js";
+import {
+  claimCommand,
+  claimTarget,
+  requiredCapability,
+  retryCapability,
+  shellArg,
+} from "./operation-commands.js";
 import { generateAdapters } from "../adapters/generate.js";
 import { writeFocusWithRecommendations } from "../adapters/focus-recommendations.js";
 import { loadWorkflow, writeWorkflow } from "../commands/flow-init.js";
@@ -1207,7 +1214,7 @@ async function updateItemOperationLocked(
       // its own identity; a human-only stage keeps the default humanRequired.
       refusal.reasonCode === "ACTOR_IDENTITY_MISMATCH"
         ? {
-            nextCommand: `letra operation update-item ${shellArg(item.id)} --description ${shellArg(input.description?.trim() ?? item.description)} --expected-revision <revision> --reason <reason>`,
+            nextCommand: `letra operation update-item ${shellArg(item.id)} --description ${shellArg(input.description?.trim() ?? item.description)} --expected-revision ${before.revision} --reason ${shellArg(input.reason)}`,
           }
         : {},
     );
@@ -1568,21 +1575,12 @@ function activeRunRequired(
     : rejected(root, direction, "ACTIVE_RUN_REQUIRED", reason, context, subject);
 }
 
-/** Double-quoted shell argument that survives bash and PowerShell. */
-function shellArg(value: string): string {
-  return `"${value.replace(/["`$\\]/g, "")}"`;
-}
-
-/** The claim to retry, with the values the refusal says are accepted. */
-function claimCommand(
-  itemId: string,
-  actor: string,
-  capability: string,
-  input: { executorId: string; reason: string },
-  revision: string,
-): string {
-  return `letra operation claim ${itemId} --actor ${actor} --executor ${input.executorId} --capability ${capability} --expected-revision ${revision} --reason ${shellArg(input.reason)}`;
-}
+/**
+ * ITEM-45: a refusal that needs a claim suggests the claim or nothing. When
+ * Letra cannot tell which claim, a query of the direction would only send the
+ * agent to guess, so these codes never fall back to it.
+ */
+const CLAIM_REFUSALS = new Set(["CLAIM_REQUIRED", "CLAIM_EXPIRED"]);
 
 function rejected(
   root: string,
@@ -1627,19 +1625,27 @@ function rejected(
     entry = { id: "audit-unavailable:workspace-busy" };
   }
   const derived =
-    (reasonCode === "CLAIM_REQUIRED" || reasonCode === "CLAIM_EXPIRED") &&
-    !guidance.nextCommand
-      ? claimRequiredGuidance(root, direction, context, subject.itemId)
+    CLAIM_REFUSALS.has(reasonCode) && !guidance.nextCommand
+      ? claimRequiredGuidance(root, direction, context, subject)
       : {};
+  const humanRequired =
+    guidance.humanRequired ?? HUMAN_ONLY_REFUSALS.has(reasonCode);
+  const suggested =
+    guidance.nextCommand ??
+    derived.nextCommand ??
+    (CLAIM_REFUSALS.has(reasonCode)
+      ? undefined
+      : directionQueryCommand(direction, subject.itemId));
+  const recoveryActions = recoveryActionsFor(reasonCode);
+  // ITEM-45 AC8: a step that belongs to a human never reaches the agent as a
+  // command to run; the human's command stays in the text, with the reason.
+  if (humanRequired && guidance.nextCommand)
+    recoveryActions.push(`Comando para o humano: ${guidance.nextCommand}`);
   return {
     ...result(direction, entry.id, "rejected", reasonCode, reason),
-    recoveryActions: recoveryActionsFor(reasonCode),
-    nextCommand:
-      guidance.nextCommand ??
-      derived.nextCommand ??
-      directionQueryCommand(direction, subject.itemId),
-    humanRequired:
-      guidance.humanRequired ?? HUMAN_ONLY_REFUSALS.has(reasonCode),
+    recoveryActions,
+    nextCommand: humanRequired ? undefined : suggested,
+    humanRequired,
   };
 }
 
@@ -1916,38 +1922,41 @@ function rejectedByPolicy(
 }
 
 /**
- * CLAIM_REQUIRED is raised by many operations; the claim to take follows from
- * the item's stage: the caller's role when it staffs the stage, otherwise the
- * stage's first role, with that role's first capability.
+ * CLAIM_REQUIRED and CLAIM_EXPIRED are raised by many operations; the claim to
+ * take follows from the refused operation and the item's stage (ITEM-45): the
+ * capability comes from the table in operation-commands.ts, never from
+ * `capabilities[0]` of the role (ITEM-91, ITEM-60). When the table has no
+ * answer, or the executor is unknown, there is no command.
  */
 function claimRequiredGuidance(
   root: string,
   direction: AgentDirectionSnapshot,
   context: OperationContext,
-  itemId: string | undefined,
+  subject: { itemId?: string; operation: string },
 ): RefusalGuidance {
   const executorId = (context as { executorId?: unknown }).executorId;
   const item = direction.item;
-  if (!itemId || !item || typeof executorId !== "string" || !executorId)
-    return {};
+  const itemId = subject.itemId;
+  if (!itemId || !item) return {};
   try {
     const flow = resolveActiveFlow(root, {
       itemId,
       workflowVersionId: item.workflowVersionId ?? undefined,
     }).flow;
     const stage = flow?.stages.find((candidate) => candidate.id === item.stage);
-    const roleIds = stage?.roleIds.length ? stage.roleIds : (stage?.agents ?? []);
-    const role =
-      roleIds.find((roleId) => roleId === context.actor) ?? roleIds[0];
-    const capability = flow?.roles.find((candidate) => candidate.id === role)
-      ?.capabilities[0];
-    if (!role || !capability) return {};
+    if (!flow || !stage) return {};
+    const target = claimTarget(flow, stage, subject.operation, context.actor);
+    if (!target) return {};
+    // The claim is known but the executor is not (complete_ac takes it as an
+    // option): Letra does not invent one, it sends the agent to the direction.
+    if (typeof executorId !== "string" || !executorId.trim())
+      return { nextCommand: directionQueryCommand(direction, itemId) };
     return {
       nextCommand: claimCommand(
         itemId,
-        role,
-        capability,
-        { executorId, reason: context.reason },
+        target.role,
+        target.capability,
+        { executorId: executorId.trim(), reason: context.reason },
         direction.revision,
       ),
     };
@@ -2225,9 +2234,21 @@ async function claimOperationLocked(
     stageRoles.find((role) => role.id === roleId)?.capabilities ??
     workflowRoles.find((role) => role.id === roleId)?.capabilities ??
     [];
-  const retryClaim = (actor: string, capability: string): RefusalGuidance => ({
-    nextCommand: claimCommand(item.id, actor, capability, input, before.revision),
-  });
+  // ITEM-45: the capability is the caller's when the role has it, else the one
+  // of the stage's own work when the role has that; never `capabilities[0]`.
+  // Without either, there is no command.
+  const retryClaim = (actor: string, capabilities: string[]): RefusalGuidance => {
+    const capability = retryCapability(
+      { id: actor, capabilities },
+      input.capability,
+      item.stage,
+    );
+    return capability
+      ? {
+          nextCommand: claimCommand(item.id, actor, capability, input, before.revision),
+        }
+      : {};
+  };
   // ITEM-56: expiry ends the reservation, not the handoff. Its recipient may
   // still take it (a late acceptance, audited); other stage roles may claim
   // too once the reservation lapsed. Only a handoff waiting on a human stays
@@ -2264,12 +2285,7 @@ async function claimOperationLocked(
       subject,
       recipient.startsWith("human")
         ? { humanRequired: true }
-        : retryClaim(
-            recipient,
-            recipientCapabilities.includes(input.capability)
-              ? input.capability
-              : (recipientCapabilities[0] ?? input.capability),
-          ),
+        : retryClaim(recipient, recipientCapabilities),
     );
   }
   const isCurrentHandoffRecipient = activeHandoffForActor;
@@ -2306,12 +2322,7 @@ async function claimOperationLocked(
       `Actor não autorizado no estágio ${stage.id}: ${input.actor}. Papéis aceitos (use o id do papel em --actor): ${stage.agents.join(", ")}.`,
       input,
       subject,
-      retryClaim(
-        suggested,
-        suggestedCapabilities.includes(input.capability)
-          ? input.capability
-          : (suggestedCapabilities[0] ?? input.capability),
-      ),
+      retryClaim(suggested, suggestedCapabilities),
     );
   }
   const capabilities = roleCapabilities(actorForClaim);
@@ -2329,7 +2340,7 @@ async function claimOperationLocked(
       `Capability não permitida para ${actorForClaim}: ${input.capability}. Capabilities do papel: ${capabilities.join(", ")}.${vocabularyHint}`,
       input,
       subject,
-      retryClaim(actorForClaim, capabilities[0] ?? input.capability),
+      retryClaim(actorForClaim, capabilities),
     );
   }
   const claimHooks = (stage?.hooks?.on_enter ?? []).filter(
@@ -2372,6 +2383,18 @@ async function claimOperationLocked(
         `O hook automático "${hook.action}" exige a capability "${operation.requiredCapability}".`,
         input,
         subject,
+        // The claim the hook accepts, when the caller's role has that capability.
+        roleCapabilities(actorForClaim).includes(operation.requiredCapability)
+          ? {
+              nextCommand: claimCommand(
+                item.id,
+                actorForClaim,
+                operation.requiredCapability,
+                input,
+                before.revision,
+              ),
+            }
+          : {},
       );
     }
   }
@@ -4127,6 +4150,29 @@ export function requestPassageOperation(
       subject,
     );
   const sourceRole = source.roles.find((role) => role.id === claimHolder);
+  // ITEM-45: the claim to renew is the holder's, with the capability the
+  // passage needs when the role has it, else the stage's own work; no command
+  // when neither is known.
+  const passageClaim: RefusalGuidance = (() => {
+    const capability = [
+      passageOperation?.requiredCapability,
+      requiredCapability("request_passage", source.id, activeFlow),
+    ].find(
+      (candidate) =>
+        candidate && (sourceRole?.capabilities ?? []).includes(candidate),
+    );
+    return capability
+      ? {
+          nextCommand: claimCommand(
+            item.id,
+            claimHolder,
+            capability,
+            input,
+            before.revision,
+          ),
+        }
+      : {};
+  })();
   if (
     sourceRole?.capabilities.length &&
     (!item.claimCapability ||
@@ -4139,6 +4185,7 @@ export function requestPassageOperation(
       `A capability do claim de origem não está autorizada para o papel "${claimHolder}".`,
       input,
       subject,
+      passageClaim,
     );
   if (
     passageOperation?.requiredCapability &&
@@ -4151,6 +4198,7 @@ export function requestPassageOperation(
       `A operação de passagem exige a capability "${passageOperation.requiredCapability}".`,
       input,
       subject,
+      passageClaim,
     );
   if (passageOperation?.requiresClaim === true && !item.claimCapability)
     return rejected(
@@ -4160,6 +4208,7 @@ export function requestPassageOperation(
       "A operação de passagem exige um claim com capability autorizada.",
       input,
       subject,
+      passageClaim,
     );
   if (!humanRecipient && !(target.agents ?? []).includes(effectiveTo))
     return rejected(
