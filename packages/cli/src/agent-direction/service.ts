@@ -19,6 +19,11 @@ import { isRunActiveForDirection, readExecutionRuns } from "../execution-runs/st
 import { itemsInFinalStage } from "../execution-runs/final-stage.js";
 import { createWorkspaceBoundary } from "../security/workspace-boundary.js";
 import { withWorkspaceTransactionLockSync } from "../domain-operations/workspace-transaction.js";
+import { principalNextCommand, securityReviewCommand } from "./next-command.js";
+
+/** The `nextCommand` field, present only when there is a command. */
+const nextCommandField = (nextCommand: string | undefined): { nextCommand?: string } =>
+	nextCommand ? { nextCommand } : {};
 
 /** Only a `queued` Run can outlive its item as an active one, so the definitions are read only when there is one. */
 function finishedItemsWithQueuedRuns(root: string, runs: RunEntity[]): ReadonlySet<string> {
@@ -170,6 +175,7 @@ export function sealRevision<T extends Omit<AgentDirectionSnapshot, "revision" |
 	const fill = (revision: string) => ({
 		...semantic,
 		commands: semantic.commands.map((entry) => ({ ...entry, command: withRevisionArg(entry.command, revision) })),
+		...(semantic.nextCommand ? { nextCommand: withRevisionArg(semantic.nextCommand, revision) } : {}),
 		...(semantic.operations
 			? { operations: semantic.operations.map((operation) => (operation.command ? { ...operation, command: withRevisionArg(operation.command, revision) } : operation)) }
 			: {}),
@@ -188,10 +194,11 @@ function operationCommand(
 ): { command?: string; humanRequired?: boolean } {
 	if (id === "approve") return { humanRequired: true };
 	if (!item) return {};
-	if (id === "security_review")
-		return {
-			command: `letra security review ${item.id} --executor ${item.claimExecutorId ?? "<EXECUTOR>"} --expected-revision <REVISION> --reason "Revisao de Security escopada do ${item.id}"`,
-		};
+	// ITEM-45: no executor known, no command (never a `<EXECUTOR>` placeholder).
+	if (id === "security_review") {
+		const command = securityReviewCommand(item);
+		return command ? { command } : {};
+	}
 	return {};
 }
 
@@ -377,6 +384,7 @@ export function createAgentDirectionSnapshot(
 		objective: hint?.objective ?? null,
 		pendingAC,
 		commands: resolveCommands(hint, item, pendingAC, nextStageId),
+		...nextCommandField(principalNextCommand(item, stage, input.flow ?? null)),
 		operations,
 		gates,
 		references,
@@ -491,6 +499,7 @@ function resolveAgentDirectionUnderLock(
 		objective: snapshot.objective,
 		pendingAC: snapshot.pendingAC,
 		commands: snapshot.commands,
+		...nextCommandField(snapshot.nextCommand),
 		operations: snapshot.operations,
 		gates: snapshot.gates,
 		references: snapshot.references,
@@ -506,6 +515,7 @@ function resolveAgentDirectionUnderLock(
 		...snapshot,
 		run: semantic.run,
 		commands: sealed.commands,
+		...nextCommandField(sealed.nextCommand),
 		operations: sealed.operations,
 		revision: sealed.revision,
 	};
@@ -640,6 +650,7 @@ function withAssignment(
 		...snapshot,
 		assignment,
 		commands: sealed.commands,
+		...nextCommandField(sealed.nextCommand),
 		operations: sealed.operations,
 		revision: sealed.revision,
 	};

@@ -60,7 +60,10 @@ export function compactOperationResult(result: OperationResult): Record<string, 
 		beforeRevision: result.beforeRevision,
 		afterRevision: result.afterRevision,
 	};
-	if (result.nextCommand !== undefined) compact.nextCommand = result.nextCommand;
+	// ITEM-45: an accepted operation carries the next step when the direction
+	// it returns has an obvious one; a refusal carries its own command.
+	const nextCommand = result.nextCommand ?? (result.outcome === "accepted" ? result.nextDirection?.nextCommand : undefined);
+	if (nextCommand !== undefined) compact.nextCommand = nextCommand;
 	if (result.humanRequired !== undefined) compact.humanRequired = result.humanRequired;
 	if (result.recoveryActions !== undefined) compact.recoveryActions = result.recoveryActions;
 	if (next) compact.next = next;

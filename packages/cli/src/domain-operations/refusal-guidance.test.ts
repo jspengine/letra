@@ -64,13 +64,18 @@ describe("AC1 — activation names the real cause", () => {
 
 	it("reports an unloaded harness as FLOW_NOT_LOADED instead of a backlog rule", async () => {
 		const result = await activate(activationFixture({ harness: false }));
-		expect(result).toMatchObject({ outcome: "rejected", reasonCode: "FLOW_NOT_LOADED", nextCommand: "letra doctor", humanRequired: true });
+		// ITEM-45 AC8: a human-required refusal carries no executable command; the diagnosis stays in the text.
+		expect(result).toMatchObject({ outcome: "rejected", reasonCode: "FLOW_NOT_LOADED", humanRequired: true });
+		expect(result.nextCommand).toBeUndefined();
+		expect(result.recoveryActions).toContain("Comando para o humano: letra doctor");
 		expect(result.reason).toContain("v0.2.0");
 	});
 
 	it("reports a missing item as ITEM_NOT_FOUND without blaming the flow", async () => {
 		const result = await activate(activationFixture(), "ITEM-404");
-		expect(result).toMatchObject({ outcome: "rejected", reasonCode: "ITEM_NOT_FOUND", nextCommand: "letra flow backlog list", humanRequired: true });
+		expect(result).toMatchObject({ outcome: "rejected", reasonCode: "ITEM_NOT_FOUND", humanRequired: true });
+		expect(result.nextCommand).toBeUndefined();
+		expect(result.recoveryActions).toContain("Comando para o humano: letra flow backlog list");
 		expect(result.reason).toContain("ITEM-404");
 	});
 
