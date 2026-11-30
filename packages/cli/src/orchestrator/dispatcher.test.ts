@@ -219,8 +219,27 @@ describe("PersistentDispatcher", () => {
 		const workflow = { items: [{ id: "I", description: "", stage: "security", createdAt: "", handoff: { from: "reviewer", to: "security", summary: "Scan", evidence: [], timestamp: "", expiresAt: "" } }], stages: [{ id: "security", name: "Security", order: 1, agents: ["security"] }], name: "", version: "1", createdAt: "", updatedAt: "", tools: [] } as any;
 		const securityReview = { schemaVersion: "1", decision: "blocked", reasonCode: "SECURITY_SCOPED_BLOCKED", blockingFindings: [{ id: "npm:unsafe" }], findings: [], globalFindings: [], scannerEvidence: [], context: {}, generatedAt: "", expiresAt: "", workspaceFingerprint: "", scopeFingerprint: "", reportFingerprint: "sealed" } as any;
 		const store = { loadWorkflow: () => workflow, operations: { ...canonicalOperations(workflow), securityReview: vi.fn(async () => ({ outcome: "rejected" as const, afterRevision: "security-revision", reasonCode: "SECURITY_SCOPED_BLOCKED", reason: "achado bloqueante", nextDirection: { revision: "security-revision", item: workflow.items[0] } as any, securityReview })) } };
-		const result = await new PersistentDispatcher(store, () => [createSimulatedExecutor("simulated", ["security"])], 30_000).dispatch();
+		// ITEM-73: the stage declares `security_review` (the published workflow says so); its name is not what decides.
+		const result = await new PersistentDispatcher(store, () => [createSimulatedExecutor("simulated", ["security"])], 30_000, { runsSecurityReview: () => true }).dispatch();
 		expect(result[0]).toMatchObject({ status: "failed", outcome: "rejected", reasonCode: "SECURITY_SCOPED_BLOCKED", reason: "achado bloqueante", securityReview });
+	});
+
+	it("ITEM-73 AC2: the Security review runs in any stage the workflow declares, whatever its name", async () => {
+		const workflow = { items: [{ id: "I", description: "", stage: "auditoria", createdAt: "", handoff: { from: "reviewer", to: "security", summary: "Scan", evidence: [], timestamp: "", expiresAt: "" } }], stages: [{ id: "auditoria", name: "Auditoria", order: 1, agents: ["security"] }], name: "", version: "1", createdAt: "", updatedAt: "", tools: [] } as any;
+		const store = { loadWorkflow: () => workflow, operations: { ...canonicalOperations(workflow), securityReview: vi.fn(async () => ({ outcome: "accepted" as const, afterRevision: "r2", reasonCode: "SECURITY_SCOPED_CLEAR", reason: "ok", nextDirection: { revision: "r2", item: workflow.items[0] } as any })) } };
+		await new PersistentDispatcher(store, () => [createSimulatedExecutor("simulated", ["security"])], 30_000, { stageCapability: () => "security", runsSecurityReview: (stage) => stage.id === "auditoria" }).dispatch();
+		expect(store.operations.securityReview).toHaveBeenCalledTimes(1);
+	});
+
+	it("ITEM-73 AC2: a stage named security that does not declare it gets no Security review", async () => {
+		const workflow = { items: [{ id: "I", description: "", stage: "security", createdAt: "", handoff: { from: "reviewer", to: "security", summary: "Scan", evidence: [], timestamp: "", expiresAt: "" } }], stages: [{ id: "security", name: "Security", order: 1, agents: ["security"] }], name: "", version: "1", createdAt: "", updatedAt: "", tools: [] } as any;
+		const store = { loadWorkflow: () => workflow, operations: { ...canonicalOperations(workflow), securityReview: vi.fn(async () => ({ outcome: "accepted" as const, afterRevision: "r2", reasonCode: "SECURITY_SCOPED_CLEAR", reason: "ok", nextDirection: { revision: "r2", item: workflow.items[0] } as any })) } };
+		await new PersistentDispatcher(store, () => [createSimulatedExecutor("simulated", ["security"])], 30_000, { runsSecurityReview: () => false }).dispatch();
+		expect(store.operations.securityReview).not.toHaveBeenCalled();
+		// And with no declaration at all, the name alone never runs it.
+		const bare = { loadWorkflow: () => workflow, operations: { ...canonicalOperations(workflow), securityReview: vi.fn() } };
+		await new PersistentDispatcher(bare, () => [createSimulatedExecutor("simulated", ["security"])], 30_000).dispatch();
+		expect(bare.operations.securityReview).not.toHaveBeenCalled();
 	});
 
 	it("selects the preferred compatible executor deterministically", async () => {

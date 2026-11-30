@@ -68,6 +68,11 @@ function evidenceKind(value: string): "file" | "command" {
 export interface DispatcherOptions {
 	/** Human gates are the only gates that stop an autonomous handoff. */
 	blocksHandoff?: (stage: Workflow["stages"][number], item: Item) => boolean;
+	/**
+	 * ITEM-73: the stage declares `security_review`, so the dispatcher runs the scoped
+	 * review before the handoff. Decided by the published workflow, never by the name of the stage.
+	 */
+	runsSecurityReview?: (stage: Workflow["stages"][number], item: Item) => boolean;
 	/** Resolve actors from the harness when workflow instances omit them. */
 	stageActors?: (stageId: string) => string[];
 	/**
@@ -222,7 +227,7 @@ export class PersistentDispatcher {
 					}
 					let latest = this.store.operations.getDirection(item.id);
 					if (execution.success) {
-						if (item.stage === "security" && this.store.operations.securityReview) {
+						if (this.options.runsSecurityReview?.(stage, item) === true && this.store.operations.securityReview) {
 							const securityReview = await withFreshRevision(this.store.operations.getDirection, item.id, (expectedRevision) =>
 								this.store.operations.securityReview!({ itemId: item.id, executorId: executor.id, actor, expectedRevision, reason: "Dispatcher executou a revisão de Security escopada antes do handoff.", idempotencyKey: `${operationKey}:security-review` }),
 							);

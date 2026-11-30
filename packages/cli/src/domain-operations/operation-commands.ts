@@ -26,6 +26,10 @@ export function claimCommand(
 }
 
 /**
+ * LEGACY FALLBACK (ITEM-73). When the flow is known, the capability of the work a stage
+ * does comes from the roles that staff it ({@link stageWorkCapability}); this table is
+ * read only for a caller that has no flow, and only for the stage ids of the old template.
+ *
  * Capability of the work a stage does, by stage id. This is the second source
  * of the capability: an operation that works the item (see
  * {@link STAGE_WORK_OPERATIONS}) needs the claim of the stage's own work, and
@@ -40,6 +44,27 @@ export const STAGE_CAPABILITY: Readonly<Record<string, string>> = {
 	security: "security_scan",
 };
 
+/** The capabilities that mean "this is the work of the stage", in the order they win when a stage has more than one. */
+const WORK_CAPABILITIES = ["write_code", "write_spec", "review_code", "security_scan"] as const;
+
+/**
+ * ITEM-73: the capability of the work a stage does, from the roles that staff it
+ * in the flow: never from the stage's id. Without the flow (or the stage in it)
+ * the legacy table answers, for the stage ids of the old template.
+ */
+export function stageWorkCapability(
+	stageId: string,
+	flow?: (Partial<Pick<ResolvedFlowDefinition, "stages" | "roles">> & Pick<ResolvedFlowDefinition, "operations">) | null,
+): string | undefined {
+	const stage = flow?.stages?.find((candidate) => candidate.id === stageId);
+	if (flow?.stages && flow.roles && stage) {
+		const roles = stage.roles?.length ? stage.roles : flow.roles.filter((role) => stage.agents.includes(role.id));
+		const held = new Set(roles.flatMap((role) => role.capabilities));
+		const declared = WORK_CAPABILITIES.find((capability) => held.has(capability));
+		if (declared) return declared;
+	}
+	return STAGE_CAPABILITY[stageId];
+}
 /**
  * Operations that carry out the work of the stage the item is in. They only
  * check that the caller holds the live claim (no capability is compared), so
@@ -73,11 +98,11 @@ export const OPERATION_CAPABILITY: Readonly<
 export function requiredCapability(
 	operation: string,
 	stageId: string,
-	flow?: Pick<ResolvedFlowDefinition, "operations"> | null,
+	flow?: (Partial<Pick<ResolvedFlowDefinition, "stages" | "roles">> & Pick<ResolvedFlowDefinition, "operations">) | null,
 ): string | undefined {
 	const named = OPERATION_CAPABILITY[operation];
 	if (named) return flow?.operations?.[named.flowKey]?.requiredCapability ?? named.capability;
-	if (STAGE_WORK_OPERATIONS.has(operation)) return STAGE_CAPABILITY[stageId];
+	if (STAGE_WORK_OPERATIONS.has(operation)) return stageWorkCapability(stageId, flow);
 	return undefined;
 }
 
@@ -117,10 +142,11 @@ export function retryCapability(
 	role: ResolvedFlowRole | { id: string; capabilities: string[] } | undefined,
 	requested: string,
 	stageId: string,
+	flow?: Parameters<typeof stageWorkCapability>[1],
 ): string | undefined {
 	if (!role) return undefined;
 	if (role.capabilities.length === 0) return requested;
 	if (role.capabilities.includes(requested)) return requested;
-	const stageWork = STAGE_CAPABILITY[stageId];
+	const stageWork = stageWorkCapability(stageId, flow);
 	return stageWork && role.capabilities.includes(stageWork) ? stageWork : undefined;
 }

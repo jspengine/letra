@@ -50,6 +50,7 @@ import {
 } from "./operation-commands.js";
 import { generateAdapters } from "../adapters/generate.js";
 import { loadWorkflow, MAX_STORED_REWORKS, writeWorkflow } from "../commands/flow-init.js";
+import { entryStage, type StageKind } from "../flow-definition/stage-kinds.js";
 import { validate, type ValidationSummary } from "../commands/validate.js";
 import { resolveActiveFlow } from "../flow-definition/resolve.js";
 import {
@@ -746,8 +747,12 @@ async function createItemOperationLocked(
       input,
       { itemId, operation: "create_item" },
     );
-  const stage = input.stage ?? workflow.stages[0]?.id;
-  if (!stage || !workflow.stages.some((candidate) => candidate.id === stage))
+  // ITEM-73: the stages are the published definition's; the copy in workflow.json answers only when there is none.
+  const declaredFlow = resolveActiveFlow(workspaceRoot).flow;
+  const knownStages: readonly StageKind[] = declaredFlow?.stages ?? workflow.stages;
+  const entryStageId = entryStage(knownStages)?.id;
+  const stage = input.stage ?? entryStageId;
+  if (!stage || !knownStages.some((candidate) => candidate.id === stage))
     return rejected(
       workspaceRoot,
       before,
@@ -758,9 +763,7 @@ async function createItemOperationLocked(
     );
   // Creating an item is entering its stage: the published version's policy
   // for `create` in that stage decides, else the stage's `actors` (ADR D6).
-  const targetStage = resolveActiveFlow(workspaceRoot).flow?.stages.find(
-    (candidate) => candidate.id === stage,
-  );
+  const targetStage = declaredFlow?.stages.find((candidate) => candidate.id === stage);
   // ADR D3: the `ready` queue is entered only by the commitment transition.
   const commitment = commitmentRefusal(targetStage, false, "criação de item");
   if (commitment)
@@ -791,7 +794,7 @@ async function createItemOperationLocked(
       // Retrying under the caller's own identity needs no human; the backlog
       // command resolves that identity itself (it only creates in the first stage).
       refusal.reasonCode === "ACTOR_IDENTITY_MISMATCH" &&
-        stage === workflow.stages[0]?.id
+        stage === entryStageId
         ? { nextCommand: `letra flow backlog add ${shellArg(input.description.trim())}` }
         : {},
     );
@@ -2242,6 +2245,7 @@ async function claimOperationLocked(
       { id: actor, capabilities },
       input.capability,
       item.stage,
+      flow,
     );
     return capability
       ? {

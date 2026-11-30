@@ -391,7 +391,7 @@ describe("AC2 — the stage names the capability of the claim", () => {
 });
 
 describe("AC3 — no guess", () => {
-	it("a stage outside the table has no known capability, so the refusal suggests no command", async () => {
+	it("ITEM-73: a stage the old template never had gets its capability from the roles that staff it", async () => {
 		const root = flowFixture({ stage: "code" });
 		const path = join(root, ".letra", "workflow.json");
 		const workflow = JSON.parse(readFileSync(path, "utf8"));
@@ -411,7 +411,8 @@ describe("AC3 — no guess", () => {
 			expectedRevision: revisionOf(root),
 		});
 		expect(refusal).toMatchObject({ outcome: "rejected", reasonCode: "CLAIM_REQUIRED" });
-		expect(refusal.nextCommand).toBeUndefined();
+		// The name "nebula" is nobody's to know: the implementer staffs it, and the implementer's work is write_code.
+		expect(refusal.nextCommand).toMatch(/^letra operation claim ITEM-1 --actor implementer --executor [^ ]+ --capability write_code /);
 	});
 
 	it("complete_ac without --executor: the executor is not guessed, the refusal only points to the direction", async () => {

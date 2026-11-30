@@ -4,6 +4,7 @@ import type { Item, Workflow } from "../commands/flow-init.js";
 import { getLetraDir } from "../workspace/resolver.js";
 import { loadSessionLog } from "../session-log.js";
 import { DEFAULT_CATALOG_CONFIG, type SpecCatalogConfig } from "./config.js";
+import { isDoneStage } from "../flow-definition/stage-kinds.js";
 
 export const SPEC_CATALOG_SCHEMA_VERSION = "1" as const;
 export const SPEC_CATALOG_FILE = "spec-catalog.json" as const;
@@ -191,7 +192,7 @@ function directionMarkers(content: string): string[] {
 
 function itemStatus(workflow: Workflow | null, item: Item): "active" | "completed" {
 	const stage = workflow?.stages.find((candidate) => candidate.id === item.stage);
-	return stage?.zone === "done" || item.stage === "done" ? "completed" : "active";
+	return isDoneStage(stage) ? "completed" : "active";
 }
 
 function pathFor(root: string): string {
@@ -216,7 +217,7 @@ function readDispositions(root: string): Record<string, SpecDispositionRecord> {
 	}
 }
 
-function defaultDisposition(id: string, linked: Item[], canonicalIds: Set<string>, config: SpecCatalogConfig): SpecDispositionRecord {
+function defaultDisposition(id: string, linked: Item[], canonicalIds: Set<string>, config: SpecCatalogConfig, workflow: Workflow | null): SpecDispositionRecord {
 	const target = config.consolidationTargets[id];
 	if (target) {
 		return {
@@ -230,7 +231,7 @@ function defaultDisposition(id: string, linked: Item[], canonicalIds: Set<string
 			preservedPaths: [`specs/${id}/spec.md`, `specs/${id}/acceptance.md`],
 		};
 	}
-	const hasActiveItem = linked.some((item) => itemStatus(null, item) === "active" && item.stage !== "done");
+	const hasActiveItem = linked.some((item) => itemStatus(workflow, item) === "active");
 	const canonical = canonicalIds.has(id);
 	const disposition: SpecDisposition = hasActiveItem || canonical ? "active" : "archived";
 	const rationale = hasActiveItem
@@ -258,13 +259,13 @@ function priorityFor(id: string, disposition: SpecDisposition, config: SpecCatal
 	return { rank: 5, tier: "supervision" };
 }
 
-function ensureDispositions(root: string, ids: string[], linkedItems: Map<string, Item[]>, config: SpecCatalogConfig): Record<string, SpecDispositionRecord> {
+function ensureDispositions(root: string, ids: string[], linkedItems: Map<string, Item[]>, config: SpecCatalogConfig, workflow: Workflow | null): Record<string, SpecDispositionRecord> {
 	const existing = readDispositions(root);
 	const canonicalIds = new Set(config.canonicalIds);
 	const records = { ...existing };
 	for (const id of ids) {
 		if (!records[id] || records[id].decidedBy === "spec-governance-hygiene") {
-			records[id] = defaultDisposition(id, linkedItems.get(id) ?? [], canonicalIds, config);
+			records[id] = defaultDisposition(id, linkedItems.get(id) ?? [], canonicalIds, config, workflow);
 		}
 	}
 	return records;
@@ -312,7 +313,7 @@ export function buildSpecCatalog(root: string, workflow: Workflow | null, option
 		current.push(item);
 		linkedItems.set(item.spec, current);
 	}
-	const dispositions = ensureDispositions(root, allSpecIds, linkedItems, config);
+	const dispositions = ensureDispositions(root, allSpecIds, linkedItems, config, workflow);
 
 	const specs = orderByDependencies(allSpecIds.map((id): SpecCatalogSpecEntry => {
 		const specPath = join(specsDir, id, "spec.md");
@@ -400,7 +401,7 @@ export function writeSpecCatalog(root: string, workflow: Workflow | null): SpecC
 		current.push(item);
 		linkedItems.set(item.spec, current);
 	}
-	const dispositions = ensureDispositions(root, [...knownSpecIds].sort(), linkedItems, config);
+	const dispositions = ensureDispositions(root, [...knownSpecIds].sort(), linkedItems, config, workflow);
 	writeDispositions(root, dispositions);
 	// Update generatedAt to be after dispositions write so CATALOG_STALE check passes
 	catalog.generatedAt = new Date().toISOString();

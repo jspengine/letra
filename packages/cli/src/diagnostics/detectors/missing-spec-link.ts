@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Detector, DiagnosticResult } from "../types.js";
 import { getLetraDir } from "./../../workspace/resolver.js";
+import { isPreparationStage } from "../../flow-definition/stage-kinds.js";
 
 export const missingSpecLinkDetector: Detector = {
 	name: "missing-spec-link",
@@ -19,7 +20,7 @@ export const missingSpecLinkDetector: Detector = {
 		const backlogStageIds = new Set(
 			stages
 				.filter(
-					(s: { id: string; zone?: string }) => normalizeStageZone(s.zone) === "preparation" || s.id === "backlog",
+					(s: { id: string; zone?: string; order?: number }) => isPreparationStage(s, stages),
 				)
 				.map((s: { id: string }) => s.id),
 		);

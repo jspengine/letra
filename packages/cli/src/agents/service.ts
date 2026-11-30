@@ -6,12 +6,34 @@ import { resolveActiveFlow } from "../flow-definition/resolve.js";
 import { bindingsChanged, normalizeRuntimeBindings } from "./runtime-binding.js";
 
 const DEFAULTS: Record<string, Omit<AgentIdentity, "id" | "role">> = {
-	analyst: { displayName: "Analista", bio: "Analisa contexto e define direção.", avatar: { type: "emoji", value: "🔎" }, color: "oklch(0.72 0.14 220)", skills: [{ id: "analysis", label: "Análise", level: "expert", category: "process" }], status: "offline", stageBindings: ["design"], adapterHints: {} },
-	implementer: { displayName: "Implementador", bio: "Transforma especificações em código.", avatar: { type: "emoji", value: "🛠️" }, color: "oklch(0.72 0.16 150)", skills: [{ id: "coding", label: "Implementação", level: "expert", category: "engineering" }], status: "offline", stageBindings: ["code"], adapterHints: {} },
-	reviewer: { displayName: "Revisor", bio: "Confronta código, spec e evidências.", avatar: { type: "emoji", value: "🔍" }, color: "oklch(0.75 0.15 80)", skills: [{ id: "review", label: "Code review", level: "expert", category: "quality" }], status: "offline", stageBindings: ["review"], adapterHints: {} },
-	security: { displayName: "Segurança", bio: "Avalia riscos e controles.", avatar: { type: "emoji", value: "🛡️" }, color: "oklch(0.68 0.18 25)", skills: [{ id: "security", label: "Segurança", level: "advanced", category: "quality" }], status: "offline", stageBindings: ["review"], adapterHints: {} },
+	analyst: { displayName: "Analista", bio: "Analisa contexto e define direção.", avatar: { type: "emoji", value: "🔎" }, color: "oklch(0.72 0.14 220)", skills: [{ id: "analysis", label: "Análise", level: "expert", category: "process" }], status: "offline", stageBindings: [], adapterHints: {} },
+	implementer: { displayName: "Implementador", bio: "Transforma especificações em código.", avatar: { type: "emoji", value: "🛠️" }, color: "oklch(0.72 0.16 150)", skills: [{ id: "coding", label: "Implementação", level: "expert", category: "engineering" }], status: "offline", stageBindings: [], adapterHints: {} },
+	reviewer: { displayName: "Revisor", bio: "Confronta código, spec e evidências.", avatar: { type: "emoji", value: "🔍" }, color: "oklch(0.75 0.15 80)", skills: [{ id: "review", label: "Code review", level: "expert", category: "quality" }], status: "offline", stageBindings: [], adapterHints: {} },
+	security: { displayName: "Segurança", bio: "Avalia riscos e controles.", avatar: { type: "emoji", value: "🛡️" }, color: "oklch(0.68 0.18 25)", skills: [{ id: "security", label: "Segurança", level: "advanced", category: "quality" }], status: "offline", stageBindings: [], adapterHints: {} },
 };
 
+/**
+ * ITEM-73: the stages a role works in, as the workflow declares them, never as a
+ * name in this file. The published definition is the source; the stages of
+ * `workflow.json` (their `allow`) are the fallback for a workspace with none.
+ */
+export function stageIdsForRole(role: string, workflow: Workflow | undefined, flow: ReturnType<typeof resolveActiveFlow>["flow"] | null | undefined): string[] {
+	if (flow) return flow.stages.filter((stage) => stage.agents?.includes(role) || stage.roleIds?.includes(role)).map((stage) => stage.id);
+	return (workflow?.stages ?? []).filter((stage) => (stage.allow ?? []).includes(role)).map((stage) => stage.id);
+}
+
+/** The bindings the default personas shipped with, by the stage names of the old template. */
+const FACTORY_BINDINGS: Readonly<Record<string, readonly string[]>> = { analyst: ["design"], implementer: ["code"], reviewer: ["review"], security: ["review"] };
+
+/** A default persona whose bindings are still the factory ones: nobody customized them, so they follow the workflow. */
+function followsWorkflow(agent: AgentIdentity): boolean {
+	const factory = FACTORY_BINDINGS[agent.id];
+	return !!factory && agent.id === agent.role && agent.stageBindings.length === factory.length && agent.stageBindings.every((id, index) => id === factory[index]);
+}
+
+function activeFlowOf(root: string): ReturnType<typeof resolveActiveFlow>["flow"] | null {
+	try { return resolveActiveFlow(resolveWorkspaceRoot(root).workspaceRoot).flow ?? null; } catch { return null; }
+}
 function pathFor(root: string): string { return join(getLetraDir(root), "agents.json"); }
 function assertAgent(agent: AgentIdentity): AgentIdentity {
 	if (!agent || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(agent.id)) throw new Error("Agent id inválido");
@@ -23,17 +45,23 @@ function assertAgent(agent: AgentIdentity): AgentIdentity {
 	if (!Array.isArray(agent.stageBindings) || (agent.adapterHints && typeof agent.adapterHints !== "object")) throw new Error("stageBindings ou adapterHints inválidos");
 	return agent;
 }
-function defaults(workflow: Workflow): AgentIdentity[] {
+function defaults(workflow: Workflow, flow?: ReturnType<typeof resolveActiveFlow>["flow"] | null): AgentIdentity[] {
 	const roles = new Set(workflow.stages.flatMap((s) => s.allow ?? []));
-	return [...roles].map((role) => ({ id: role, role, ...(DEFAULTS[role] ?? { displayName: role, bio: "Agente do harness.", avatar: { type: "initials" as const, value: role.slice(0, 2).toUpperCase() }, color: "oklch(0.7 0.12 280)", skills: [], status: "offline" as const, stageBindings: workflow.stages.filter((s) => (s.allow ?? []).includes(role)).map((s) => s.id), adapterHints: {} }) }));
+	return [...roles].map((role) => ({
+		id: role,
+		role,
+		...(DEFAULTS[role] ?? { displayName: role, bio: "Agente do harness.", avatar: { type: "initials" as const, value: role.slice(0, 2).toUpperCase() }, color: "oklch(0.7 0.12 280)", skills: [], status: "offline" as const, stageBindings: [], adapterHints: {} }),
+		// ITEM-73: where a persona works is what the workflow says about its role.
+		stageBindings: stageIdsForRole(role, workflow, flow),
+	}));
 }
 export function defaultAgentIdentities(workflow: Workflow): AgentIdentity[] { return defaults(workflow); }
 export function loadAgents(root: string, workflow?: Workflow): AgentRegistry {
 	const file = pathFor(root);
 	if (existsSync(file)) {
-		try { const parsed = JSON.parse(readFileSync(file, "utf8")) as AgentRegistry; if (parsed?.version === "1" && Array.isArray(parsed.agents)) { const valid = parsed.agents.filter((a) => { try { assertAgent(a); return true; } catch { return false; } }); const known = new Set(valid.map((a) => a.role)); const merged = workflow ? [...valid, ...defaults(workflow).filter((a) => !known.has(a.role))] : valid; const registry = { ...parsed, agents: merged }; if (merged.length !== parsed.agents.length) saveAgents(root, registry); return registry; } } catch { /* migrate below */ }
+		try { const parsed = JSON.parse(readFileSync(file, "utf8")) as AgentRegistry; if (parsed?.version === "1" && Array.isArray(parsed.agents)) { const valid = parsed.agents.filter((a) => { try { assertAgent(a); return true; } catch { return false; } }); const known = new Set(valid.map((a) => a.role)); const flow = activeFlowOf(root); const followed = valid.map((a) => (followsWorkflow(a) ? { ...a, stageBindings: stageIdsForRole(a.role, workflow, flow) } : a)); const merged = workflow ? [...followed, ...defaults(workflow, flow).filter((a) => !known.has(a.role))] : followed; const registry = { ...parsed, agents: merged }; if (merged.length !== parsed.agents.length) saveAgents(root, registry); return registry; } } catch { /* migrate below */ }
 	}
-	const registry: AgentRegistry = { version: "1", updatedAt: new Date().toISOString(), agents: workflow ? defaults(workflow) : [] };
+	const registry: AgentRegistry = { version: "1", updatedAt: new Date().toISOString(), agents: workflow ? defaults(workflow, activeFlowOf(root)) : [] };
 	if (workflow) saveAgents(root, registry);
 	return registry;
 }
