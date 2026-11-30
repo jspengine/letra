@@ -32,6 +32,7 @@ import {
   readExecutionRuns,
   updateExecutionRun,
 } from "../execution-runs/store.js";
+import { isFinalStage, itemsInFinalStage } from "../execution-runs/final-stage.js";
 import {
   listWorkflowDefinitions,
   listWorkflowVersions,
@@ -2792,6 +2793,17 @@ export async function recordExecutionEvent(
   );
   if (run) {
     const terminal = input.status === "succeeded" || input.status === "failed";
+    // ITEM-87: a success on an item with no stage left is the end of its Run,
+    // not a `running` Run without a lease.
+    const itemFinished =
+      input.status === "succeeded" &&
+      isFinalStage(
+        resolveActiveFlow(workspaceRoot, {
+          itemId: item.id,
+          workflowVersionId: item.workflowVersionId,
+        }).flow,
+        item.stage,
+      );
     try {
       const updated = updateExecutionRun(
         workspaceRoot,
@@ -2812,7 +2824,12 @@ export async function recordExecutionEvent(
           revision: current.revision + 1,
           directionRevision: after.revision,
           updatedAt: now,
-          status: input.status === "failed" ? "failed" : "running",
+          status:
+            input.status === "failed"
+              ? "failed"
+              : itemFinished
+                ? "completed"
+                : "running",
           result:
             input.status === "succeeded" || input.status === "failed"
               ? {
@@ -3786,6 +3803,23 @@ export async function requestTransitionOperation(
       subject,
     );
   }
+  // ITEM-87: the item reached a final stage, so its Runs end with it. The
+  // workflow write above owns no Runs file; a failure here leaves what the
+  // `close-orphan-runs` operation cleans, and is recorded in the audit.
+  let closedRunIds: string[] = [];
+  let closeRunsError: string | undefined;
+  if (isFinalStage(activeFlow, target.id)) {
+    try {
+      closedRunIds = closeOpenRunsOfItem(
+        workspaceRoot,
+        item.id,
+        target.id,
+        `Item ${item.id} reached the final stage ${target.id} by transition.`,
+      );
+    } catch (error) {
+      closeRunsError = error instanceof Error ? error.message : String(error);
+    }
+  }
   if (item.spec)
     writeFocusWithRecommendations(workspaceRoot, item.spec, item.id);
 
@@ -3801,6 +3835,8 @@ export async function requestTransitionOperation(
       to: target!.id,
       afterRevision: after.revision,
       administrativeOverride: input.force === true,
+      ...(closedRunIds.length > 0 ? { closedRunIds } : {}),
+      ...(closeRunsError ? { closeRunsError } : {}),
       pendingAcBypassed: input.force ? (before.pendingAC?.id ?? null) : null,
       ...(sourceDefinition.transitions?.find((edge) => edge.target === target!.id)?.commitment === true
         ? { commitment: true }
@@ -4299,7 +4335,10 @@ export function requestPassageOperation(
   delete nextItem.claimExpiresAt;
   delete nextItem.claimTtlMinutes;
   nextWorkflow.updatedAt = now.toISOString();
-  const nextRun: RunEntity | undefined = activeRun
+  // ITEM-87: leaving for a final stage ends every active Run of the item in
+  // the same commit; there is nothing left for them to queue for.
+  const passageFinal = !sameStageHandoff && isFinalStage(activeFlow, target.id);
+  const nextRunBase: RunEntity | undefined = activeRun
     ? {
         ...activeRun,
         binding: activeRun.binding,
@@ -4337,6 +4376,25 @@ export function requestPassageOperation(
         status: humanRecipient ? "waiting-human" : "queued",
       }
     : undefined;
+  const passageSummary = `Item ${item.id} reached the final stage ${target.id} by passage.`;
+  const nextRun =
+    nextRunBase && passageFinal
+      ? closeRunForFinalStage(nextRunBase, now.toISOString(), passageSummary, {
+          alreadyRevised: true,
+        })
+      : nextRunBase;
+  const closedByPassage: RunEntity[] = passageFinal
+    ? readExecutionRuns(workspaceRoot).runs
+        .filter(
+          (run) =>
+            run.itemId === item.id && run.id !== nextRun?.id && isOpenRun(run),
+        )
+        .map((run) =>
+          closeRunForFinalStage(run, now.toISOString(), passageSummary, {
+            stageId: target.id,
+          }),
+        )
+    : [];
   const specContent = item.spec
     ? (() => {
         try {
@@ -4357,7 +4415,7 @@ export function requestPassageOperation(
     currentItemId: item.id,
   });
   let after = baseAfter;
-  if (nextRun) {
+  if (nextRun && nextRun.status !== "completed") {
     const semantic = {
       schemaVersion: baseAfter.schemaVersion,
       source: baseAfter.source,
@@ -4472,9 +4530,11 @@ export function requestPassageOperation(
     runsRaw === null
       ? { schemaVersion: 1, runs: [] as RunEntity[] }
       : (JSON.parse(runsRaw) as { schemaVersion: number; runs: RunEntity[] });
-  if (nextRun)
-    runsStore.runs = runsStore.runs.map((run) =>
-      run.id === nextRun.id ? nextRun : run,
+  if (nextRun || closedByPassage.length > 0)
+    runsStore.runs = runsStore.runs.map(
+      (run) =>
+        closedByPassage.find((closed) => closed.id === run.id) ??
+        (run.id === nextRun?.id ? nextRun : run),
     );
   const sha = (value: string) =>
     createHash("sha256").update(value).digest("hex");
@@ -4487,7 +4547,7 @@ export function requestPassageOperation(
           expectedHash: sha(workflowRaw),
           contents: JSON.stringify(nextWorkflow, null, 2),
         },
-        ...(nextRun
+        ...(nextRun || closedByPassage.length > 0
           ? [
               {
                 path: runsPath,
@@ -5427,6 +5487,256 @@ export async function requestReworkOperation(
   );
 }
 
+/** A Run that can still be worked on or waited for; `completed` and `failed` are history. */
+function isOpenRun(run: RunEntity): boolean {
+  return (
+    run.status === "running" ||
+    run.status === "queued" ||
+    run.status === "waiting-human"
+  );
+}
+
+/**
+ * ITEM-87: closes a Run because its item reached a final stage. `completed` is
+ * the status that already exists for a finished Run; nothing is deleted. A Run
+ * already advanced by the same operation (`alreadyRevised`) is not revised twice.
+ */
+function closeRunForFinalStage(
+  run: RunEntity,
+  nowIso: string,
+  summary: string,
+  options: { stageId?: string; alreadyRevised?: boolean } = {},
+): RunEntity {
+  return {
+    ...run,
+    status: "completed",
+    lease: null,
+    ...(options.stageId ? { workflowStageId: options.stageId } : {}),
+    cycle: { ...run.cycle, endedAt: nowIso },
+    revision: options.alreadyRevised ? run.revision : run.revision + 1,
+    updatedAt: nowIso,
+    result: {
+      outcome: "succeeded",
+      finishedAt: nowIso,
+      summary,
+      evidenceIds: run.evidence.map((evidence) => evidence.id),
+    },
+  };
+}
+
+/**
+ * ITEM-87: closes every open Run of an item that was moved to a final stage by
+ * a writer that does not own the Runs file (the forced transition). Returns the
+ * Run ids closed.
+ */
+function closeOpenRunsOfItem(
+  root: string,
+  itemId: string,
+  stageId: string,
+  summary: string,
+): string[] {
+  const runsPath = join(getLetraDir(root), "runtime", "runs.json");
+  if (!existsSync(runsPath)) return [];
+  const raw = readFileSync(runsPath, "utf8");
+  const store = JSON.parse(raw) as { schemaVersion: number; runs: RunEntity[] };
+  const open = store.runs.filter(
+    (run) => run.itemId === itemId && isOpenRun(run),
+  );
+  if (open.length === 0) return [];
+  const ids = new Set(open.map((run) => run.id));
+  const nowIso = new Date().toISOString();
+  commitWorkspaceTransaction(root, {
+    transactionId: `close-runs-${randomUUID()}`,
+    writes: [
+      {
+        path: runsPath,
+        expectedHash: createHash("sha256").update(raw).digest("hex"),
+        contents: `${JSON.stringify(
+          {
+            ...store,
+            runs: store.runs.map((run) =>
+              ids.has(run.id)
+                ? closeRunForFinalStage(run, nowIso, summary, { stageId })
+                : run,
+            ),
+          },
+          null,
+          2,
+        )}\n`,
+      },
+    ],
+    validate: () => undefined,
+  });
+  return [...ids];
+}
+
+export interface CloseOrphanRunsInput {
+  actor: string;
+  reason: string;
+  dryRun?: boolean;
+}
+
+export interface CloseOrphanRunsResult {
+  outcome: "accepted" | "rejected";
+  reasonCode: string;
+  reason: string;
+  dryRun: boolean;
+  /** Runs actually closed by this call (always 0 on a dry run). */
+  closed: number;
+  auditId?: string;
+  /** The Runs closed, or on a dry run the Runs that would be closed. */
+  runs: Array<{
+    runId: string;
+    itemId: string;
+    status: RunEntity["status"];
+    runStageId?: string;
+    itemStage: string;
+  }>;
+}
+
+/**
+ * ITEM-87: Runs that outlived their item. An orphan is an active Run (queued,
+ * waiting for a human, or running without a lease) of an item already in a
+ * final stage of its published definition. A running Run with a live lease is
+ * somebody's work and is never an orphan; neither is a Run of an item still in
+ * a work stage.
+ */
+function findOrphanRuns(root: string): RunEntity[] {
+  const workflow = loadWorkflow(root);
+  const finished = itemsInFinalStage(root, workflow);
+  if (finished.size === 0) return [];
+  const now = Date.now();
+  return readExecutionRuns(root).runs.filter(
+    (run) =>
+      finished.has(run.itemId) &&
+      isRunActiveForDirection(run, now) &&
+      !(run.status === "running" && run.lease),
+  );
+}
+
+/**
+ * Idempotent cleanup of the Runs a finished item left behind (`letra operation
+ * close-orphan-runs`). Only `status` (plus result and cycle end) changes and
+ * the reason is recorded in the audit log; no Run is deleted.
+ */
+export function closeOrphanRunsOperation(
+  root: string,
+  input: CloseOrphanRunsInput,
+): CloseOrphanRunsResult {
+  const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
+  const dryRun = input.dryRun === true;
+  const refuse = (reasonCode: string, reason: string): CloseOrphanRunsResult => ({
+    outcome: "rejected",
+    reasonCode,
+    reason,
+    dryRun,
+    closed: 0,
+    runs: [],
+  });
+  if (!input.actor?.trim())
+    return refuse("ACTOR_REQUIRED", "A limpeza de Runs exige identidade do actor.");
+  if (!input.reason?.trim())
+    return refuse("REASON_REQUIRED", "A limpeza de Runs exige um motivo.");
+  recoverWorkspaceTransaction(workspaceRoot);
+  const workflow = loadWorkflow(workspaceRoot);
+  const describe = (runs: RunEntity[]) =>
+    runs.map((run) => ({
+      runId: run.id,
+      itemId: run.itemId,
+      status: run.status,
+      ...(run.workflowStageId ? { runStageId: run.workflowStageId } : {}),
+      itemStage:
+        workflow?.items.find((item) => item.id === run.itemId)?.stage ?? "",
+    }));
+  const orphans = findOrphanRuns(workspaceRoot);
+  if (orphans.length === 0)
+    return {
+      outcome: "accepted",
+      reasonCode: "NO_ORPHAN_RUNS",
+      reason: "Nenhuma Run ativa pertence a item concluído.",
+      dryRun,
+      closed: 0,
+      runs: [],
+    };
+  if (dryRun)
+    return {
+      outcome: "accepted",
+      reasonCode: "ORPHAN_RUNS_DRY_RUN",
+      reason: `${orphans.length} Run(s) seriam encerradas; nada foi alterado.`,
+      dryRun,
+      closed: 0,
+      runs: describe(orphans),
+    };
+  const nowIso = new Date().toISOString();
+  const orphanIds = new Set(orphans.map((run) => run.id));
+  const runsPath = join(getLetraDir(workspaceRoot), "runtime", "runs.json");
+  const runsRaw = readFileSync(runsPath, "utf8");
+  const runsStore = JSON.parse(runsRaw) as {
+    schemaVersion: number;
+    runs: RunEntity[];
+  };
+  const closedRuns = runsStore.runs.map((run) =>
+    orphanIds.has(run.id)
+      ? closeRunForFinalStage(
+          run,
+          nowIso,
+          `Run closed: item ${run.itemId} is already in a final stage. ${input.reason.trim()}`,
+        )
+      : run,
+  );
+  const entry = createLogEntry("decision", input.reason, {
+    by: input.actor,
+    details: {
+      outcome: "accepted",
+      reasonCode: "ORPHAN_RUNS_CLOSED",
+      runIds: orphans.map((run) => run.id),
+      itemIds: [...new Set(orphans.map((run) => run.itemId))],
+    },
+  });
+  try {
+    commitWorkspaceTransaction(workspaceRoot, {
+      transactionId: `close-orphan-runs-${randomUUID()}`,
+      writes: [
+        {
+          path: runsPath,
+          expectedHash: createHash("sha256").update(runsRaw).digest("hex"),
+          contents: `${JSON.stringify({ ...runsStore, runs: closedRuns }, null, 2)}\n`,
+        },
+      ],
+      appends: [
+        {
+          path: jsonlPathForDate(workspaceRoot, new Date(entry.timestamp)),
+          dedupeToken: entry.id,
+          line: JSON.stringify(entry),
+        },
+      ],
+      validate: () => {
+        // The item may have been moved out of its final stage since the read.
+        const current = findOrphanRuns(workspaceRoot)
+          .map((run) => run.id)
+          .sort()
+          .join(",");
+        if (current !== [...orphanIds].sort().join(","))
+          throw new Error("ORPHAN_RUNS_CHANGED");
+      },
+    });
+  } catch (error) {
+    return refuse(
+      "ORPHAN_RUNS_WRITE_FAILED",
+      error instanceof Error ? error.message : "Falha ao encerrar as Runs.",
+    );
+  }
+  return {
+    outcome: "accepted",
+    reasonCode: "ORPHAN_RUNS_CLOSED",
+    reason: `${orphans.length} Run(s) encerradas.`,
+    dryRun,
+    closed: orphans.length,
+    auditId: entry.id,
+    runs: describe(orphans),
+  };
+}
+
 export async function decideGateOperation(
   root: string,
   input: GateDecisionInput,
@@ -5640,6 +5950,28 @@ export async function decideGateOperation(
     }
   }
   workflow.updatedAt = nowIso;
+  // ITEM-87: an approval that lands on a final stage (zone `done` of the
+  // published definition) ends the item's Runs in this same commit.
+  const closedRuns = new Map<string, RunEntity>();
+  if (input.decision === "approve" && isFinalStage(flow, targetStageId)) {
+    const summary = `Gate ${gate.name}: ${input.decision}; item ${item.id} reached the final stage ${targetStageId}.`;
+    for (const run of runsStore.runs) {
+      if (run.itemId !== item.id || !isOpenRun(run)) continue;
+      closedRuns.set(
+        run.id,
+        run.id === nextRun?.id
+          ? closeRunForFinalStage(nextRun, nowIso, summary, {
+              stageId: targetStageId,
+              alreadyRevised: true,
+            })
+          : closeRunForFinalStage(run, nowIso, summary, {
+              stageId: targetStageId,
+            }),
+      );
+    }
+    if (nextRun && closedRuns.has(nextRun.id))
+      nextRun = closedRuns.get(nextRun.id);
+  }
   const entry = createLogEntry("decision", input.reason, {
     by: input.actor,
     itemId: item.id,
@@ -5651,6 +5983,7 @@ export async function decideGateOperation(
       from: sourceStage,
       to: targetStageId,
       runId: nextRun?.id,
+      ...(closedRuns.size > 0 ? { closedRunIds: [...closedRuns.keys()] } : {}),
       ...(decisionCommitment ? { commitment: true } : {}),
       ...delegationDetails(workspaceRoot, input, decisionPolicy),
     },
@@ -5666,7 +5999,7 @@ export async function decideGateOperation(
           expectedHash: sha(workflowRaw),
           contents: JSON.stringify(workflow, null, 2),
         },
-        ...(nextRun
+        ...(nextRun || closedRuns.size > 0
           ? [
               {
                 path: runsPath,
@@ -5676,7 +6009,8 @@ export async function decideGateOperation(
                     {
                       ...runsStore,
                       runs: runsStore.runs.map((run) =>
-                        run.id === nextRun!.id ? nextRun! : run,
+                        closedRuns.get(run.id) ??
+                        (run.id === nextRun?.id ? nextRun : run),
                       ),
                     },
                     null,
