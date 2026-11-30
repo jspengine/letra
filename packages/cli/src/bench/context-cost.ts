@@ -15,7 +15,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { resolveFallbackDirection } from "../agent-direction/fallback.js";
 import { surfacePayload } from "../domain-operations/compact-result.js";
 import { loadWorkflow } from "../commands/flow-init.js";
-import { directionJson, withDirectionScope } from "../commands/direction.js";
+import { directionJson, directionSinceJson, withDirectionScope } from "../commands/direction.js";
 import {
 	claimOperation,
 	completeAcOperation,
@@ -181,6 +181,15 @@ async function measureDirections(
 			);
 			const result = await client.callTool({ name: "get_direction", arguments: args });
 			measures[`direction.mcp.${name}`] = measureText(normalizeRoot(mcpText(result), root));
+				// ITEM-47: the answer to a since that is the current revision (the 'is it still valid?' check).
+				if (name === "item" && args.itemId) {
+					const current = queryRevision(root, args.itemId);
+					measures["direction.cli.since_unchanged"] = measureText(
+						directionSinceJson(root, withDirectionScope(resolveFallbackDirection(root, args), args.itemId), current),
+					);
+					const sinceResult = await client.callTool({ name: "get_direction", arguments: { ...args, since: current } });
+					measures["direction.mcp.since_unchanged"] = measureText(mcpText(sinceResult));
+				}
 		}
 	});
 }

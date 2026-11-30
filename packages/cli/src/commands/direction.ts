@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import type { AgentDirectionSnapshot } from "@letra/types";
 import { Command } from "commander";
 import { leanDirection } from "../agent-direction/lean.js";
+import { answerSince, INVALID_SINCE, invalidSinceMessage, isRevision } from "../agent-direction/since.js";
 
 export type DirectionScope = "run" | "item" | "workspace";
 
@@ -44,6 +45,20 @@ export function directionJson(
 	full: boolean,
 ): string {
 	return `${JSON.stringify(full ? direction : leanDirection(direction, root), null, 2)}\n`;
+}
+
+/**
+ * ITEM-47: what `letra direction --since <revision>` prints. Unchanged is one short
+ * line; changed is the direction the caller would get without `--since`, marked.
+ */
+export function directionSinceJson(
+	root: string,
+	direction: ReturnType<typeof withDirectionScope>,
+	since: string,
+	full = false,
+): string {
+	const answer = answerSince(direction, full ? direction : leanDirection(direction, root), since);
+	return "unchanged" in answer ? `${JSON.stringify(answer)}\n` : `${JSON.stringify(answer, null, 2)}\n`;
 }
 
 const TEXT_LINE_LIMIT = 10;
@@ -92,6 +107,10 @@ export default function directionCommand(): Command {
 		.option("--run <run-id>", "Select a canonical execution Run")
 		.option("--item <item-id>", "Select an explicitly authorized item when no Run is selected")
 		.option("--executor <executor-id>", "Bind Run selection to an executor identity")
+		.option(
+			"--since <revision>",
+			"Answer { unchanged: true, revision, scope } when <revision> is the current one; otherwise the direction, marked changed (always JSON)",
+		)
 		.action(
 			async (options: {
 				json?: boolean;
@@ -99,7 +118,13 @@ export default function directionCommand(): Command {
 				run?: string;
 				item?: string;
 				executor?: string;
+				since?: string;
 			}) => {
+				if (options.since !== undefined && !isRevision(options.since)) {
+					process.stderr.write(`${INVALID_SINCE}: ${invalidSinceMessage(options.since)}\n`);
+					process.exitCode = 1;
+					return;
+				}
 				const { resolveFallbackDirection } = await import("../agent-direction/fallback.js");
 				const root = resolve(process.cwd());
 				const direction = withDirectionScope(
@@ -110,6 +135,10 @@ export default function directionCommand(): Command {
 					}),
 					options.item,
 				);
+				if (options.since !== undefined) {
+					process.stdout.write(directionSinceJson(root, direction, options.since, options.full === true));
+					return;
+				}
 				if (options.json) {
 					process.stdout.write(directionJson(root, direction, options.full === true));
 					return;

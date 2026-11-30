@@ -120,6 +120,17 @@ describe("context-cost benchmark", () => {
 		);
 	});
 
+	it("ITEM-47 AC7: the 'unchanged' answer of --since is measured, on the CLI and on MCP, and stays under 200 characters", () => {
+		for (const name of ["direction.cli.since_unchanged", "direction.mcp.since_unchanged"]) {
+			const measure = report.measures[name];
+			expect(measure, name).toBeDefined();
+			expect(measure?.bytes, name).toBeLessThan(200);
+		}
+		// The point of the answer: it is a small fraction of the direction it replaces.
+		expect(report.measures["direction.cli.since_unchanged"]?.bytes).toBeLessThan(
+			(report.measures["direction.cli.item"]?.bytes ?? 0) / 5,
+		);
+	});
 	it("AC5: workflow size, per-item size, the heaviest item fields and the board payload", () => {
 		for (const name of [
 			"workflow.total",
