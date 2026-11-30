@@ -9,14 +9,22 @@ import type {
 	GovernanceReference,
 	ResolvedFlowDefinition,
 	ResolvedFlowStage,
+	RunEntity,
 } from "@letra/types";
 import { loadWorkflow, type Item, type Workflow } from "../commands/flow-init.js";
 import { resolveActiveFlow, resolveActiveFlowFor } from "../flow-definition/resolve.js";
 import { getLetraDir, resolveWorkspaceRoot } from "./../workspace/resolver.js";
 import { invalidWorkspaceDiagnostic } from "../workspace/integrity.js";
 import { isRunActiveForDirection, readExecutionRuns } from "../execution-runs/store.js";
+import { itemsInFinalStage } from "../execution-runs/final-stage.js";
 import { createWorkspaceBoundary } from "../security/workspace-boundary.js";
 import { withWorkspaceTransactionLockSync } from "../domain-operations/workspace-transaction.js";
+
+/** Only a `queued` Run can outlive its item as an active one, so the definitions are read only when there is one. */
+function finishedItemsWithQueuedRuns(root: string, runs: RunEntity[]): ReadonlySet<string> {
+	if (!runs.some((run) => run.status === "queued")) return new Set();
+	return itemsInFinalStage(root, loadWorkflow(root));
+}
 
 export interface ResolveDirectionOptions {
 	runId?: string;
@@ -441,7 +449,13 @@ function resolveAgentDirectionUnderLock(
 	const activeItem =
 		(selectedItem ? workflow?.items.find((item) => item.id === selectedItem.id) : null) ??
 		null;
-	if (selectedRun && activeItem && selectedRun.workflowStageId) activeItem.stage = selectedRun.workflowStageId;
+	// The item is the canonical record of where the work is; the Run only
+	// records an execution. When they disagree the item's stage stands and the
+	// direction says so (ITEM-52).
+	const divergedRunStage =
+		selectedRun && activeItem && selectedRun.workflowStageId && selectedRun.workflowStageId !== activeItem.stage
+			? selectedRun.workflowStageId
+			: null;
 	const specName = activeItem?.spec ?? null;
 	const snapshot = createAgentDirectionSnapshot({
 		workspaceRoot: root,
@@ -450,6 +464,15 @@ function resolveAgentDirectionUnderLock(
 		specContent: readActiveSpec(root, specName),
 		currentItemId: activeItem?.id ?? null,
 	});
+	if (divergedRunStage && activeItem) {
+		snapshot.warnings = [
+			...snapshot.warnings,
+			{
+				code: "RUN_ITEM_STAGE_DIVERGED",
+				message: `A Run ${selectedRun!.id} está no estágio "${divergedRunStage}" e o item ${activeItem.id} em "${activeItem.stage}"; vale o estágio do item.`,
+			},
+		];
+	}
 	if (!selectedRun) return snapshot;
 	const semantic = {
 		schemaVersion: snapshot.schemaVersion,
@@ -499,8 +522,9 @@ export function resolveAgentDirection(
 
 /** Resolve a read direction from durable Runs without selecting an arbitrary item. */
 function resolveDirectionUnderLock(root: string, options: ResolveDirectionOptions = {}): AgentDirectionSnapshot {
+	const finishedItemIds = finishedItemsWithQueuedRuns(root, readExecutionRuns(root).runs);
 	const runs = readExecutionRuns(root).runs.filter((run) => {
-		if (!isRunActiveForDirection(run)) return false;
+		if (!isRunActiveForDirection(run, Date.now(), finishedItemIds)) return false;
 		return !options.executorId || run.binding.executorId === options.executorId;
 	});
 	if (options.runId) {
@@ -580,9 +604,10 @@ export interface OperationDirectionTarget {
 export function resolveOperationDirection(root: string, target: OperationDirectionTarget = {}): AgentDirectionSnapshot {
 	return withWorkspaceTransactionLockSync(root, () => {
 		const runs = readExecutionRuns(root).runs;
+		const finishedItemIds = finishedItemsWithQueuedRuns(root, runs);
 		if (target.runId) {
 			const run = runs.find((candidate) => candidate.id === target.runId);
-			if (run && isRunActiveForDirection(run)) {
+			if (run && isRunActiveForDirection(run, Date.now(), finishedItemIds)) {
 				return withAssignment(resolveAgentDirection(root, undefined, { runId: run.id }), { status: "assigned", runId: run.id });
 			}
 			if (run) return resolveAgentDirection(root, undefined, { runId: run.id });
@@ -591,7 +616,7 @@ export function resolveOperationDirection(root: string, target: OperationDirecti
 			throw new Error(`RUN_NOT_FOUND: ${target.runId}`);
 		}
 		if (target.itemId) {
-			const active = runs.filter((run) => run.itemId === target.itemId && isRunActiveForDirection(run));
+			const active = runs.filter((run) => run.itemId === target.itemId && isRunActiveForDirection(run, Date.now(), finishedItemIds));
 			if (active.length === 1) {
 				return withAssignment(resolveAgentDirection(root, undefined, { runId: active[0]!.id }), { status: "assigned", runId: active[0]!.id });
 			}

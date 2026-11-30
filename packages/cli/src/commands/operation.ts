@@ -66,6 +66,17 @@ export default function operationCommand(): Command {
 			}));
 		});
 
+	command.command("close-orphan-runs")
+		.description("Close the active Runs of items already in a final stage (idempotent; never deletes)")
+		.option("--dry-run", "List the Runs that would be closed without changing anything")
+		.option("--reason <reason>", "Audited reason", "Close the Runs left by items already in a final stage.")
+		.option("--actor <actor>", "Actor recorded in the audit (default: the current runtime identity)")
+		.action(async (options: { dryRun?: boolean; reason: string; actor?: string }) => {
+			const root = resolve(process.cwd());
+			const { closeOrphanRunsOperation } = await import("../domain-operations/service.js");
+			printJson(closeOrphanRunsOperation(root, { dryRun: options.dryRun === true, reason: options.reason, actor: resolveCliActor(root, options.actor) }));
+		});
+
 	command
 		.command("event <item-id>")
 		.requiredOption("--status <status>", "started, heartbeat, succeeded ou failed")

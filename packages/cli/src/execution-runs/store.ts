@@ -22,9 +22,15 @@ function emptyStore(): ExecutionRunStore {
 	return { schemaVersion: STORE_SCHEMA_VERSION, runs: [] };
 }
 
-/** A Run with an expired lease is durable history, not a selectable live direction. */
-export function isRunActiveForDirection(run: RunEntity, now = Date.now()): boolean {
+/**
+ * A Run with an expired lease is durable history, not a selectable live direction.
+ * A `queued` Run has no lease, so without `finishedItemIds` it would count as
+ * active forever: pass the items already in a final stage (ITEM-87) and their
+ * queued Runs stop being candidates.
+ */
+export function isRunActiveForDirection(run: RunEntity, now = Date.now(), finishedItemIds?: ReadonlySet<string>): boolean {
 	if (!(run.status === "running" || run.status === "queued" || run.status === "waiting-human")) return false;
+	if (run.status === "queued" && finishedItemIds?.has(run.itemId)) return false;
 	if (!run.lease) return true;
 	const expiresAt = Date.parse(run.lease.expiresAt);
 	return Number.isFinite(expiresAt) && expiresAt > now;
