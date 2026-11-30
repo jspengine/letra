@@ -6,6 +6,7 @@ import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mc
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import type { ResolvedFlowRole } from "@letra/types";
+import { leanDirection, staticContent, staticKeyOf } from "../agent-direction/lean.js";
 import { resolveDirection } from "../agent-direction/service.js";
 import { loadWorkflow } from "../commands/flow-init.js";
 import { loadHarnessForWorkflow, resolveActiveFlowFor } from "../flow-definition/resolve.js";
@@ -292,7 +293,7 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		"get_direction",
 		{
 			description:
-				"Retorna a direção vigente e versionada do harness para o workspace atual.",
+				"Retorna a direção vigente e versionada do harness para o workspace atual. Operações e gates: static.*.ref via load_reference.",
 			inputSchema: {
 				runId: z.string().optional(),
 				executorId: z.string().optional(),
@@ -304,7 +305,8 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 			const blocked = blockedRead();
 			if (blocked) return jsonText(blocked);
 			try {
-				return jsonText(auditRead("direction", resolveDirection(workspaceRoot, args)));
+				// ITEM-46: the lean form, same revision as the full direction.
+				return jsonText(leanDirection(auditRead("direction", resolveDirection(workspaceRoot, args)), workspaceRoot));
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				return jsonText({ reasonCode: message.split(":")[0], message });
@@ -439,6 +441,16 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		let direction: ReturnType<typeof resolveDirection>;
 		try { direction = resolveDirection(workspaceRoot, { runId, executorId, itemId }); }
 		catch (error) { const message = error instanceof Error ? error.message : String(error); return jsonText({ reasonCode: message.split(":")[0], message }); }
+		// ITEM-46: the static parts of the flow (`static.*.ref` of the lean
+		// direction) are not files: they are the direction's own operations,
+		// gates and references, hashed over the exact content returned here.
+		const staticKey = staticKeyOf(id);
+		if (staticKey) {
+			const { content, sha256 } = staticContent(direction, staticKey);
+			const expected = expectedSha256 ?? sha256;
+			const verified = expected === sha256;
+			return jsonText({ id, status: verified ? "current" : "stale", reasonCode: verified ? null : "REFERENCE_STALE", expectedSha256: expected, sha256, verified, content });
+		}
 		const reference = direction.references?.find((entry) => entry.id === id);
 		if (!reference) return jsonText({ reasonCode: "REFERENCE_NOT_FOUND", id });
 		const path = boundary.assertPath(join(getLetraDir(workspaceRoot), reference.path));
@@ -477,7 +489,7 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		async () => {
 			const blocked = blockedRead();
 			if (blocked) return resourceText("letra://direction", JSON.stringify(blocked, null, 2), "application/json");
-			return resourceText("letra://direction", JSON.stringify(auditRead("direction"), null, 2), "application/json");
+			return resourceText("letra://direction", JSON.stringify(leanDirection(auditRead("direction"), workspaceRoot), null, 2), "application/json");
 		},
 	);
 	server.registerResource(
