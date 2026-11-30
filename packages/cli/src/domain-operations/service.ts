@@ -942,12 +942,12 @@ async function linkItemSpecOperationLocked(
   const run = readExecutionRuns(workspaceRoot).runs.find(
     (candidate) => candidate.id === input.runId,
   );
+  // ITEM-40: the operation's direction, with no executor filter. Filtering by
+  // the executor threw RUN_UNAUTHORIZED for another executor; the checks below
+  // (active Run, executor binding, claim) refuse that case cleanly.
   const before =
     run && isRunActiveForDirection(run)
-      ? resolveDirection(workspaceRoot, {
-          runId: run.id,
-          executorId: input.executorId,
-        })
+      ? directionForOperation(workspaceRoot, { runId: run.id })
       : resolveAgentDirection(workspaceRoot, input.itemId);
   const subject = { itemId: input.itemId, operation: "link_item_spec" };
   const stale = checkRevision(workspaceRoot, before, input, subject);
@@ -1092,10 +1092,7 @@ async function linkItemSpecOperationLocked(
       input,
       subject,
     );
-  const after = resolveDirection(workspaceRoot, {
-    runId: run.id,
-    executorId: input.executorId,
-  });
+  const after = directionForOperation(workspaceRoot, { runId: run.id });
   const entry = audit(workspaceRoot, "item_move", before, {
     outcome: "accepted",
     reasonCode: "SPEC_LINKED",
@@ -1227,7 +1224,9 @@ async function updateItemOperationLocked(
       input,
       subject,
     );
-  const after = resolveAgentDirection(workspaceRoot);
+  // ITEM-40: the direction the next operation compares (the item's, or its
+  // Run's), not the workspace's; `before` above is resolved the same way.
+  const after = directionForOperation(workspaceRoot, input);
   const entry = audit(workspaceRoot, "item_move", before, {
     outcome: "accepted",
     reasonCode: "ITEM_UPDATED",
