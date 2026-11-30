@@ -33,6 +33,13 @@ import {
 /** Tools of the agent profile that only read: they answer with no operation result. */
 const READ_ONLY_TOOLS = new Set(["get_direction", "get_active_spec", "load_reference"]);
 
+/**
+ * ITEM-71: `next_work` is asked of the workspace, not of an item: it selects one and hands the
+ * claim to `claim`, so its accepted answer is the claim step above and its afterRevision is
+ * checked against the item query in work-queue/next-work.test.ts.
+ */
+const WORKSPACE_SCOPED_TOOLS = new Set(["next_work"]);
+
 const roots: string[] = [];
 afterEach(() => {
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -211,7 +218,7 @@ describe("operation revisions chain (ITEM-40 AC1)", () => {
 	it("covers every operation tool of the agent profile", () => {
 		const covered = new Set(steps.map((step) => step.tool));
 		const operationTools = [...AGENT_PROFILE_TOOLS].filter(
-			(tool) => !READ_ONLY_TOOLS.has(tool),
+			(tool) => !READ_ONLY_TOOLS.has(tool) && !WORKSPACE_SCOPED_TOOLS.has(tool),
 		);
 		expect(operationTools.filter((tool) => !covered.has(tool))).toEqual([]);
 		expect(covered.has("update_item")).toBe(true);

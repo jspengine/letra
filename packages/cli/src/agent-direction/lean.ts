@@ -7,6 +7,7 @@
  * reference and hash. The `revision` is the full direction's, unchanged, so
  * everything that compares revisions keeps working.
  */
+import { type NextWorkHint, nextWorkHint } from "../work-queue/hint.js";
 import { createHash } from "node:crypto";
 import type { AgentDirectionSnapshot } from "@letra/types";
 import { readExecutionRuns } from "../execution-runs/store.js";
@@ -102,6 +103,11 @@ const OMIT_WHEN_EMPTY = [
 	"nextActions",
 ] as const;
 
+function nextWorkField(root: string, executor?: string): { nextWork?: NextWorkHint } {
+	const hint = nextWorkHint(root, executor);
+	return hint ? { nextWork: hint } : {};
+}
+
 function leanItem(item: NonNullable<AgentDirectionSnapshot["item"]>) {
 	const copy: Record<string, unknown> = { ...item };
 	for (const field of ITEM_HARNESS_FIELDS) delete copy[field];
@@ -143,6 +149,8 @@ export function leanDirection<T extends AgentDirectionSnapshot>(direction: T, ro
 				}
 			: {}),
 		...(assignment ? { assignment: leanAssignment(root, assignment) } : {}),
+		// ITEM-71 AC8: with no item selected, say where the next work is. Not part of the revision.
+		...(item ? {} : nextWorkField(root, (direction as { executor?: string }).executor)),
 		static: {
 			operations: staticRefs("operations"),
 			gates: staticRefs("gates"),
@@ -179,5 +187,6 @@ export function leanDirection<T extends AgentDirectionSnapshot>(direction: T, ro
 			nextCommand?: string;
 		};
 		static: Record<StaticKey, { ref: string; sha256: string }>;
+		nextWork?: NextWorkHint;
 	};
 }

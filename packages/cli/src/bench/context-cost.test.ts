@@ -110,9 +110,9 @@ describe("context-cost benchmark", () => {
 		});
 	});
 
-	it("AC4: tools/list is measured for the agent profile (12 tools) and the full profile (36)", () => {
+	it("AC4: tools/list is measured for the agent profile (13 tools) and the full profile (37)", () => {
 		// Update both counts on purpose when a tool is added or removed: each tool is context every session pays.
-		expect(report.detail.mcpTools).toEqual({ agent: 12, full: 36 });
+		expect(report.detail.mcpTools).toEqual({ agent: 13, full: 37 });
 		expect(report.detail.mcpTools.agent).toBe(AGENT_PROFILE_TOOLS.size);
 		expect(report.measures["mcp.tools_list.agent"]?.bytes).toBeGreaterThan(0);
 		expect(report.measures["mcp.tools_list.full"]?.bytes).toBeGreaterThan(

@@ -1,7 +1,7 @@
 import { loadWorkflow } from "../commands/flow-init.js";
 import type { Stage, Workflow } from "../commands/flow-init.js";
 import { normalizeStageZone, type StageActors } from "@letra/types";
-import { readGateDecisions, readPolicy, readStageActions, resolveStageZone } from "../workflow-policy/policy.js";
+import { readGateDecisions, readPolicy, readPull, readStageActions, readWip, resolveStageZone } from "../workflow-policy/policy.js";
 import { DEFAULT_HARNESS_VERSION, loadHarness, resolveHarnessRoot } from "../harness/loader.js";
 import type {
 	ActivityHintConfig,
@@ -513,6 +513,8 @@ export function resolveFromWorkflowVersion(
 				  }
 				: harnessGate;
 			const actions = readStageActions(stageDef.actions);
+			const wip = readWip(stageDef.wip);
+			const pull = readPull(stageDef.pull);
 
 			return {
 				id: stageDef.id,
@@ -522,6 +524,8 @@ export function resolveFromWorkflowVersion(
 				description: stageDef.description,
 				...(stageDef.actors === "human-only" || stageDef.actors === "any" ? { actors: stageDef.actors as StageActors } : {}),
 				...(actions ? { actions } : {}),
+				...(wip !== undefined ? { wip } : {}),
+				...(pull ? { pull } : {}),
 				roleIds,
 				roles: resolveRoles(harness, roleIds, warnings, artifactRef),
 				agents: roleIds,

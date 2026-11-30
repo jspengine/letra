@@ -97,6 +97,12 @@ export interface Item {
 	source?: "github" | "linear";
 	sourceUrl?: string;
 	spec?: string;
+	/** ITEM-71: position in the queue (smaller first); set by ITEM-70, only read by `next_work`. */
+	rank?: number;
+	/** ITEM-71: items that must be done before this one is eligible. */
+	dependsOn?: string[];
+	/** ITEM-71: when the item entered its current stage, for the `fifo` order; `createdAt` when absent. */
+	stageEnteredAt?: string;
 	workflowVersionId?: string;
 	workflowVersionNumber?: number;
 	tasks?: Task[];
