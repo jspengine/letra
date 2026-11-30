@@ -545,7 +545,8 @@ export type FlowDefinitionWarningCode =
 	| "WORKSPACE_LINK_INVALID"
 	| "HOOK_OPERATION_NOT_DECLARED"
 	| "REWORK_OPERATION_NOT_DECLARED"
-	| "AUTO_TRANSITION_GATE_NOT_DECLARED";
+	| "AUTO_TRANSITION_GATE_NOT_DECLARED"
+	| "RUN_ITEM_STAGE_DIVERGED";
 
 export interface FlowDefinitionWarning {
 	code: FlowDefinitionWarningCode;

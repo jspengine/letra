@@ -818,7 +818,7 @@ describe("domain operations", () => {
 		const root = fixture();
 		configureHarness(root);
 		configurePassageRuntimeBindings(root);
-		const created = createWorkflowDefinition(root, { name: "Passage", actor: "human:owner", content: { name: "Passage", initialStageId: "code", stages: [{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] }, { id: "review", allow: ["reviewer"], final: true }] } });
+		const created = createWorkflowDefinition(root, { name: "Passage", actor: "human:owner", content: { name: "Passage", initialStageId: "code", stages: [{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] }, { id: "review", allow: ["reviewer"], transitions: [{ target: "done" }] }, { id: "done", allow: ["reviewer"], final: true }] } });
 		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish passage flow." });
 		const workflowPath = join(root, ".letra", "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
@@ -886,7 +886,7 @@ describe("domain operations", () => {
 		const root = fixture();
 		configureHarness(root);
 		configurePassageRuntimeBindings(root);
-		const created = createWorkflowDefinition(root, { name: "Passage recovery", actor: "human:owner", content: { name: "Passage recovery", initialStageId: "code", stages: [{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] }, { id: "review", allow: ["reviewer"], final: true }] } });
+		const created = createWorkflowDefinition(root, { name: "Passage recovery", actor: "human:owner", content: { name: "Passage recovery", initialStageId: "code", stages: [{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] }, { id: "review", allow: ["reviewer"], transitions: [{ target: "done" }] }, { id: "done", allow: ["reviewer"], final: true }] } });
 		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish recoverable passage." });
 		const workflowPath = join(root, ".letra", "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
