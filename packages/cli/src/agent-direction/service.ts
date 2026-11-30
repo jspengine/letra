@@ -202,6 +202,57 @@ function operationCommand(
 	return {};
 }
 
+/** ITEM-78: longest Outcome the direction carries, ellipsis included. */
+export const MAX_OUTCOME_LENGTH = 400;
+
+/**
+ * ITEM-78: the Outcome section of a spec (text between `## Outcome` and the next
+ * heading), whitespace collapsed and cut to MAX_OUTCOME_LENGTH with an ellipsis.
+ * Null when the spec has no Outcome or it is empty.
+ */
+export function extractSpecOutcome(specContent: string | null): string | null {
+	if (!specContent) return null;
+	const lines = specContent.split(/\r?\n/);
+	const start = lines.findIndex((line) => /^##\s+Outcome\s*$/i.test(line.trim()));
+	if (start < 0) return null;
+	const body: string[] = [];
+	for (const line of lines.slice(start + 1)) {
+		if (/^#{1,6}\s/.test(line)) break;
+		body.push(line);
+	}
+	const text = body.join(" ").replace(/\s+/g, " ").trim();
+	if (!text) return null;
+	return text.length > MAX_OUTCOME_LENGTH ? `${text.slice(0, MAX_OUTCOME_LENGTH - 1).trimEnd()}…` : text;
+}
+
+/** ITEM-78: reworks the direction carries, and the longest reason it keeps. */
+export const MAX_DIRECTION_REWORKS = 3;
+export const MAX_REWORK_REASON_LENGTH = 120;
+
+/** ITEM-78: the last reworks of an item, reasons shortened to fit the lean direction. Null when there is none. */
+function recentReworks(item: Item): NonNullable<NonNullable<AgentDirectionSnapshot["item"]>["rework"]> | null {
+	const history = item.reworkHistory ?? [];
+	if (history.length === 0) return null;
+	return history.slice(-MAX_DIRECTION_REWORKS).map((entry) => ({
+		from: entry.from,
+		to: entry.to,
+		...(entry.kind ? { kind: entry.kind } : {}),
+		reason: entry.reason.length > MAX_REWORK_REASON_LENGTH ? `${entry.reason.slice(0, MAX_REWORK_REASON_LENGTH - 1).trimEnd()}…` : entry.reason,
+		at: entry.at,
+	}));
+}
+
+/** ITEM-78: workspace-relative paths of the spec files that exist for a linked spec. */
+function specLinks(letraDir: string, specName: string | null): { spec?: string; acceptance?: string } | null {
+	if (!specName) return null;
+	const links: { spec?: string; acceptance?: string } = {};
+	const spec = `specs/${specName}/spec.md`;
+	const acceptance = `specs/${specName}/acceptance.md`;
+	if (existsSync(join(letraDir, spec))) links.spec = spec;
+	if (existsSync(join(letraDir, acceptance))) links.acceptance = acceptance;
+	return links.spec || links.acceptance ? links : null;
+}
+
 export function createAgentDirectionSnapshot(
 	input: CreateAgentDirectionSnapshotInput,
 ): AgentDirectionSnapshot {
@@ -344,6 +395,9 @@ export function createAgentDirectionSnapshot(
 		}] as const;
 	})).values()];
 
+	const outcome = item?.spec ? extractSpecOutcome(input.specContent ?? null) : null;
+	const links = item?.spec ? specLinks(letraDir, item.spec) : null;
+	const rework = item ? recentReworks(item) : null;
 	const semantic = {
 		schemaVersion: "1" as const,
 		source: {
@@ -377,6 +431,9 @@ export function createAgentDirectionSnapshot(
 					lastHeartbeatAt: item.lastHeartbeatAt ?? null,
 					lastFailure: item.lastFailure ?? null,
 					validation: item.validation ?? null,
+					...(outcome ? { outcome } : {}),
+					...(links ? { links } : {}),
+...(rework ? { rework } : {}),
 				}
 			: null,
 		roleIds: stage ? [...stage.roleIds] : [],

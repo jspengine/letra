@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ResolvedFlowDefinition } from "@letra/types";
 import type { RunEntity } from "@letra/types";
 import type { Workflow } from "../commands/flow-init.js";
-import { createAgentDirectionSnapshot, resolveAgentDirection, resolveDirection } from "./service.js";
+import { createAgentDirectionSnapshot, extractSpecOutcome, MAX_OUTCOME_LENGTH, resolveAgentDirection, resolveDirection } from "./service.js";
 import { createExecutionRun } from "../execution-runs/store.js";
 import { readExecutionRuns } from "../execution-runs/store.js";
 import { writeFocusFile } from "../adapters/focus-sync.js";
@@ -609,5 +609,122 @@ describe("Constitution Governance", () => {
 		expect(withoutConstitution.warnings).toContainEqual(
 			expect.objectContaining({ code: "CONSTITUTION_MISSING" }),
 		);
+	});
+});
+
+describe("ITEM-78 task context in the direction (outcome and links)", () => {
+	function directionFor(root: string, mutate?: (wf: Workflow) => void) {
+		const wf = workflow();
+		mutate?.(wf);
+		return createAgentDirectionSnapshot({
+			workspaceRoot: root,
+			workflow: wf,
+			flow: flow(),
+			currentItemId: "ITEM-1",
+			specContent: "- [ ] **AC1 — Next**: implement",
+			now: "2026-07-04T12:00:00.000Z",
+		});
+	}
+
+	it("carries the spec Outcome and the spec and acceptance paths for an item with a linked spec", () => {
+		const root = tempRoot();
+		const specDir = join(root, ".letra", "specs", "adapter-platform-v2");
+		writeFileSync(join(specDir, "spec.md"), "# Spec\n\n## Outcome\nO agente sabe o que faz\ne por que.\n\n## Constraints\n- x\n");
+		writeFileSync(join(specDir, "acceptance.md"), "- [ ] **AC1 — Next**: implement\n");
+		const snapshot = createAgentDirectionSnapshot({
+			workspaceRoot: root,
+			workflow: workflow(),
+			flow: flow(),
+			currentItemId: "ITEM-1",
+			specContent: "# Spec\n\n## Outcome\nO agente sabe o que faz\ne por que.\n\n## Constraints\n- x\n- [ ] **AC1 — Next**: implement",
+			now: "2026-07-04T12:00:00.000Z",
+		});
+		expect(snapshot.item?.outcome).toBe("O agente sabe o que faz e por que.");
+		expect(snapshot.item?.links).toEqual({
+			spec: "specs/adapter-platform-v2/spec.md",
+			acceptance: "specs/adapter-platform-v2/acceptance.md",
+		});
+	});
+
+	it("cuts the Outcome to 400 characters with an ellipsis", () => {
+		const long = "palavra ".repeat(120);
+		const outcome = extractSpecOutcome(`## Outcome\n${long}\n## Next\nx`);
+		expect(outcome).not.toBeNull();
+		expect(outcome!.length).toBeLessThanOrEqual(MAX_OUTCOME_LENGTH);
+		expect(outcome!.endsWith("…")).toBe(true);
+		expect(extractSpecOutcome("## Outcome\ncurto")).toBe("curto");
+	});
+
+	it("leaves outcome and links out when the item has no linked spec", () => {
+		const root = tempRoot();
+		const snapshot = directionFor(root, (wf) => {
+			wf.items[0]!.spec = undefined;
+		});
+		expect(snapshot.item).not.toBeNull();
+		expect("outcome" in snapshot.item!).toBe(false);
+		expect("links" in snapshot.item!).toBe(false);
+	});
+
+	it("leaves outcome out when the spec has no Outcome section or it is empty", () => {
+		expect(extractSpecOutcome(null)).toBeNull();
+		expect(extractSpecOutcome("# Spec\n\n## Constraints\n- x")).toBeNull();
+		expect(extractSpecOutcome("## Outcome\n\n## Constraints\n- x")).toBeNull();
+	});
+
+	it("only links the spec files that exist", () => {
+		const root = tempRoot();
+		writeFileSync(join(root, ".letra", "specs", "adapter-platform-v2", "spec.md"), "## Outcome\nx\n");
+		const snapshot = directionFor(root);
+		expect(snapshot.item?.links).toEqual({ spec: "specs/adapter-platform-v2/spec.md" });
+	});
+});
+
+describe("ITEM-78 rework history in the direction", () => {
+	function withReworks(count: number, reason = "Corrigir"): ReturnType<typeof createAgentDirectionSnapshot> {
+		const wf = workflow();
+		wf.items[0]!.reworkHistory = Array.from({ length: count }, (_, index) => ({
+			from: "review",
+			to: "build",
+			kind: index % 2 === 0 ? "code" : "spec",
+			reason: `${reason} ${index + 1}`,
+			actor: "reviewer",
+			at: `2026-07-0${index + 1}T10:00:00.000Z`,
+		}));
+		return createAgentDirectionSnapshot({
+			workspaceRoot: tempRoot(),
+			workflow: wf,
+			flow: flow(),
+			currentItemId: "ITEM-1",
+			specContent: "- [ ] **AC1 — Next**: implement",
+			now: "2026-07-09T12:00:00.000Z",
+		});
+	}
+
+	it("carries the last three reworks, oldest first, with origin, target, kind, reason and date", () => {
+		const snapshot = withReworks(5);
+		expect(snapshot.item?.rework).toEqual([
+			{ from: "review", to: "build", kind: "code", reason: "Corrigir 3", at: "2026-07-03T10:00:00.000Z" },
+			{ from: "review", to: "build", kind: "spec", reason: "Corrigir 4", at: "2026-07-04T10:00:00.000Z" },
+			{ from: "review", to: "build", kind: "code", reason: "Corrigir 5", at: "2026-07-05T10:00:00.000Z" },
+		]);
+	});
+
+	it("leaves rework out when the item never went through one", () => {
+		const snapshot = withReworks(0);
+		expect("rework" in snapshot.item!).toBe(false);
+	});
+
+	it("shortens a long reason so the direction stays small", () => {
+		const snapshot = withReworks(1, "x".repeat(300));
+		const reason = snapshot.item!.rework![0]!.reason;
+		expect(reason.length).toBe(120);
+		expect(reason).toBe(`${"x".repeat(119)}…`);
+	});
+
+	it("adds at most 1 KB to the direction of an item with the new context", () => {
+		const bare = withReworks(0);
+		const full = withReworks(5, "y".repeat(300));
+		const extra = JSON.stringify(full.item).length - JSON.stringify(bare.item).length;
+		expect(extra).toBeLessThanOrEqual(1024);
 	});
 });

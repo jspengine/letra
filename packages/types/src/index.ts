@@ -367,6 +367,12 @@ export interface AgentDirectionSnapshot {
 		activityStartedAt?: string | null;
 		lastHeartbeatAt?: string | null;
 		lastFailure?: { code: string; message: string; recovery: string; at: string } | null;
+		/** ITEM-78: the spec's Outcome section, up to 400 characters. Absent without a linked spec. */
+		outcome?: string;
+		/** ITEM-78: workspace-relative paths of the item's spec files. Absent without a linked spec. */
+		links?: { spec?: string; acceptance?: string };
+		/** ITEM-78: the item's last three reworks (oldest first). Absent when the item never went through rework. */
+		rework?: Array<{ from: string; to: string; kind?: string; reason: string; at: string }>;
 		validation?: ValidationEvidence | null;
 	} | null;
 	roleIds: string[];
