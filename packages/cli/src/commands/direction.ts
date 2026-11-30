@@ -3,6 +3,7 @@ import type { AgentDirectionSnapshot } from "@letra/types";
 import { Command } from "commander";
 import { leanDirection } from "../agent-direction/lean.js";
 import { answerSince, INVALID_SINCE, invalidSinceMessage, isRevision } from "../agent-direction/since.js";
+import { presentForSession, resolveSessionExecutor } from "../identity/session-executor.js";
 
 export type DirectionScope = "run" | "item" | "workspace";
 
@@ -127,14 +128,18 @@ export default function directionCommand(): Command {
 				}
 				const { resolveFallbackDirection } = await import("../agent-direction/fallback.js");
 				const root = resolve(process.cwd());
-				const direction = withDirectionScope(
-					resolveFallbackDirection(root, {
-						runId: options.run,
-						itemId: options.item,
-						executorId: options.executor,
-					}),
-					options.item,
-				);
+const direction = presentForSession(
+	withDirectionScope(
+		resolveFallbackDirection(root, {
+			runId: options.run,
+			itemId: options.item,
+			executorId: options.executor,
+		}),
+		options.item,
+	),
+	// ITEM-96: the session that asks reads its own executor in the suggested commands.
+	resolveSessionExecutor()?.id,
+);
 				if (options.since !== undefined) {
 					process.stdout.write(directionSinceJson(root, direction, options.since, options.full === true));
 					return;

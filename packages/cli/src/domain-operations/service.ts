@@ -1052,7 +1052,7 @@ async function linkItemSpecOperationLocked(
       reason: input.reason,
       actor: input.actor,
       itemId: item.id,
-      details: { specId: input.specId },
+      details: { specId: input.specId, executorId: input.executorId },
     });
     return rememberIdempotent(workspaceRoot, input, {
       ...result(
@@ -1114,7 +1114,7 @@ async function linkItemSpecOperationLocked(
     reason: input.reason,
     actor: input.actor,
     itemId: item.id,
-    details: { specId: input.specId },
+    details: { specId: input.specId, executorId: input.executorId },
   });
   return rememberIdempotent(workspaceRoot, input, {
     ...result(before, entry.id, "accepted", "SPEC_LINKED", input.reason, after),
@@ -1439,6 +1439,7 @@ export async function submitEvidenceOperation(
     actor: input.actor,
     itemId: input.itemId,
     details: {
+      executorId: input.executorId,
       evidence: input.evidence.map((e) => ({
         ...e,
         observedAt: e.observedAt ?? new Date().toISOString(),
@@ -2410,7 +2411,7 @@ async function claimOperationLocked(
       workspaceRoot,
       before,
       "CLAIM_CONFLICT",
-      `Item já está sob responsabilidade de ${item.claimedBy}.`,
+      `Item já está sob responsabilidade de ${item.claimedBy} (executor ${item.claimExecutorId ?? "desconhecido"}, claim até ${item.claimExpiresAt ?? "?"}).`,
       input,
       subject,
     );
@@ -5005,6 +5006,8 @@ export async function releaseClaimOperation(
     reason: input.reason,
     actor: input.actor,
     itemId: item.id,
+    // ITEM-96: the executor whose claim this released, for the audit.
+    details: { executorId: releasedExecutorId ?? null },
   });
   return rememberIdempotent(
     workspaceRoot,
@@ -5025,9 +5028,8 @@ export async function reclaimExpiredClaimsOperation(
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
-  const before = input.itemId
-    ? directionForOperation(workspaceRoot, input)
-    : resolveAgentDirection(workspaceRoot);
+  // The direction the operations compare, also at the workspace scope: the write below checks that same one.
+  const before = directionForOperation(workspaceRoot, input);
   const subject = {
     ...(input.itemId ? { itemId: input.itemId } : {}),
     operation: "reclaim_expired_claims",
@@ -5056,6 +5058,8 @@ export async function reclaimExpiredClaimsOperation(
   const now = Date.now();
   const reclaimed: string[] = [];
   const expiredHandoffs: string[] = [];
+  // ITEM-96: what each lapsed reservation was, for the audit entry of its return to the pool.
+  const lapsedReservations = new Map<string, { from: string; to: string; expiresAt: string }>();
   for (const item of workflow.items) {
     if (input.itemId && item.id !== input.itemId) continue;
     const expiry = item.claimExpiresAt
@@ -5092,6 +5096,11 @@ export async function reclaimExpiredClaimsOperation(
         ...(item.handoffHistory ?? []),
         { ...item.handoff, status: "expired" },
       ];
+      lapsedReservations.set(item.id, {
+        from: item.handoff.from,
+        to: item.handoff.to,
+        expiresAt: item.handoff.expiresAt,
+      });
       delete item.handoff;
       expiredHandoffs.push(item.id);
     }
@@ -5126,9 +5135,7 @@ export async function reclaimExpiredClaimsOperation(
       input,
       subject,
     );
-  const after = input.itemId
-    ? directionForOperation(workspaceRoot, input)
-    : resolveAgentDirection(workspaceRoot);
+  const after = directionForOperation(workspaceRoot, input);
   const entry = audit(workspaceRoot, "item_reclaim", before, {
     outcome: "accepted",
     reasonCode: "CLAIMS_RECLAIMED",
@@ -5137,6 +5144,17 @@ export async function reclaimExpiredClaimsOperation(
     itemId: input.itemId,
     details: { itemIds: reclaimed, expiredHandoffItemIds: expiredHandoffs },
   });
+  // ITEM-96: each lapsed reservation is its own audited event, with the reason, so the pool is explicit.
+  for (const [id, lapsed] of lapsedReservations) {
+    audit(workspaceRoot, "item_reclaim", before, {
+      outcome: "accepted",
+      reasonCode: "HANDOFF_RETURNED_TO_POOL",
+      reason: `A reserva do handoff de ${lapsed.from} para ${lapsed.to} venceu em ${lapsed.expiresAt} sem claim; o item voltou ao pool do papel.`,
+      actor: input.actor,
+      itemId: id,
+      details: { from: lapsed.from, to: lapsed.to, expiresAt: lapsed.expiresAt },
+    });
+  }
   return rememberIdempotent(
     workspaceRoot,
     input,
