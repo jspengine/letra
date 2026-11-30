@@ -4,6 +4,7 @@ dist/
 .DS_Store
 .env
 .letra-link
+.letra-link.antigo
 .letra/specs/*/status.md
 .letra/backups/
 .letra/workflow.v*.json
