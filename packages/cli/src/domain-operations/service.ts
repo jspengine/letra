@@ -101,59 +101,18 @@ import {
 } from "../security/scoped-review.js";
 import { loadAgents } from "../agents/service.js";
 import { executorSupports } from "../agents/runtime-binding.js";
+import { isMcpActor, resolveClaimActor, resolveOperationActor } from "./operation-actor.js";
 
 /**
  * Transport that carried the operation, for audit entries. The concrete client
  * (e.g. "mcp:Visual Studio Code") stays in `details.by`.
  */
 function auditAdapter(actor: string | undefined): "mcp" | "cli" {
-  return actor?.startsWith("mcp:") ? "mcp" : "cli";
+  return isMcpActor(actor) ? "mcp" : "cli";
 }
 
-/**
- * Resolves actor from MCP format (e.g., "mcp:opencode") to role ID (e.g., "implementer")
- * using the runtimeBindings from agents.json.
- */
-function resolveMcpActor(
-  workspaceRoot: string,
-  actor: string,
-  stageId: string,
-  executorId?: string,
-): string {
-  // Only resolve MCP actors
-  if (!actor.startsWith("mcp:")) return actor;
-
-  // Extract executor name from "mcp:opencode" -> "opencode"
-  const executorName = actor.slice(4);
-  if (!executorName) return actor;
-
-  try {
-    const registry = loadAgents(workspaceRoot);
-    const runtimeBindings = registry.runtimeBindings ?? [];
-
-    // Find binding that matches executorId and stageId
-    const executorCandidates = [
-      ...new Set(
-        [executorName, executorId].filter((value): value is string =>
-          Boolean(value),
-        ),
-      ),
-    ];
-    for (const candidate of executorCandidates) {
-      const bindings = runtimeBindings.filter(
-        (binding) =>
-          binding.executorId === candidate &&
-          binding.stageIds.includes(stageId),
-      );
-      const roles = [...new Set(bindings.map((binding) => binding.roleId))];
-      if (roles.length === 1) return roles[0]!;
-    }
-  } catch {
-    // If we can't load the registry, return the original actor
-  }
-
-  return actor;
-}
+// An `mcp:<client>` actor becomes a role in one place only: operation-actor.ts
+// (ITEM-90). The claim and every later operation use it.
 
 function resolveDestinationRuntimeBinding(
   workspaceRoot: string,
@@ -960,10 +919,10 @@ async function linkItemSpecOperationLocked(
     before.item?.id !== input.itemId
   )
     return activeRunRequired(workspaceRoot, before, "Vincular spec por agente exige a Run ativa do item e do executor.", input, subject);
-  const resolvedActor = resolveMcpActor(
+  const resolvedActor = resolveOperationActor(
     workspaceRoot,
     input.actor ?? "",
-    before.item!.stage,
+    before.item,
     input.executorId,
   );
   const expires = before.item?.claimExpiresAt
@@ -1358,10 +1317,11 @@ export async function submitEvidenceOperation(
   const item = loadWorkflow(workspaceRoot)?.items.find(
     (candidate) => candidate.id === input.itemId,
   );
-  const resolvedEvidenceActor = resolveMcpActor(
+  const resolvedEvidenceActor = resolveOperationActor(
     workspaceRoot,
     (input.actor ?? "").trim(),
-    item?.stage ?? "",
+    item,
+    input.executorId,
   );
   const evidenceExpired =
     !item?.claimExpiresAt ||
@@ -2191,19 +2151,13 @@ async function claimOperationLocked(
   const stageRoles =
     stage?.roles ??
     workflowRoles.filter((role) => stage?.agents.includes(role.id));
-  const mcpRoleCandidates = stageRoles.filter((role) =>
-    role.capabilities.includes(input.capability),
-  );
-  const actorForClaim = requestedActor.startsWith("mcp:")
-    ? item.handoff &&
-      [...workflowRoles, ...stageRoles].some(
-        (role) => role.id === item.handoff?.to,
-      )
-      ? item.handoff.to
-      : mcpRoleCandidates.length === 1
-        ? mcpRoleCandidates[0]!.id
-        : requestedActor
-    : requestedActor;
+  const actorForClaim = resolveClaimActor({
+    requestedActor,
+    handoffTo: item.handoff?.to,
+    workflowRoles,
+    stageRoles,
+    capability: input.capability,
+  });
   const handoffExpiresAt = item.handoff?.expiresAt
     ? Date.parse(item.handoff.expiresAt)
     : Number.NaN;
@@ -2268,7 +2222,7 @@ async function claimOperationLocked(
     );
   }
   const isCurrentHandoffRecipient = activeHandoffForActor;
-  const claimIdentityId = requestedActor.startsWith("mcp:")
+  const claimIdentityId = isMcpActor(requestedActor)
     ? requestedActor
     : actorForClaim;
   if (isCurrentHandoffRecipient && item.handoff) {
@@ -2714,10 +2668,11 @@ export async function recordExecutionEvent(
       input,
       subject,
     );
-  const resolvedEventActor = resolveMcpActor(
+  const resolvedEventActor = resolveOperationActor(
     workspaceRoot,
     (input.actor ?? "").trim(),
-    item.stage,
+    item,
+    input.executorId,
   );
   const expired =
     !item.claimExpiresAt || Date.now() >= Date.parse(item.claimExpiresAt);
@@ -3088,10 +3043,11 @@ export async function runSecurityReviewOperation(
       input,
       subject,
     );
-  const resolvedSecurityActor = resolveMcpActor(
+  const resolvedSecurityActor = resolveOperationActor(
     workspaceRoot,
     (input.actor ?? "").trim(),
-    item.stage,
+    item,
+    input.executorId,
   );
   const activeFlowForSecurity = resolveActiveFlow(workspaceRoot).flow;
   const securityOperation = activeFlowForSecurity?.operations.security_review;
@@ -3308,7 +3264,7 @@ export function completeAcOperation(
     ? Date.parse(currentItem.claimExpiresAt)
     : Number.NaN;
   const resolvedActor = currentItem
-    ? resolveMcpActor(workspaceRoot, input.actor, currentItem.stage, executorId)
+    ? resolveOperationActor(workspaceRoot, input.actor, currentItem, executorId)
     : input.actor;
   if (
     !currentItem ||
@@ -3497,10 +3453,10 @@ export async function requestTransitionOperation(
     (s) => s.id === before.item?.stage,
   );
   if (sourceStageDefForRework?.rework?.target === input.targetStageId) {
-    const resolvedActorForRework = resolveMcpActor(
+    const resolvedActorForRework = resolveOperationActor(
       workspaceRoot,
       input.actor.trim(),
-      before.item?.stage ?? "",
+      before.item,
     );
     const isAllowedForRework =
       !sourceStageDefForRework.rework.allowed_actors?.length ||
@@ -3531,10 +3487,10 @@ export async function requestTransitionOperation(
   const item = workflow?.items.find(
     (candidate) => candidate.id === input.itemId,
   );
-  const resolvedActor = resolveMcpActor(
+  const resolvedActor = resolveOperationActor(
     workspaceRoot,
     (input.actor ?? "").trim(),
-    item?.stage ?? "",
+    item,
   );
   const activeFlow = item
     ? resolveActiveFlow(workspaceRoot, {
@@ -3853,10 +3809,10 @@ export function requestPassageOperation(
   const item = workflow?.items.find(
     (candidate) => candidate.id === input.itemId,
   );
-  const resolvedActor = resolveMcpActor(
+  const resolvedActor = resolveOperationActor(
     workspaceRoot,
     (input.actor ?? "").trim(),
-    item?.stage ?? "",
+    item,
     input.executorId,
   );
   const activeFlow = item
@@ -4783,10 +4739,10 @@ export async function releaseClaimOperation(
       input,
       subject,
     );
-  const resolvedReleaseActor = resolveMcpActor(
+  const resolvedReleaseActor = resolveOperationActor(
     workspaceRoot,
     (input.actor ?? "").trim(),
-    item.stage,
+    item,
   );
   if (item.claimedBy && item.claimedBy !== resolvedReleaseActor)
     return rejected(
@@ -5244,10 +5200,10 @@ export async function requestReworkOperation(
       subject,
     );
   }
-  const resolvedReworkActor = resolveMcpActor(
+  const resolvedReworkActor = resolveOperationActor(
     workspaceRoot,
     (input.actor ?? "").trim(),
-    item.stage,
+    item,
   );
   const isAllowedActor =
     !sourceStageDef.rework.allowed_actors?.length ||
