@@ -9,6 +9,7 @@ import type {
 	GovernanceReference,
 	ResolvedFlowDefinition,
 	ResolvedFlowStage,
+	RunEntity,
 } from "@letra/types";
 import { loadWorkflow, type Item, type Workflow } from "../commands/flow-init.js";
 import { resolveActiveFlow, resolveActiveFlowFor } from "../flow-definition/resolve.js";
@@ -18,6 +19,12 @@ import { isRunActiveForDirection, readExecutionRuns } from "../execution-runs/st
 import { itemsInFinalStage } from "../execution-runs/final-stage.js";
 import { createWorkspaceBoundary } from "../security/workspace-boundary.js";
 import { withWorkspaceTransactionLockSync } from "../domain-operations/workspace-transaction.js";
+
+/** Only a `queued` Run can outlive its item as an active one, so the definitions are read only when there is one. */
+function finishedItemsWithQueuedRuns(root: string, runs: RunEntity[]): ReadonlySet<string> {
+	if (!runs.some((run) => run.status === "queued")) return new Set();
+	return itemsInFinalStage(root, loadWorkflow(root));
+}
 
 export interface ResolveDirectionOptions {
 	runId?: string;
@@ -515,7 +522,7 @@ export function resolveAgentDirection(
 
 /** Resolve a read direction from durable Runs without selecting an arbitrary item. */
 function resolveDirectionUnderLock(root: string, options: ResolveDirectionOptions = {}): AgentDirectionSnapshot {
-	const finishedItemIds = itemsInFinalStage(root, loadWorkflow(root));
+	const finishedItemIds = finishedItemsWithQueuedRuns(root, readExecutionRuns(root).runs);
 	const runs = readExecutionRuns(root).runs.filter((run) => {
 		if (!isRunActiveForDirection(run, Date.now(), finishedItemIds)) return false;
 		return !options.executorId || run.binding.executorId === options.executorId;
@@ -597,7 +604,7 @@ export interface OperationDirectionTarget {
 export function resolveOperationDirection(root: string, target: OperationDirectionTarget = {}): AgentDirectionSnapshot {
 	return withWorkspaceTransactionLockSync(root, () => {
 		const runs = readExecutionRuns(root).runs;
-		const finishedItemIds = itemsInFinalStage(root, loadWorkflow(root));
+		const finishedItemIds = finishedItemsWithQueuedRuns(root, runs);
 		if (target.runId) {
 			const run = runs.find((candidate) => candidate.id === target.runId);
 			if (run && isRunActiveForDirection(run, Date.now(), finishedItemIds)) {
