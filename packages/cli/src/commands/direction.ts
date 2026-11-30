@@ -57,8 +57,13 @@ export function directionText(
 	const lean = leanDirection(direction, root);
 	const pending = direction.pendingAC;
 	const description = pending?.description ?? "";
+	// The selection command resolves an ambiguity, so it comes first; then the
+	// direction's principal command (ITEM-45), which carries the executor,
+	// capability and revision; the first command of the stage only as a last
+	// resort, because for an unclaimed item it is a `letra ac done` that is refused.
 	const nextCommand =
 		lean.assignment?.nextCommand ??
+		direction.nextCommand ??
 		direction.commands[0]?.command ??
 		(direction.scope === "workspace" ? "letra direction --item <ITEM-ID> --json" : "none");
 	const lines = [
