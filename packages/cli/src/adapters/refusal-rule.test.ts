@@ -49,7 +49,16 @@ describe("AC2 — every generator carries the rule", () => {
 		// Config artifacts (.codex/config.toml, editor mcp.json) carry no instructions.
 		const instructions = files.filter((file) => ADAPTER_ARTIFACTS[file.artifactId as keyof typeof ADAPTER_ARTIFACTS]?.kind !== "config");
 		expect(instructions.length).toBeGreaterThanOrEqual(tools.length);
-		for (const file of instructions) expectRefusalRule(file.content, file.path);
+		const agentsMd = files.find((file) => file.artifactId === "agents-md-shared");
+			for (const file of instructions) {
+				// ITEM-27: CLAUDE.md only imports AGENTS.md, which carries the rule.
+				if (file.artifactId === "claude-instructions") {
+					expect(file.content, file.path).toContain("@AGENTS.md");
+					expect(agentsMd, "AGENTS.md is rendered with CLAUDE.md").toBeDefined();
+					continue;
+				}
+				expectRefusalRule(file.content, file.path);
+			}
 	});
 
 	it("the Codex skill", () => {

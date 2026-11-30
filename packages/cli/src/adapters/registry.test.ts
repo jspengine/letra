@@ -34,14 +34,16 @@ describe("adapter registry", () => {
 		});
 	});
 
-	it("registers AGENTS.md as a shared artifact consumed by Codex and OpenCode", () => {
+	it("registers AGENTS.md as a shared artifact consumed by Codex, OpenCode and Claude Code", () => {
 		expect(ADAPTER_ARTIFACTS["agents-md-shared"]).toMatchObject({
 			path: "AGENTS.md",
-			consumers: ["opencode", "codex"],
+			consumers: ["opencode", "codex", "claude-code"],
 			ownership: "letra-owned",
 		});
 		expect(ADAPTER_REGISTRY.opencode.artifactIds).toContain("agents-md-shared");
 		expect(ADAPTER_REGISTRY.codex.artifactIds).toContain("agents-md-shared");
+		// ITEM-27: CLAUDE.md imports it, and Claude Code gets its MCP config.
+		expect(ADAPTER_REGISTRY["claude-code"].artifactIds).toEqual(["claude-instructions", "agents-md-shared", "claude-mcp-config"]);
 	});
 
 	it("keeps legacy instruction targets and exposes Codex without rendering config artifacts as markdown", () => {

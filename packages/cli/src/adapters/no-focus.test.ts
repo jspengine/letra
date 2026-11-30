@@ -47,7 +47,11 @@ describe("AC6 — generated instructions do not mention focus", () => {
 		const files = renderAdapterFiles(root, tools, { source: "init", quiet: true });
 		const instructions = files.filter((file) => ADAPTER_ARTIFACTS[file.artifactId as keyof typeof ADAPTER_ARTIFACTS]?.kind !== "config");
 		expect(instructions.length).toBeGreaterThan(0);
-		for (const file of instructions) expect(file.content, file.path).toContain("letra direction");
+		for (const file of instructions) {
+			// ITEM-27: CLAUDE.md imports AGENTS.md, which points to the direction.
+			if (file.artifactId === "claude-instructions") expect(file.content, file.path).toContain("@AGENTS.md");
+			else expect(file.content, file.path).toContain("letra direction");
+		}
 	});
 
 	it("the Codex skill", () => {

@@ -99,11 +99,16 @@ describe("workspace smart setup", () => {
 
 		expect(plan.operations).toEqual(
 			expect.arrayContaining([
-				// Generated adapters are the stable live-direction bootstrap
-				// (f62e36d90), so the update adds it instead of "Letra Context".
+				// Generated adapters are the stable live-direction bootstrap (f62e36d90).
+				// ITEM-27: CLAUDE.md now imports AGENTS.md, which carries the bootstrap.
 				expect.objectContaining({
 					kind: "update",
 					path: expect.stringContaining("CLAUDE.md"),
+					diff: expect.stringContaining("+ @AGENTS.md"),
+				}),
+				expect.objectContaining({
+					kind: "create",
+					path: expect.stringContaining("AGENTS.md"),
 					diff: expect.stringContaining("+ # Letra Agent Bootstrap"),
 				}),
 				expect.objectContaining({

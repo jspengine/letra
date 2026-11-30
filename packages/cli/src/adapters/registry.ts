@@ -40,6 +40,14 @@ export const ADAPTER_ARTIFACTS = {
 		consumers: ["claude-code"],
 		ownership: "letra-owned",
 	},
+	"claude-mcp-config": {
+		id: "claude-mcp-config",
+		path: ".mcp.json",
+		format: "json",
+		kind: "config",
+		consumers: ["claude-code"],
+		ownership: "managed-section",
+	},
 	"windsurf-rules": {
 		id: "windsurf-rules",
 		path: ".windsurfrules",
@@ -69,7 +77,7 @@ export const ADAPTER_ARTIFACTS = {
 		path: "AGENTS.md",
 		format: "text",
 		kind: "instructions",
-		consumers: ["opencode", "codex"],
+		consumers: ["opencode", "codex", "claude-code"],
 		ownership: "letra-owned",
 	},
 	"codex-project-config": {
@@ -133,6 +141,7 @@ export const ADAPTER_ARTIFACTS = {
 
 /** Artefatos JSON de MCP e o dialeto (chave raiz) que cada editor espera. */
 export const MCP_JSON_CONFIG_ARTIFACTS = {
+	"claude-mcp-config": "mcpServers",
 	"vscode-mcp-config": "servers",
 	"cursor-mcp-config": "mcpServers",
 	"kiro-mcp-config": "mcpServers",
@@ -168,8 +177,8 @@ export const ADAPTER_REGISTRY = {
 	"claude-code": {
 		id: "claude-code",
 		displayName: "Claude Code",
-		capabilities: staticCapabilities,
-		artifactIds: ["claude-instructions"],
+		capabilities: mcpCapabilities,
+		artifactIds: ["claude-instructions", "agents-md-shared", "claude-mcp-config"],
 		detectionPaths: ["CLAUDE.md"],
 		fallbackTransport: "cli-json",
 	},
@@ -296,11 +305,9 @@ export function instructionArtifactsForAdapters(
 			const selectedConsumers = artifact.consumers.filter((consumer) =>
 				selected.has(consumer),
 			);
-			const displayName =
-				artifact.id === "agents-md-shared"
-					? "OpenCode + Codex"
-					: ADAPTER_REGISTRY[selectedConsumers[0] as keyof typeof ADAPTER_REGISTRY]
-							.displayName;
+			const displayName = selectedConsumers
+				.map((consumer) => ADAPTER_REGISTRY[consumer as keyof typeof ADAPTER_REGISTRY].displayName)
+				.join(" + ");
 			return {
 				id: artifact.id,
 				path: artifact.path,

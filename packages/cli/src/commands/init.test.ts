@@ -45,8 +45,10 @@ describe("init command", () => {
 	it("should generate Claude Code adapter", async () => {
 		await init(tmpDir, { local: true });
 		expect(existsSync(join(tmpDir, "CLAUDE.md"))).toBe(true);
-
-		expectBootstrap(readFileSync(join(tmpDir, "CLAUDE.md"), "utf-8"));
+		// ITEM-27: CLAUDE.md imports AGENTS.md, which carries the bootstrap; Claude Code also gets its MCP config.
+		expect(readFileSync(join(tmpDir, "CLAUDE.md"), "utf-8")).toContain("@AGENTS.md");
+		expectBootstrap(readFileSync(join(tmpDir, "AGENTS.md"), "utf-8"));
+		expect(existsSync(join(tmpDir, ".mcp.json"))).toBe(true);
 	});
 
 	it("should generate Windsurf adapter", async () => {
