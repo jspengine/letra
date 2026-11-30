@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { ResolvedFlowRole } from "@letra/types";
 import { leanDirection, staticContent, staticKeyOf } from "../agent-direction/lean.js";
 import { answerSince, INVALID_SINCE, invalidSinceMessage, isRevision } from "../agent-direction/since.js";
+import { mcpServerInstructions } from "../adapters/agent-instructions.js";
 import { directionScope } from "../commands/direction.js";
 import { resolveDirection } from "../agent-direction/service.js";
 import { loadWorkflow } from "../commands/flow-init.js";
@@ -222,10 +223,11 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		return actor;
 	};
 	const auditedReads = new Set<string>();
-	const server = new McpServer({
-		name: "letra",
-		version: options.version ?? "0.0.0-dev",
-	});
+	const server = new McpServer(
+		{ name: "letra", version: options.version ?? "0.0.0-dev" },
+		// ITEM-27: the orientation reaches an agent that read no file at all.
+		{ instructions: mcpServerInstructions() },
+	);
 	// Filtra a superfície exposta pelo perfil sem tocar em cada registro abaixo:
 	// tools fora do perfil simplesmente não são registradas (nem listadas).
 	const registerToolUnfiltered = server.registerTool.bind(server) as (...args: unknown[]) => unknown;

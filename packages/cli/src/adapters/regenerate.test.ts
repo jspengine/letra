@@ -51,7 +51,7 @@ describe("adapter regeneration (ITEM-19/27)", () => {
 
 		const result = regenerateLocationAdapters(location, { tools: ["claude-code"] });
 
-		expect(result.files).toEqual([expect.objectContaining({ artifactId: "claude-instructions", action: "conflict" })]);
+		expect(result.files).toContainEqual(expect.objectContaining({ artifactId: "claude-instructions", action: "conflict" }));
 		expect(readFileSync(join(location, "CLAUDE.md"), "utf8")).toBe("# Team rules\n\nWritten by people.\n");
 	});
 
@@ -61,9 +61,18 @@ describe("adapter regeneration (ITEM-19/27)", () => {
 
 		const location = tempDir("letra-regen-tools-");
 		const result = regenerateLocationAdapters(location, { tools: ["claude-code"] });
-		expect(result.files).toEqual([expect.objectContaining({ artifactId: "claude-instructions", action: "create" })]);
-		expectBootstrap(readFileSync(join(location, "CLAUDE.md"), "utf8"));
-		expect(regenerateLocationAdapters(location, { tools: ["claude-code"] }).files[0]?.action).toBe("unchanged");
+		// ITEM-27: CLAUDE.md imports AGENTS.md, and Claude Code also gets its MCP config.
+		expect(result.files.map((file) => [file.artifactId, file.action]).sort()).toEqual(
+			[
+				["agents-md-shared", "create"],
+				["claude-instructions", "create"],
+				["claude-mcp-config", "create"],
+			].sort(),
+		);
+		expect(readFileSync(join(location, "CLAUDE.md"), "utf8")).toContain("@AGENTS.md");
+		expectBootstrap(readFileSync(join(location, "AGENTS.md"), "utf8"));
+		expect(JSON.parse(readFileSync(join(location, ".mcp.json"), "utf8")).mcpServers.letra).toMatchObject({ command: "letra", args: ["mcp", "serve", "--stdio"] });
+		expect(regenerateLocationAdapters(location, { tools: ["claude-code"] }).files.every((file) => file.action === "unchanged")).toBe(true);
 	});
 
 	it("AC3: linking a project to a workspace regenerates its instruction files", () => {

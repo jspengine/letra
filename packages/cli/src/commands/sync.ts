@@ -41,6 +41,23 @@ export function regenerateWorkspaceAdapters(
 			else if (file.action !== "unchanged") filesUpdated.push(file.path);
 		}
 	}
+	// ITEM-27: a session opened in the data dir itself gets the same orientation
+	// (CLAUDE.md importing AGENTS.md). Instructions only: the MCP config belongs
+	// to the project locations, and the user's own registration stays untouched.
+	const dataDir = resolution.workspaceDir;
+	const covered = new Set(locations.map((location) => resolve(location.path).toLowerCase()));
+	if (existsSync(dataDir) && !covered.has(resolve(dataDir).toLowerCase())) {
+		const result = regenerateLocationAdapters(dataDir, {
+			tools: ["claude-code"],
+			contentRoot: dataDir,
+			dryRun: options.dryRun,
+			onlyInstructions: true,
+		});
+		for (const file of result.files) {
+			if (file.action === "conflict") conflicts.push(file.path);
+			else if (file.action !== "unchanged") filesUpdated.push(file.path);
+		}
+	}
 	return { ok: true, filesUpdated, conflicts };
 }
 

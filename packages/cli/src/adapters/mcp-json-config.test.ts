@@ -84,10 +84,13 @@ describe("renderAdapterFiles MCP configs", () => {
 		expect(JSON.parse(files.find((file) => file.path === ".vscode/mcp.json")!.content).servers.letra.type).toBe("stdio");
 	});
 
-	it("does not emit MCP configs for adapters that were not selected", () => {
+	it("emits only the MCP config of the selected adapters", () => {
 		const root = workspace();
-		const paths = renderAdapterFiles(root, ["claude-code"], { source: "sync", quiet: true }).map((file) => file.path);
-		expect(paths.some((path) => path.endsWith("mcp.json"))).toBe(false);
+		const claude = renderAdapterFiles(root, ["claude-code"], { source: "sync", quiet: true }).map((file) => file.path);
+		expect(claude).toContain(".mcp.json");
+		for (const other of [".vscode/mcp.json", ".cursor/mcp.json", ".kiro/settings/mcp.json"]) expect(claude).not.toContain(other);
+		const opencode = renderAdapterFiles(root, ["opencode"], { source: "sync", quiet: true }).map((file) => file.path);
+		expect(opencode.some((path) => path.endsWith("mcp.json"))).toBe(false);
 	});
 
 	it("skips a user-owned MCP config without blocking the instruction files", () => {

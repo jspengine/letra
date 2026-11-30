@@ -56,7 +56,7 @@ export function detectGeneratedArtifacts(locationPath: string): string[] {
 
 export function regenerateLocationAdapters(
 	locationPath: string,
-	options: { tools?: string[]; contentRoot?: string; dryRun?: boolean; source?: AdapterSource } = {},
+	options: { tools?: string[]; contentRoot?: string; dryRun?: boolean; source?: AdapterSource; onlyInstructions?: boolean } = {},
 ): LocationRegeneration {
 	const configured = (options.tools ?? []).filter((tool) => tool in ADAPTER_REGISTRY);
 	const detected = new Set(detectGeneratedArtifacts(locationPath));
@@ -66,7 +66,8 @@ export function regenerateLocationAdapters(
 	// Render with the consumers of detected files too, so their content is the
 	// one their tools expect (e.g. AGENTS.md with the Codex live-context note).
 	const renderTools = new Set(configured);
-	for (const id of detected) {
+	// ITEM-27: the configured artifacts count too, so a shared file (AGENTS.md) renders the same on the first run as on every later one.
+	for (const id of new Set([...detected, ...configuredArtifacts])) {
 		for (const consumer of ADAPTER_ARTIFACTS[id as keyof typeof ADAPTER_ARTIFACTS].consumers) renderTools.add(consumer);
 	}
 	if (renderTools.size === 0) return { location: locationPath, files: [] };
@@ -74,7 +75,10 @@ export function regenerateLocationAdapters(
 		source: options.source ?? "sync",
 		quiet: true,
 		contentRoot: options.contentRoot,
-	}).filter((file) => configuredArtifacts.has(file.artifactId) || detected.has(file.artifactId));
+	})
+		.filter((file) => configuredArtifacts.has(file.artifactId) || detected.has(file.artifactId))
+		// ITEM-27: the data dir gets the instructions only; the MCP config belongs to the project locations.
+		.filter((file) => !options.onlyInstructions || ADAPTER_ARTIFACTS[file.artifactId as keyof typeof ADAPTER_ARTIFACTS].kind === "instructions");
 
 	const files: AdapterFileResult[] = [];
 	for (const file of rendered) {
