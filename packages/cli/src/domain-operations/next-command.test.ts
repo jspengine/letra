@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { resolveDirection } from "../agent-direction/service.js";
 import { createBenchFixture, FIXTURE_ITEM_ID } from "../bench/fixture.js";
+import { directionText, withDirectionScope } from "../commands/direction.js";
 import { surfacePayload } from "./compact-result.js";
 import {
 	claimTarget,
@@ -736,6 +737,62 @@ describe("AC7 — direction", () => {
 	it("an unclaimed item whose executor is unknown gets no command rather than a placeholder", () => {
 		const root = flowFixture({ stage: "design" });
 		expect(resolveDirection(root, { itemId: "ITEM-1" }).nextCommand).toBeUndefined();
+	});
+
+	// ITEM-46 wrote the text mode before the principal command existed, and it
+	// kept showing the first command of the stage, which for an unclaimed item is
+	// a `letra ac done` that is refused with CLAIM_REQUIRED.
+	it("the text mode shows the principal command of the direction, not the first command of the stage", () => {
+		const root = flowFixture({ stage: "code", preferredExecutor: "codex" });
+		const direction = withDirectionScope(
+			resolveDirection(root, { itemId: "ITEM-1" }),
+			"ITEM-1",
+		);
+		expect(direction.nextCommand).toBeDefined();
+		expect(
+			direction.commands[0]?.command,
+			"the stage's first command is a different, refusable one",
+		).not.toBe(direction.nextCommand);
+		const line = directionText(root, direction).find((entry) =>
+			entry.startsWith("Next command:"),
+		);
+		expect(line).toBe(`Next command: ${direction.nextCommand}`);
+	});
+
+	it("the text mode and the JSON agree on the next command, with or without a principal one", () => {
+		for (const preferredExecutor of ["codex", undefined]) {
+			const root = flowFixture({ stage: "code", preferredExecutor });
+			const direction = withDirectionScope(
+				resolveDirection(root, { itemId: "ITEM-1" }),
+				"ITEM-1",
+			);
+			const line = directionText(root, direction).find((entry) =>
+				entry.startsWith("Next command:"),
+			);
+			// Without a principal command the text keeps the first command of the stage, or "none".
+			expect(line).toBe(
+				`Next command: ${direction.nextCommand ?? direction.commands[0]?.command ?? "none"}`,
+			);
+		}
+	});
+
+	it("a selection keeps its own command, which is the one that resolves the ambiguity", () => {
+		const root = flowFixture({ stage: "code", preferredExecutor: "codex" });
+		const direction = withDirectionScope(
+			resolveDirection(root, { itemId: "ITEM-1" }),
+			"ITEM-1",
+		);
+		const withSelection = {
+			...direction,
+			assignment: {
+				status: "selection-required" as const,
+				candidateRunIds: ["run-a", "run-b"],
+			},
+		};
+		const line = directionText(root, withSelection).find((entry) =>
+			entry.startsWith("Next command:"),
+		);
+		expect(line).not.toBe(`Next command: ${direction.nextCommand}`);
 	});
 
 	it("the principal command of a direction runs: it is accepted", async () => {
