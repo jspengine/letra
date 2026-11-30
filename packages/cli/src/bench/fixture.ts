@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { signLocalOperation } from "../identity/signing.js";
+import { snapshotSha256 } from "../security/snapshot-store.js";
 import {
 	createWorkflowDefinition,
 	getWorkflowDraft,
@@ -59,14 +60,15 @@ export function syntheticBaseline(itemSeed: string): Record<string, unknown> {
 	};
 }
 
-function syntheticReview(itemSeed: string): Record<string, unknown> {
+function syntheticReview(itemSeed: string, baselineSha256: string): Record<string, unknown> {
 	return {
 		schemaVersion: "1",
 		reportFingerprint: sha(`${itemSeed}:report`),
 		decision: "clear",
 		reasonCode: "SECURITY_SCOPED_CLEAR",
 		generatedAt: FIXED_DATE,
-		context: { baseline: syntheticBaseline(itemSeed) },
+		// ITEM-88: the report carries the identity of its baseline, not a copy.
+		context: { baseline: { fingerprint: sha(`${itemSeed}:fingerprint`), capturedAt: FIXED_DATE, sha256: baselineSha256 } },
 		findings: [],
 	};
 }
@@ -139,15 +141,37 @@ export function createBenchFixture(): string {
 	]);
 	writeSpec(root, "bench-refusal", ["the refusal item has a pending criterion"]);
 
+	// ITEM-88: the snapshots live in `reports/security/`; the item keeps references.
+	mkdirSync(join(letra, "reports", "security"), { recursive: true });
 	const finished = Array.from({ length: FINISHED_ITEMS }, (_, index) => {
 		const id = `ITEM-${index + 3}`;
+		const baseline = syntheticBaseline(id);
+		const baselineText = JSON.stringify(baseline, null, 2);
+		const baselineSha256 = snapshotSha256(baselineText);
+		const review = syntheticReview(id, baselineSha256);
+		const reviewText = JSON.stringify(review, null, 2);
+		writeFileSync(join(letra, "reports", "security", `${id}.baseline.json`), baselineText);
+		writeFileSync(join(letra, "reports", "security", `${id}.json`), reviewText);
 		return {
 			id,
 			description: `Finished item ${index + 1} with a recorded security snapshot`,
 			stage: "done",
 			createdAt: FIXED_DATE,
-			securityBaseline: syntheticBaseline(id),
-			securityReview: syntheticReview(id),
+			securityBaselineRef: {
+				path: `reports/security/${id}.baseline.json`,
+				sha256: baselineSha256,
+				fingerprint: baseline.fingerprint,
+				capturedAt: FIXED_DATE,
+				complete: true,
+			},
+			securityReviewRef: {
+				path: `reports/security/${id}.json`,
+				sha256: snapshotSha256(reviewText),
+				reportFingerprint: review.reportFingerprint,
+				decision: "clear",
+				reasonCode: "SECURITY_SCOPED_CLEAR",
+				generatedAt: FIXED_DATE,
+			},
 		};
 	});
 

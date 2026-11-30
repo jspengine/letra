@@ -184,8 +184,11 @@ function measureWorkflow(
 	measures: Record<string, Measure>,
 ): ContextCostReport["detail"]["heaviestItemFields"] & { items?: number } {
 	const dataDir = getLetraDir(root);
-	measures["workflow.total"] = measureText(readFileSync(join(dataDir, "workflow.json"), "utf8"));
+	// Load first: a workspace written before ITEM-88 migrates its snapshots out
+	// of workflow.json on load, and the size measured is the file the next
+	// reader (the board, an operation) sees.
 	const workflow = loadWorkflow(root);
+	measures["workflow.total"] = measureText(readFileSync(join(dataDir, "workflow.json"), "utf8"));
 	measures["board.api_workflow"] = measureText(
 		JSON.stringify(workflow ?? { error: "No workflow found" }),
 	);

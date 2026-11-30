@@ -191,7 +191,7 @@ export interface FlowItem {
 	claimedBy?: string;
 	claimExecutorId?: string;
 	spec?: string;
-	securityBaseline?: unknown;
+	securityBaselineRef?: unknown;
 	[key: string]: unknown;
 }
 

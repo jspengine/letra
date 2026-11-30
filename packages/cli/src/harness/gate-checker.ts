@@ -7,8 +7,8 @@ import type { Gate, HarnessManifest } from "./types.js";
 import type { GateCheckType } from "./types.js";
 import { parseSimpleYaml } from "./parse.js";
 import { resolveHarnessRoot, DEFAULT_HARNESS_VERSION } from "./loader.js";
-import type { SecurityReviewReport } from "../security/scoped-review.js";
-import { securityReportPath, securityReportFingerprint, validateSecurityReviewReport } from "../security/scoped-review.js";
+import { securityReportFingerprint, validateSecurityReviewReport } from "../security/scoped-review.js";
+import { readItemReview } from "../security/snapshot-store.js";
 
 export interface GateResult {
 	allowed: boolean;
@@ -204,20 +204,32 @@ export class GateChecker {
 	}
 
 	private checkScopedSecurityGate(item: Item): GateResult {
-		const persistedReport = this.readSecurityReport(item.id);
-		const report = item.securityReview ?? persistedReport;
-		if (!report) {
+		// ITEM-88: the report is the file the item references, with its hash
+		// checked. No reference, a missing file or a different hash never clears.
+		const ref = item.securityReviewRef;
+		if (!ref) {
 			return {
 				allowed: false,
 				reasonCode: "SECURITY_REVIEW_REQUIRED",
 				reason: "A revisão de Security escopada deste item ainda não foi executada.",
 			};
 		}
-		if (persistedReport && item.securityReview && persistedReport.reportFingerprint !== item.securityReview.reportFingerprint) {
+		const loaded = readItemReview(this.root, item);
+		if (!loaded.ok) {
 			return {
 				allowed: false,
 				reasonCode: "SECURITY_REVIEW_REQUIRED",
-				reason: "O relatório incorporado no item diverge do relatório persistido; execute uma nova revisão.",
+				reason: loaded.failure === "hash-mismatch"
+					? "O relatório de Security persistido diverge da referência do item; execute uma nova revisão."
+					: "O relatório de Security referenciado pelo item está ausente ou ilegível; execute uma nova revisão.",
+			};
+		}
+		const report = loaded.value;
+		if (report.reportFingerprint !== ref.reportFingerprint) {
+			return {
+				allowed: false,
+				reasonCode: "SECURITY_REVIEW_REQUIRED",
+				reason: "O relatório de Security persistido diverge da referência do item; execute uma nova revisão.",
 			};
 		}
 		if (report.schemaVersion !== "1" || !report.context?.baseline?.capturedAt) {
@@ -258,17 +270,6 @@ export class GateChecker {
 			};
 		}
 		return { allowed: true, reasonCode: "SECURITY_SCOPED_CLEAR" };
-	}
-
-	private readSecurityReport(itemId: string): SecurityReviewReport | null {
-		const path = securityReportPath(this.root, itemId);
-		if (!existsSync(path)) return null;
-		try {
-			const report = JSON.parse(readFileSync(path, "utf8")) as SecurityReviewReport;
-			return report && typeof report === "object" ? report : null;
-		} catch {
-			return null;
-		}
 	}
 
 	private checkExternalGate(gate: Gate): GateResult {

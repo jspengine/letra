@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import type { Item } from "../commands/flow-init.js";
 import type { Policy } from "../harness/types.js";
 import { getLetraDir, resolveWorkspaceRoot } from "../workspace/resolver.js";
+import { readItemBaseline, serializeSnapshot, snapshotSha256 } from "./snapshot-store.js";
 
 export type SecuritySeverity = "critical" | "high" | "moderate" | "low" | "info";
 
@@ -23,6 +24,16 @@ export interface SecurityBaseline {
 	fingerprint?: string;
 }
 
+/**
+ * What a report keeps of its baseline (ITEM-88): the identity of the snapshot,
+ * not a copy of it. The snapshot is the file `sha256` hashes.
+ */
+export interface SecurityBaselineSummary {
+	fingerprint: string;
+	capturedAt: string;
+	sha256: string;
+}
+
 export interface SecurityReviewContext {
 	itemId: string;
 	specId: string | null;
@@ -31,11 +42,14 @@ export interface SecurityReviewContext {
 	acceptanceCriteria: string[];
 	changedFiles: string[];
 	changedDependencies: string[];
-	baseline: SecurityBaseline;
+	baseline: SecurityBaselineSummary;
 	workspaceFingerprint?: string;
 	scopeFingerprint?: string;
 	dependencyPaths?: Record<string, string[]>;
 }
+
+/** Builders may hand over the whole baseline; the context keeps only its summary. */
+export type SecurityReviewContextInput = Omit<SecurityReviewContext, "baseline"> & { baseline: SecurityBaseline | SecurityBaselineSummary };
 
 export interface SecurityFindingInput {
 	id?: string;
@@ -402,17 +416,20 @@ export function changedWorkspaceDependencies(root: string, baseline: SecurityBas
 	return changed;
 }
 
-export function createSecurityContext(input: SecurityReviewContext): SecurityReviewContext {
+function summarizeBaseline(baseline: SecurityBaseline | SecurityBaselineSummary): SecurityBaselineSummary {
+	if ("files" in baseline) {
+		return { fingerprint: baseline.fingerprint ?? "", capturedAt: baseline.capturedAt, sha256: snapshotSha256(serializeSnapshot(baseline)) };
+	}
+	return { fingerprint: baseline.fingerprint, capturedAt: baseline.capturedAt, sha256: baseline.sha256 };
+}
+
+export function createSecurityContext(input: SecurityReviewContextInput): SecurityReviewContext {
 	return {
 		...input,
 		acceptanceCriteria: [...input.acceptanceCriteria],
 		changedFiles: [...new Set(input.changedFiles)].sort(),
 		changedDependencies: [...new Set(input.changedDependencies)].sort(),
-		baseline: {
-			...input.baseline,
-			files: { ...input.baseline.files },
-			dependencies: { ...input.baseline.dependencies },
-		},
+		baseline: summarizeBaseline(input.baseline),
 		workspaceFingerprint: input.workspaceFingerprint,
 		scopeFingerprint: input.scopeFingerprint,
 		dependencyPaths: input.dependencyPaths ? Object.fromEntries(Object.entries(input.dependencyPaths).map(([name, path]) => [name, [...path]])) : undefined,
@@ -512,8 +529,12 @@ export function resolveSecurityExecutionRoot(root: string): string {
 
 /** Validates that a persisted report still describes the current item scope. */
 export function validateSecurityReviewReport(root: string, item: Item, report: SecurityReviewReport): { ok: true } | { ok: false; reasonCode: "SECURITY_BASELINE_INVALID" | "SECURITY_REVIEW_REQUIRED" | "SECURITY_SCAN_FAILED"; reason: string } {
-	const baseline = item.securityBaseline;
-	if (!baseline || baseline.version !== "1" || baseline.fileSnapshotComplete !== true || baseline.dependencySnapshotComplete !== true || !baseline.fingerprint || baseline.fingerprint !== baselineFingerprint(baseline)) {
+	// The baseline is read through the item's reference with its hash checked: a
+	// missing, partial or altered file is an invalid baseline, never a clear one.
+	const loaded = readItemBaseline(root, item);
+	const baselineRef = item.securityBaselineRef;
+	const baseline = loaded.ok ? loaded.value : undefined;
+	if (!baseline || !baselineRef || baseline.version !== "1" || baseline.fileSnapshotComplete !== true || baseline.dependencySnapshotComplete !== true || !baseline.fingerprint || baseline.fingerprint !== baselineFingerprint(baseline) || baselineRef.fingerprint !== baseline.fingerprint) {
 		return { ok: false, reasonCode: "SECURITY_BASELINE_INVALID", reason: "O baseline pré-Code está ausente, parcial ou foi alterado." };
 	}
 	if (report.schemaVersion !== "1" || !report.generatedAt || !report.expiresAt || Date.parse(report.expiresAt) <= Date.now()) {
@@ -523,7 +544,7 @@ export function validateSecurityReviewReport(root: string, item: Item, report: S
 		return { ok: false, reasonCode: "SECURITY_REVIEW_REQUIRED", reason: "O relatório de Security não pertence ao item ou à spec atuais." };
 	}
 	const executionRoot = report.context.executionRoot ? resolve(report.context.executionRoot) : resolveSecurityExecutionRoot(root);
-	if (report.context.baseline?.fingerprint !== baseline.fingerprint || report.workspaceFingerprint !== workspaceFingerprint(executionRoot)) {
+	if (report.context.baseline?.fingerprint !== baseline.fingerprint || report.context.baseline?.sha256 !== baselineRef.sha256 || report.workspaceFingerprint !== workspaceFingerprint(executionRoot)) {
 		return { ok: false, reasonCode: "SECURITY_REVIEW_REQUIRED", reason: "O relatório de Security não pertence ao workspace ou baseline atuais." };
 	}
 	// A report created by the real scanner records its execution root. If Git
@@ -574,14 +595,15 @@ export function classifySecurityFinding(finding: SecurityFindingInput, context: 
 }
 
 export function evaluateSecurityReview(
-	context: SecurityReviewContext,
+	context: SecurityReviewContextInput,
 	inputs: SecurityFindingInput[],
 	policy: SecurityPolicy | Pick<Policy["security"], "blockOnCritical" | "blockOnHigh"> = { blockOnCritical: true, blockOnHigh: true },
 	now = new Date().toISOString(),
 	scanErrors: string[] = [],
 	scannerEvidence: SecurityScannerEvidence[] = [],
 ): SecurityReviewReport {
-	const findings = inputs.map((finding) => classifySecurityFinding(finding, context));
+	const reportContext = createSecurityContext(context);
+	const findings = inputs.map((finding) => classifySecurityFinding(finding, reportContext));
 	const blockingFindings = findings.filter((finding) =>
 		finding.introduced && finding.relatedToSpec && finding.reachable === true &&
 		((finding.severity === "critical" && policy.blockOnCritical) || (finding.severity === "high" && policy.blockOnHigh)),
@@ -591,7 +613,7 @@ export function evaluateSecurityReview(
 	const report = {
 		schemaVersion: "1",
 		generatedAt: now,
-		context: createSecurityContext(context),
+		context: reportContext,
 		findings,
 		globalFindings,
 		blockingFindings,
@@ -698,10 +720,11 @@ function readSpecAcceptanceCriteria(root: string, item: Item): string[] {
 
 export function runScopedSecurityReview(root: string, item: Item, policy: SecurityPolicy): SecurityReviewReport {
 	const executionRoot = resolveSecurityExecutionRoot(root);
-	const baseline = item.securityBaseline;
-	const invalidBaseline = !baseline?.capturedAt || baseline.version !== "1" || baseline.fileSnapshotComplete !== true || baseline.dependencySnapshotComplete !== true || !baseline.fingerprint || baseline.fingerprint !== baselineFingerprint(baseline);
-	if (invalidBaseline) {
-		const fallbackBaseline: SecurityBaseline = baseline ?? { version: "1", capturedAt: "", gitRevision: null, packageLockSha256: null, files: {}, dependencies: {}, fileSnapshotComplete: false, dependencySnapshotComplete: false, fingerprint: "" };
+	const loadedBaseline = readItemBaseline(root, item);
+	const baseline = loadedBaseline.ok ? loadedBaseline.value : undefined;
+	const invalidBaseline = !baseline?.capturedAt || baseline.version !== "1" || baseline.fileSnapshotComplete !== true || baseline.dependencySnapshotComplete !== true || !baseline.fingerprint || baseline.fingerprint !== baselineFingerprint(baseline) || item.securityBaselineRef?.fingerprint !== baseline.fingerprint;
+	if (invalidBaseline || !baseline) {
+		const fallbackBaseline: SecurityBaselineSummary = baseline ? summarizeBaseline(baseline) : { fingerprint: "", capturedAt: "", sha256: "" };
 		const context = createSecurityContext({ itemId: item.id, specId: item.spec ?? null, acceptanceCriteria: readSpecAcceptanceCriteria(executionRoot, item), changedFiles: [], changedDependencies: [], baseline: fallbackBaseline, workspaceFingerprint: workspaceFingerprint(executionRoot), scopeFingerprint: "" });
 		const invalidReport = { schemaVersion: "1" as const, generatedAt: new Date().toISOString(), context, findings: [], globalFindings: [], blockingFindings: [], decision: "needs-review" as const, reasonCode: "SECURITY_BASELINE_INVALID" as const, scanErrors: ["Baseline pré-Code ausente, parcial ou inválido."], expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(), workspaceFingerprint: workspaceFingerprint(executionRoot), scopeFingerprint: "", scannerEvidence: [] } satisfies Omit<SecurityReviewReport, "reportFingerprint">;
 		return { ...invalidReport, reportFingerprint: securityReportFingerprint(invalidReport) };
@@ -716,7 +739,7 @@ export function runScopedSecurityReview(root: string, item: Item, policy: Securi
 		acceptanceCriteria: readSpecAcceptanceCriteria(executionRoot, item),
 		changedFiles: files,
 		changedDependencies,
-		baseline,
+		baseline: { fingerprint: baseline.fingerprint ?? "", capturedAt: baseline.capturedAt, sha256: item.securityBaselineRef?.sha256 ?? "" },
 		workspaceFingerprint: workspaceFingerprint(executionRoot),
 		dependencyPaths,
 	});
