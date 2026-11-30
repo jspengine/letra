@@ -8,20 +8,27 @@ import { refusalRuleSection } from "./refusal-rule.js";
 
 const L1_FILES = [".letra/constitution.md", ".letra/glossary.md", ".letra/constraints.md"] as const;
 
+function presentL1Files(snapshot: HarnessSnapshot): string[] {
+	const empty = snapshot.emptyReferences ?? [];
+	return L1_FILES.filter((path) => !empty.some((name) => path.endsWith(`/${name}.md`)));
+}
+
 function formatL1(snapshot: HarnessSnapshot, format: AdapterFormat): string {
+	const files = presentL1Files(snapshot);
 	if (format === "at") {
-		const lines = L1_FILES.map((path) => `@${path}`);
+		const lines = files.map((path) => `@${path}`);
 		return lines.join("\n");
 	}
 
-	const lines = [...L1_FILES.map((path) => `- ${path}`)];
+	const lines = [...files.map((path) => `- ${path}`)];
 	return lines.join("\n");
 }
 
 function formatMarkdownReferences(snapshot: HarnessSnapshot): string {
 	const links = snapshot.referenceLinks;
+	const empty = snapshot.emptyReferences ?? [];
 	const lines = [
-		`- [Constitution](${links.constitution})`,
+		...(empty.includes("constitution") ? [] : [`- [Constitution](${links.constitution})`]),
 		`- [Glossary](${links.glossary})`,
 		`- [Constraints](${links.constraints})`,
 	];
@@ -55,26 +62,31 @@ function formatProtocol(snapshot: HarnessSnapshot): string | null {
 		snapshot.totalACs > 0 ? `ACs: ${snapshot.pendingACs}/${snapshot.totalACs} pendentes` : "";
 
 	const lines: string[] = [
-		"PASSO OBRIGATÓRIO #1: Consulte `get_direction` ou execute `letra direction --json` — direção viva e revisão canônica",
-		"PASSO OBRIGATÓRIO #2: Execute `letra pulse --json` — resumo do board e alertas; use a direção viva para identificar tarefa atribuída",
-		"PASSO OBRIGATÓRIO #3: Leia .letra/context.md somente quando precisar de memória humana curada de produto/domínio",
+		"Consulte `get_direction` ou execute `letra direction --json` — direção viva e revisão canônica",
+		"Execute `letra pulse --json` — resumo do board e alertas; use a direção viva para identificar tarefa atribuída",
 	];
-
-	if (snapshot.specName) {
+	if (!(snapshot.emptyReferences ?? []).includes("context")) {
 		lines.push(
-			`PASSO OBRIGATÓRIO #4: Leia a seção relevante de specs/${snapshot.specName}/spec.md no diretório de dados do workspace — ACs do item`,
-		);
-	} else if (primaryItem?.spec) {
-		lines.push(
-			`PASSO OBRIGATÓRIO #4: Leia a seção relevante de specs/${primaryItem.spec}/spec.md no diretório de dados do workspace — ACs do item`,
-		);
-	} else {
-		lines.push(
-			"PASSO OBRIGATÓRIO #4: Sem item atribuído, aguarde atribuição ou selecione um item pela operação canônica antes de ler sua spec",
+			"Leia .letra/context.md somente quando precisar de memória humana curada de produto/domínio",
 		);
 	}
 
-	return lines.join("\n");
+	if (snapshot.specName) {
+		lines.push(
+			`Leia a seção relevante de specs/${snapshot.specName}/spec.md no diretório de dados do workspace — ACs do item`,
+		);
+	} else if (primaryItem?.spec) {
+		lines.push(
+			`Leia a seção relevante de specs/${primaryItem.spec}/spec.md no diretório de dados do workspace — ACs do item`,
+		);
+	} else {
+		lines.push(
+			"Sem item atribuído, aguarde atribuição ou selecione um item pela operação canônica antes de ler sua spec",
+		);
+	}
+
+	// Numbered here, so a reference left out (ITEM-97 AC5) never leaves a gap in the steps.
+	return lines.map((line, index) => `PASSO OBRIGATÓRIO #${index + 1}: ${line}`).join("\n");
 }
 
 // P3 — Alertas Ativos
@@ -285,9 +297,8 @@ function formatHarnessDirection(snapshot: HarnessSnapshot, format: AdapterFormat
 		if (metaParts.length > 0) lines.push(metaParts.join(" | "));
 		if (itemLabel) lines.push(`@item: ${itemLabel}`);
 		if (aggObjective) lines.push(`@objetivo: ${aggObjective}`);
-		if (resolvedCommands.length > 0) {
-			lines.push(`@comandos: ${resolvedCommands.map((c) => c.command).join(" | ")}`);
-		}
+		// ITEM-97 AC2: no recommended command is baked into a generated file; the direction returns `nextCommand`.
+		lines.push("@proximo-passo: get_direction (ou `letra direction`) devolve o próximo comando");
 		if (aggMustNotDo.length > 0) {
 			lines.push(`@proibições: ${aggMustNotDo.join(" | ")}`);
 		}
@@ -301,8 +312,6 @@ function formatHarnessDirection(snapshot: HarnessSnapshot, format: AdapterFormat
 		}
 		if (gateSub) {
 			if (gateSub.objective) lines.push(`@gate: ${gateSub.objective}`);
-			if (gateSub.commands.length > 0)
-				lines.push(`@gate-comandos: ${gateSub.commands.map((c) => c.command).join(" | ")}`);
 			if (gateSub.nextActions.length > 0)
 				lines.push(
 					`@gate-proximas: ${gateSub.nextActions
@@ -332,12 +341,8 @@ function formatHarnessDirection(snapshot: HarnessSnapshot, format: AdapterFormat
 
 	if (aggObjective) body.push(`**Objetivo**: ${aggObjective}`);
 
-	if (resolvedCommands.length > 0) {
-		body.push("**Comandos**:");
-		for (const c of resolvedCommands) {
-			body.push(`- \`${c.command}\` — ${c.label}`);
-		}
-	}
+	// ITEM-97 AC2: the direction is the only source of the next command.
+	body.push("**Próximo passo**: peça a direção (`get_direction` ou `letra direction`); ela devolve o `nextCommand`.");
 
 	if (aggMustNotDo.length > 0) {
 		body.push(`**Proibições**: ${aggMustNotDo.join(" ")}`);
@@ -354,11 +359,6 @@ function formatHarnessDirection(snapshot: HarnessSnapshot, format: AdapterFormat
 		body.push("");
 		body.push("**Gate**");
 		if (gateSub.objective) body.push(`_${gateSub.objective}_`);
-		if (gateSub.commands.length > 0) {
-			for (const c of gateSub.commands) {
-				body.push(`- \`${c.command}\` — ${c.label}`);
-			}
-		}
 		if (gateSub.nextActions.length > 0) {
 			gateSub.nextActions.slice(0, 2).forEach((a, i) => {
 				body.push(
@@ -489,10 +489,6 @@ export function formatAdapterContent(
 		sections.push(`## Fluxo de Execução\n\n${formatExecutionFlow()}`);
 	}
 
-	const handoffStr = formatHandoff(snapshot);
-	if (handoffStr) {
-		sections.push(`## Após completar uma ação\n\n${handoffStr}`);
-	}
 
 	sections.push(`## Comandos\n\n${formatCommands()}`);
 
@@ -522,22 +518,6 @@ function formatPhase(snapshot: HarnessSnapshot): string | null {
 		out += `\n  Verificações:\n    ${p.harness.checks.map((c) => `- ${c}`).join("\n    ")}`;
 	}
 	return out;
-}
-
-function formatHandoff(snapshot: HarnessSnapshot): string | null {
-	if (!snapshot.handoff || snapshot.handoff.disabled) return null;
-	const h = snapshot.handoff;
-	const lines: string[] = [];
-	for (const step of h.steps) {
-		lines.push(`- \`${step.command}\` — ${step.label}`);
-		if (step.recovery) {
-			lines.push(`  ❌ Se falhar: ${step.recovery}`);
-		}
-	}
-	if (h.nextStageName) {
-		lines.push("", "Após mover, verifique o novo estágio com `letra pulse`");
-	}
-	return lines.join("\n");
 }
 
 function formatRulesText(): string {

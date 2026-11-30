@@ -69,6 +69,8 @@ export interface HarnessSnapshot {
 		spec: string | null;
 		workflow: string;
 	};
+	/** ITEM-97 AC5: references that exist but have no content (title only); they are not offered as reading. */
+	emptyReferences?: Array<"constitution" | "context">;
 	pendingACs: number;
 	totalACs: number;
 	lastSession?: {

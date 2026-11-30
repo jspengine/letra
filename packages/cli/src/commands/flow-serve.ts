@@ -24,7 +24,6 @@ import {
 } from "../health-record.js";
 import { logEntry, queryLog, queryLogWithMeta } from "../session-log.js";
 import { pulse } from "./pulse.js";
-import { sitrep } from "./sitrep.js";
 import { resolveActiveFlowFor } from "../flow-definition/resolve.js";
 import { FlowServerEvents } from "../flow-serve/events.js";
 import { runDiagnosticsAndSyncHealth, type DiagnosticsOutput } from "../flow-serve/diagnostics.js";
@@ -266,7 +265,6 @@ export class FlowServer {
 				readAllowedContextFile,
 				contextFileExists,
 				getRecurringSystemActions,
-				sitrep,
 				pulse,
 				buildActivityContext: buildRequestedActivityContext,
 				broadcast: () => this.broadcast(),

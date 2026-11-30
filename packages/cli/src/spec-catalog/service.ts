@@ -9,6 +9,12 @@ import { isDoneStage } from "../flow-definition/stage-kinds.js";
 export const SPEC_CATALOG_SCHEMA_VERSION = "1" as const;
 export const SPEC_CATALOG_FILE = "spec-catalog.json" as const;
 export const SPEC_DISPOSITIONS_FILE = "spec-dispositions.json" as const;
+/**
+ * ITEM-97 AC4: both files are derived or secondary; they live under `derived/` so the
+ * root of the workspace holds only what an agent reads or writes. A file left at the
+ * root by an older version is still read, and removed on the next write.
+ */
+export const DERIVED_DIR = "derived" as const;
 
 export type SpecCatalogWorkflowStatus = "active" | "completed" | "unlinked" | "invalid";
 export type SpecDisposition = "active" | "consolidated" | "archived";
@@ -196,15 +202,32 @@ function itemStatus(workflow: Workflow | null, item: Item): "active" | "complete
 }
 
 function pathFor(root: string): string {
-	return join(getLetraDir(root), SPEC_CATALOG_FILE);
+	return join(getLetraDir(root), DERIVED_DIR, SPEC_CATALOG_FILE);
 }
 
 function dispositionsPathFor(root: string): string {
-	return join(getLetraDir(root), SPEC_DISPOSITIONS_FILE);
+	return join(getLetraDir(root), DERIVED_DIR, SPEC_DISPOSITIONS_FILE);
+}
+
+function legacyRootPath(root: string, file: string): string {
+	return join(getLetraDir(root), file);
+}
+
+/** The path to read: the new one, else the file an older version left at the root. */
+function readablePath(current: string, legacy: string): string {
+	return existsSync(current) || !existsSync(legacy) ? current : legacy;
+}
+
+function removeLegacy(root: string, file: string): void {
+	try {
+		unlinkSync(legacyRootPath(root, file));
+	} catch {
+		// nothing left at the root
+	}
 }
 
 function readDispositions(root: string): Record<string, SpecDispositionRecord> {
-	const path = dispositionsPathFor(root);
+	const path = readablePath(dispositionsPathFor(root), legacyRootPath(root, SPEC_DISPOSITIONS_FILE));
 	if (!existsSync(path)) return {};
 	try {
 		const parsed = JSON.parse(readFileSync(path, "utf8")) as { records?: SpecDispositionRecord[] };
@@ -279,6 +302,7 @@ function writeDispositions(root: string, records: Record<string, SpecDisposition
 	try {
 		writeFileSync(tmpPath, content, "utf8");
 		renameSync(tmpPath, path);
+		removeLegacy(root, SPEC_DISPOSITIONS_FILE);
 	} catch (err) {
 		try { unlinkSync(tmpPath); } catch { /* ignore cleanup error */ }
 		throw err;
@@ -352,7 +376,7 @@ export function buildSpecCatalog(root: string, workflow: Workflow | null, option
 			workflowPath: `workflow.json`,
 			specsPath: `specs/`,
 		},
-		dispositionsPath: SPEC_DISPOSITIONS_FILE,
+		dispositionsPath: `${DERIVED_DIR}/${SPEC_DISPOSITIONS_FILE}`,
 		specs,
 		items: items.map((item): SpecCatalogItemEntry => {
 			const itemSpec = item.spec;
@@ -407,11 +431,12 @@ export function writeSpecCatalog(root: string, workflow: Workflow | null): SpecC
 	catalog.generatedAt = new Date().toISOString();
 	// Write catalog AFTER dispositions so its mtime is always >=
 	writeFileSync(destination, `${JSON.stringify(catalog, null, 2)}\n`, "utf8");
+	removeLegacy(root, SPEC_CATALOG_FILE);
 	return catalog;
 }
 
 export function readSpecCatalog(root: string): SpecCatalog | null {
-	const path = pathFor(root);
+	const path = readablePath(pathFor(root), legacyRootPath(root, SPEC_CATALOG_FILE));
 	if (!existsSync(path)) return null;
 	try {
 		return JSON.parse(readFileSync(path, "utf8")) as SpecCatalog;

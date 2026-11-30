@@ -19,11 +19,12 @@ describe("resolved specs and catalog disposition", () => {
 		mkdirSync(join(specs, "archived-spec"), { recursive: true });
 		writeFileSync(join(specs, "active-spec", "spec.md"), "# Active");
 		writeFileSync(join(specs, "archived-spec", "spec.md"), "# Archived");
-		writeFileSync(join(root, ".letra", "spec-catalog.json"), JSON.stringify({
+		mkdirSync(join(root, ".letra", "derived"), { recursive: true });
+		writeFileSync(join(root, ".letra", "derived", "spec-catalog.json"), JSON.stringify({
 			schemaVersion: "1",
 			generatedAt: new Date().toISOString(),
 			source: { workflowPath: ".letra/workflow.json", specsPath: ".letra/specs/" },
-			dispositionsPath: ".letra/spec-dispositions.json",
+			dispositionsPath: ".letra/derived/spec-dispositions.json",
 			specs: [
 				{ id: "active-spec", path: ".letra/specs/active-spec/spec.md", status: "active", valid: true, itemIds: [], stages: [], lastUsedAt: null, lastUseSource: "unknown", dependencies: [], disposition: { specId: "active-spec", disposition: "active" } },
 				{ id: "archived-spec", path: ".letra/specs/archived-spec/spec.md", status: "unlinked", valid: true, itemIds: [], stages: [], lastUsedAt: null, lastUseSource: "unknown", dependencies: [], disposition: { specId: "archived-spec", disposition: "archived" } },

@@ -1,5 +1,4 @@
 import type { pulse } from "../../commands/pulse.js";
-import type { sitrep } from "../../commands/sitrep.js";
 import type { logEntry, queryLog, queryLogWithMeta } from "../../session-log.js";
 import { buildAuditResponse } from "../../operational-audit/normalizer.js";
 import type {
@@ -20,7 +19,6 @@ export interface ContextRouteDependencies {
 	readAllowedContextFile: typeof readAllowedContextFile;
 	contextFileExists: typeof contextFileExists;
 	getRecurringSystemActions: typeof getRecurringSystemActions;
-	sitrep: typeof sitrep;
 	pulse: typeof pulse;
 	buildActivityContext: typeof buildRequestedActivityContext;
 	broadcast: () => void;

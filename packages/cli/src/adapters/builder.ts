@@ -21,6 +21,7 @@ import { loadWorkflow } from "../commands/flow-init.js";
 import { getLetraDir } from "./../workspace/resolver.js";
 import { queryLog } from "../session-log.js";
 import { resolveAgentDirection } from "../agent-direction/service.js";
+import { hasSubstantiveContent } from "../workspace/substantive.js";
 
 function countACs(
 	stateDir: string,
@@ -121,6 +122,16 @@ function loadHarnessDirection(root: string, activeStageId: string): HarnessDirec
 }
 
 export function buildHarnessSnapshot(root: string, options: GenerateOptions): HarnessSnapshot {
+	const snapshot = buildSnapshotBase(root, options);
+	const stateDir = options.workspaceDir !== undefined ? (options.workspaceDir ?? root) : root;
+	const dotLetra = options.workspaceDir !== undefined ? stateDir : getLetraDir(stateDir);
+	const emptyReferences = (["constitution", "context"] as const).filter(
+		(name) => !hasSubstantiveContent(join(dotLetra, `${name}.md`)),
+	);
+	return emptyReferences.length > 0 ? { ...snapshot, emptyReferences } : snapshot;
+}
+
+function buildSnapshotBase(root: string, options: GenerateOptions): HarnessSnapshot {
 	const isWorkspace = options.workspaceDir !== undefined;
 	const stateDir = isWorkspace ? (options.workspaceDir ?? root) : root;
 	const dotLetra = isWorkspace ? stateDir : getLetraDir(stateDir);
@@ -249,11 +260,6 @@ export function buildHarnessSnapshot(root: string, options: GenerateOptions): Ha
 					command: "letra pulse",
 					label: "pulse",
 					recovery: "letra health — checar alertas ativos",
-				},
-				{
-					command: "letra sitrep",
-					label: "sitrep",
-					recovery: "corrija o erro e tente novamente",
 				},
 				{
 					command: `letra flow move ${primaryItemId} --to ${nextStage?.id || "proximo_estagio"}`,

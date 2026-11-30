@@ -1,13 +1,16 @@
-import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getLetraDir } from "./workspace/resolver.js";
 
 /**
  * ITEM-88: every `saveWorkflow` copies the whole workflow.json to `backups/`.
- * New copies rotate: only the last `DEFAULT_BACKUP_RETENTION` are kept. The
- * copies made before this rotation existed (`workflow-<timestamp>.json`) are
- * never removed automatically; `letra backups prune` removes them, on request,
- * and `--dry-run` shows what would go first.
+ * New copies rotate: only the last `DEFAULT_BACKUP_RETENTION` are kept.
+ *
+ * ITEM-97 AC6: the copies made before the rotation existed (`workflow-<timestamp>.json`)
+ * count in the same limit, so a workspace that already has hundreds of them converges
+ * to the newest N on the next save. Migration snapshots are never touched, and a copy
+ * the workspace still points to (see `isReferenced`) is never removed.
+ * `letra backups prune --dry-run` shows what would go.
  */
 
 export const DEFAULT_BACKUP_RETENTION = 20;
@@ -16,6 +19,40 @@ export const DEFAULT_BACKUP_RETENTION = 20;
 const ROTATING_BACKUP = /^workflow-.+\.rotating\.json$/;
 /** Copies made before the rotation existed. */
 const LEGACY_BACKUP = /^workflow-\d{4}-\d{2}-\d{2}T[\d-]+Z\.json$/;
+
+/** The sortable moment a copy was taken, from either naming scheme. */
+function momentOf(name: string): string {
+	return name.replace(/\.rotating\.json$/, ".json");
+}
+
+/**
+ * What the workspace says about its own backups: workflow.json, the legacy session log and
+ * the newest daily session-log files. Read once per rotation, and only when there is
+ * something to remove.
+ */
+function referenceCorpus(root: string): string {
+	const dir = getLetraDir(root);
+	const files = [join(dir, "workflow.json"), join(dir, "session-log.json")];
+	try {
+		const logDir = join(dir, "session-log");
+		const daily: string[] = [];
+		for (const year of existsSync(logDir) ? readdirSync(logDir) : [])
+			for (const month of readdirSync(join(logDir, year)))
+				for (const day of readdirSync(join(logDir, year, month))) daily.push(join(logDir, year, month, day));
+		files.push(...daily.sort().slice(-50));
+	} catch {
+		// no readable daily log: the other sources still count
+	}
+	let corpus = "";
+	for (const file of files) {
+		try {
+			if (existsSync(file)) corpus += `${readFileSync(file, "utf8")}\n`;
+		} catch {
+			// unreadable: treated as not referencing anything
+		}
+	}
+	return corpus;
+}
 
 function backupDir(root: string): string {
 	return join(getLetraDir(root), "backups");
@@ -44,16 +81,50 @@ export function writeRotatingBackup(root: string, contents: string): void {
 		contents,
 		"utf-8",
 	);
-	const rotating = readdirSync(dir)
-		.filter((name) => ROTATING_BACKUP.test(name))
-		.sort();
-	for (const name of rotating.slice(0, Math.max(0, rotating.length - backupRetention()))) {
+	const copies = readdirSync(dir)
+		.filter((name) => ROTATING_BACKUP.test(name) || LEGACY_BACKUP.test(name))
+		.sort((a, b) => momentOf(a).localeCompare(momentOf(b)));
+	const doomed = copies.slice(0, Math.max(0, copies.length - backupRetention()));
+	const corpus = doomed.length > 0 ? referenceCorpus(root) : "";
+	for (const name of doomed) {
+		if (corpus.includes(name)) continue;
 		try {
 			unlinkSync(join(dir, name));
 		} catch {
 			/* a copy that cannot be removed now is removed by the next rotation */
 		}
 	}
+	tidyWorkspaceRoot(root);
+}
+
+/** `workspace - Copia.json`, `workspace - Copy (2).json`: what an OS file manager leaves behind. */
+const STRAY_COPY = /^workspace - (c[oó]pia|copy)( \(\d+\))?\.json$/i;
+
+/**
+ * ITEM-97 AC6: no stray copies of workspace.json and no empty folders at the root of the
+ * workspace data dir. Everything Letra needs there it creates again when it writes.
+ */
+export function tidyWorkspaceRoot(root: string): { removedFiles: string[]; removedDirs: string[] } {
+	const dir = getLetraDir(root);
+	const removedFiles: string[] = [];
+	const removedDirs: string[] = [];
+	if (!existsSync(dir)) return { removedFiles, removedDirs };
+	for (const name of readdirSync(dir)) {
+		const path = join(dir, name);
+		try {
+			const info = statSync(path);
+			if (info.isFile() && STRAY_COPY.test(name)) {
+				unlinkSync(path);
+				removedFiles.push(name);
+			} else if (info.isDirectory() && readdirSync(path).length === 0) {
+				rmdirSync(path);
+				removedDirs.push(name);
+			}
+		} catch {
+			/* in use or already gone: the next save tidies it */
+		}
+	}
+	return { removedFiles, removedDirs };
 }
 
 /** The one-off copy taken before a migration rewrites workflow.json. Never rotated or pruned. */
@@ -99,8 +170,11 @@ export function pruneWorkflowBackups(
 				.filter((name) => ROTATING_BACKUP.test(name) || LEGACY_BACKUP.test(name))
 				.sort()
 		: [];
-	const removed = names.slice(0, Math.max(0, names.length - keep));
-	const kept = names.slice(removed.length);
+	const ordered = names.sort((a, b) => momentOf(a).localeCompare(momentOf(b)));
+	const candidates = ordered.slice(0, Math.max(0, ordered.length - keep));
+	const corpus = candidates.length > 0 ? referenceCorpus(root) : "";
+	const removed = candidates.filter((name) => !corpus.includes(name));
+	const kept = ordered.filter((name) => !removed.includes(name));
 	const dryRun = options.dryRun === true;
 	if (!dryRun) for (const name of removed) unlinkSync(join(dir, name));
 	return { dryRun, keep, directory: dir, kept, removed };

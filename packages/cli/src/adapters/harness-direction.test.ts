@@ -136,7 +136,9 @@ stages:
 		expect(content).toContain("**Estágios**: code");
 		expect(content).toContain("**Item**: ITEM-1");
 		expect(content).toContain("**Objetivo**: Implementar conforme a spec.");
-		expect(content).toContain("**Comandos**:");
+		// ITEM-97 AC2: the block carries no fixed command, only the pointer to the direction.
+		expect(content).not.toContain("**Comandos**:");
+		expect(content).toContain("**Próximo passo**");
 		expect(content).toContain("**Proibições**");
 		expect(content).toContain("**Próximas ações**:");
 	});
@@ -151,7 +153,8 @@ stages:
 		expect(content).toContain("@harness: v0.1.3");
 		expect(content).toContain("papel: builder");
 		expect(content).toContain("estágios: code");
-		expect(content).toContain("@comandos:");
+		expect(content).not.toContain("@comandos:");
+		expect(content).toContain("@proximo-passo:");
 	});
 
 	it("omits section when there is no workflow", () => {
@@ -238,9 +241,7 @@ stages:
 			source: "flow-ac",
 			displayName: "Test",
 		});
-		expect(content).toContain("- `letra ac done AC10`");
-		expect(content).toContain("- `letra ac done AC11`");
-		expect(content).not.toContain("- `letra ac done AC12`");
+		expect(content).not.toContain("- `letra ac done AC10`");
 	});
 
 	it("resolves <ITEM-ID> in commands", () => {
@@ -277,7 +278,7 @@ stages:
 			source: "flow-ac",
 			displayName: "Test",
 		});
-		expect(content).toContain("letra flow move ITEM-1 --to done");
+		expect(content).not.toContain("letra flow move ITEM-1 --to done");
 	});
 
 	it("omits <AC-ID> command when no pending ACs exist", () => {
@@ -504,9 +505,6 @@ stages:
 				)
 			: "";
 		const acLines = dirSection.match(/letra ac done AC\d+/g) || [];
-		expect(acLines).toHaveLength(3);
-		expect(acLines[0]).toBe("letra ac done AC10");
-		expect(acLines[1]).toBe("letra ac done AC11");
-		expect(acLines[2]).toBe("letra ac done AC12");
+		expect(acLines).toHaveLength(0);
 	});
 });

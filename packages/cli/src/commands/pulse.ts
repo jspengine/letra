@@ -57,23 +57,18 @@ function daysInStage(item: Item): number {
 	return daysSince(new Date(item.createdAt));
 }
 
+/**
+ * ITEM-97 AC3: the active item is what the direction says it is: the one with a live
+ * claim (`claimedBy`), the newest claim first. With no claim there is no active item
+ * here; "what to do next" is the direction's answer, not this view's.
+ */
 function findCurrentItem(workflow: Workflow): Item | null {
-	const activeStages = workflow.stages
-		.filter(
-			(s) =>
-				normalizeStageZone(s.zone) === "flow" ||
-				(!s.zone && s.order > 0 && s.order < workflow.stages.length - 1),
-		)
-		.map((s) => s.id);
-	const stageSet = new Set(activeStages);
-	if (stageSet.size === 0) {
-		const middle = Math.floor(workflow.stages.length / 2);
-		const stage = workflow.stages[middle];
-		if (stage) stageSet.add(stage.id);
-	}
-	const items = workflow.items.filter((i) => stageSet.has(i.stage));
-	if (items.length === 0) return null;
-	return items.reduce((a, b) => (new Date(a.createdAt) > new Date(b.createdAt) ? a : b));
+	const now = Date.now();
+	const claimed = workflow.items.filter(
+		(item) => item.claimedBy && (!item.claimExpiresAt || new Date(item.claimExpiresAt).getTime() > now),
+	);
+	if (claimed.length === 0) return null;
+	return claimed.reduce((x, y) => (new Date(x.claimedAt ?? 0) > new Date(y.claimedAt ?? 0) ? x : y));
 }
 
 function findNextBacklog(workflow: Workflow): Item | null {
@@ -269,7 +264,7 @@ function renderPulseText(data: PulseData, statePath?: string): void {
 			console.log(`    ${chalk.yellow("⚠ sem spec associada")}`);
 		}
 	} else {
-		console.log(`  ${chalk.yellow("Nenhum item em andamento.")}`);
+		console.log(`  ${chalk.yellow("Nenhum item reivindicado agora.")}`);
 	}
 	console.log();
 
@@ -297,7 +292,6 @@ function renderPulseText(data: PulseData, statePath?: string): void {
 				`    ${chalk.red.bold(`⚠ ${alerts.highSeverity} alerta(s) de severidade alta`)}`,
 			);
 		}
-		console.log(`    ${chalk.gray("→ Corra `letra health` para detalhes")}`);
 	} else {
 		console.log(`  ${chalk.gray("Nenhum alerta ativo.")}`);
 	}
