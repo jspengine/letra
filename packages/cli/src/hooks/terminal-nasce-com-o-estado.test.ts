@@ -103,8 +103,8 @@ describe("AC2 — two terminals read the same state", () => {
 		const first = await sessionStartContext(root, Date.now());
 		const second = await sessionStartContext(join(root, "sub"), Date.now() + 5 * 60_000);
 		const withoutSession = (text: string) => text.split("\n").filter((line) => !line.startsWith("Executor:")).join("\n");
-		// Resolved from the data dir (a direct workspace), the resume of both is the same file.
-		expect(withoutSession(second).length).toBeGreaterThan(0);
+		// The two terminals read the same workspace: the same items, criteria and commands.
+		expect(withoutSession(second)).toBe(withoutSession(first));
 		expect(withoutSession(first)).toBe(withoutSession(await sessionStartContext(root, Date.now() + 5 * 60_000)));
 	});
 });
