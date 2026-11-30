@@ -361,7 +361,10 @@ describe("Letra MCP read-only server", () => {
 			const direction = toolJson(await client.callTool({ name: "get_direction", arguments: { itemId: "ITEM-1" } }));
 			const unknown = toolJson(await client.callTool({ name: "load_reference", arguments: { id: "unknown-reference", itemId: "ITEM-1" } }));
 			expect(unknown).toMatchObject({ reasonCode: "REFERENCE_NOT_FOUND" });
-			const reference = (direction.references as Array<{ id: string; path: string }>).find((entry) => entry.path === "specs/live-direction/spec.md");
+			// ITEM-46: the lean direction lists references by reference; load_reference lists them.
+			const listed = toolJson(await client.callTool({ name: "load_reference", arguments: { id: (direction.static as { references: { ref: string; sha256: string } }).references.ref, itemId: "ITEM-1" } }));
+			expect(listed.sha256).toBe((direction.static as { references: { sha256: string } }).references.sha256);
+			const reference = (JSON.parse(listed.content as string).references as Array<{ id: string; path: string }>).find((entry) => entry.path === "specs/live-direction/spec.md");
 			expect(reference).toBeDefined();
 			const loaded = toolJson(await client.callTool({ name: "load_reference", arguments: { id: reference!.id, itemId: "ITEM-1" } }));
 			expect(loaded).toMatchObject({ status: "current", verified: true, path: reference!.path });

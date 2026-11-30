@@ -15,7 +15,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { resolveFallbackDirection } from "../agent-direction/fallback.js";
 import { surfacePayload } from "../domain-operations/compact-result.js";
 import { loadWorkflow } from "../commands/flow-init.js";
-import { withDirectionScope } from "../commands/direction.js";
+import { directionJson, withDirectionScope } from "../commands/direction.js";
 import {
 	claimOperation,
 	completeAcOperation,
@@ -136,9 +136,10 @@ interface DirectionTargets {
 	runId?: string;
 }
 
-function cliDirection(root: string, targets: { itemId?: string; runId?: string }): string {
+/** What `letra direction --json` (lean, the default) or `--json --full` prints (ITEM-46). */
+function cliDirection(root: string, targets: { itemId?: string; runId?: string }, full = false): string {
 	const direction = withDirectionScope(resolveFallbackDirection(root, targets), targets.itemId);
-	return `${JSON.stringify(direction, null, 2)}\n`;
+	return directionJson(root, direction, full);
 }
 
 /**
@@ -168,11 +169,15 @@ async function measureDirections(
 		for (const name of which) {
 			const args = all[name];
 			if (!args) {
-				skipped.push(`direction.cli.${name}`, `direction.mcp.${name}`);
+				skipped.push(`direction.cli.${name}`, `direction.mcp.${name}`, `direction.cli_full.${name}`);
 				continue;
 			}
 			measures[`direction.cli.${name}`] = measureText(
 				normalizeRoot(cliDirection(root, args), root),
+			);
+			// `letra direction --json --full`: the whole direction, kept to see what the default saves.
+			measures[`direction.cli_full.${name}`] = measureText(
+				normalizeRoot(cliDirection(root, args, true), root),
 			);
 			const result = await client.callTool({ name: "get_direction", arguments: args });
 			measures[`direction.mcp.${name}`] = measureText(normalizeRoot(mcpText(result), root));

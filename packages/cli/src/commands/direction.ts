@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import type { AgentDirectionSnapshot } from "@letra/types";
 import { Command } from "commander";
+import { leanDirection } from "../agent-direction/lean.js";
 
 export type DirectionScope = "run" | "item" | "workspace";
 
@@ -25,32 +26,90 @@ export function withDirectionScope(direction: AgentDirectionSnapshot, itemId?: s
 	return {
 		...direction,
 		scope,
-		warnings: scope === "workspace" ? [...direction.warnings, WORKSPACE_SCOPE_WARNING] : direction.warnings,
+		warnings:
+			scope === "workspace"
+				? [...direction.warnings, WORKSPACE_SCOPE_WARNING]
+				: direction.warnings,
 	};
+}
+
+/**
+ * ITEM-46: the JSON `letra direction --json` prints. The lean form is the
+ * default; `--full` is the whole direction, for scripts. Both carry the same
+ * revision: the lean form is a projection of the full one.
+ */
+export function directionJson(
+	root: string,
+	direction: ReturnType<typeof withDirectionScope>,
+	full: boolean,
+): string {
+	return `${JSON.stringify(full ? direction : leanDirection(direction, root), null, 2)}\n`;
+}
+
+const TEXT_LINE_LIMIT = 10;
+const TEXT_AC_LIMIT = 120;
+
+/** ITEM-46 AC7: the readable form, at most `TEXT_LINE_LIMIT` lines. */
+export function directionText(
+	root: string,
+	direction: ReturnType<typeof withDirectionScope>,
+): string[] {
+	const lean = leanDirection(direction, root);
+	const pending = direction.pendingAC;
+	const description = pending?.description ?? "";
+	const nextCommand =
+		lean.assignment?.nextCommand ??
+		direction.commands[0]?.command ??
+		(direction.scope === "workspace" ? "letra direction --item <ITEM-ID> --json" : "none");
+	const lines = [
+		`Mode: ${direction.mode} | Scope: ${direction.scope}`,
+		`Item: ${direction.item ? `${direction.item.id} (stage ${direction.item.stage})` : "none"}`,
+		`Role: ${direction.roleIds.length ? direction.roleIds.join(", ") : "none"}`,
+		`Pending AC: ${pending ? `${pending.id} - ${description.length > TEXT_AC_LIMIT ? `${description.slice(0, TEXT_AC_LIMIT - 1)}…` : description}` : "none"}`,
+		`Revision: ${direction.revision}`,
+		`Next command: ${nextCommand}`,
+	];
+	const warnings = direction.warnings.map((warning) => warning.code);
+	if (warnings.length)
+		lines.push(
+			`Warnings: ${warnings.slice(0, 4).join(", ")}${warnings.length > 4 ? ` (+${warnings.length - 4})` : ""}`,
+		);
+	if (direction.scope === "workspace") lines.push(WORKSPACE_SCOPE_WARNING.message);
+	lines.push("Use --json for the lean contract, --json --full for operations and gates.");
+	return lines.slice(0, TEXT_LINE_LIMIT);
 }
 
 export default function directionCommand(): Command {
 	return new Command("direction")
 		.description("Read the current harness direction through the degraded CLI fallback")
-		.option("--json", "Output the complete structured snapshot")
+		.option("--json", "Output the lean structured direction (static parts by reference)")
+		.option("--full", "With --json: the complete direction, operations and gates included")
 		.option("--run <run-id>", "Select a canonical execution Run")
 		.option("--item <item-id>", "Select an explicitly authorized item when no Run is selected")
 		.option("--executor <executor-id>", "Bind Run selection to an executor identity")
-		.action(async (options: { json?: boolean; run?: string; item?: string; executor?: string }) => {
-			const { resolveFallbackDirection } = await import("../agent-direction/fallback.js");
-			const direction = withDirectionScope(
-				resolveFallbackDirection(resolve(process.cwd()), { runId: options.run, itemId: options.item, executorId: options.executor }),
-				options.item,
-			);
-			if (options.json) {
-				process.stdout.write(`${JSON.stringify(direction, null, 2)}\n`);
-				return;
-			}
-			console.log(`Mode: ${direction.mode}`);
-			console.log(`Scope: ${direction.scope}`);
-			console.log(`Revision: ${direction.revision}`);
-			console.log(`Item: ${direction.item?.id ?? "none"}`);
-			if (direction.scope === "workspace") console.log(WORKSPACE_SCOPE_WARNING.message);
-			console.log("Use --json for the complete direction contract.");
-		});
+		.action(
+			async (options: {
+				json?: boolean;
+				full?: boolean;
+				run?: string;
+				item?: string;
+				executor?: string;
+			}) => {
+				const { resolveFallbackDirection } = await import("../agent-direction/fallback.js");
+				const root = resolve(process.cwd());
+				const direction = withDirectionScope(
+					resolveFallbackDirection(root, {
+						runId: options.run,
+						itemId: options.item,
+						executorId: options.executor,
+					}),
+					options.item,
+				);
+				if (options.json) {
+					process.stdout.write(directionJson(root, direction, options.full === true));
+					return;
+				}
+				for (const line of directionText(root, direction)) console.log(line);
+			},
+		);
 }
