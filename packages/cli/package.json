@@ -16,6 +16,7 @@
 		"build": "node ../../scripts/build-cli.mjs",
 		"typecheck": "tsc --noEmit",
 		"test": "vitest run",
+		"bench:context": "tsx src/bench/run.ts",
 		"test:watch": "vitest"
 	},
 	"dependencies": {

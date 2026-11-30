@@ -20,6 +20,8 @@ storybook-static/
 **/.storybook-static/
 test-results/
 .tmp/
+# Output of `npm run bench:context` (ITEM-49); reports are compared, not committed
+/reports/
 
 # Root-level scratch / debugging throwaway scripts
 /debug-*
