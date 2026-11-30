@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GateChecker } from "../harness/gate-checker.js";
 import type { HarnessManifest } from "../harness/types.js";
 import type { Item } from "../commands/flow-init.js";
+import { getLetraDir } from "../workspace/resolver.js";
+import { buildBaselineSnapshot, buildReviewSnapshot } from "./snapshot-store.js";
 import { evaluateSecurityReview, createSecurityContext, captureSecurityBaseline, securityScopeFingerprint, securityWorkspaceFingerprint } from "./scoped-review.js";
 
 const root = mkdtempSync(join(tmpdir(), "letra-security-gate-"));
@@ -46,8 +49,23 @@ const baseContext = createSecurityContext({
 });
 const scannerEvidence = [{ name: "test-scanner", command: "test scanner", version: "1", scope: ["src/changed.ts"], outcome: "completed" as const }];
 
-function itemWithReport(report?: ReturnType<typeof evaluateSecurityReview>): Item {
-	return { id: "ITEM-93", description: "", stage: "security", createdAt: "", spec: "security-review-scoped", securityBaseline: baseline, securityReview: report };
+/** ITEM-88: snapshots live in files under reports/security; the item holds their references. */
+function itemWithReport(report?: ReturnType<typeof evaluateSecurityReview>, projectRoot = root, snapshotBaseline = baseline): Item {
+	const item: Item = { id: "ITEM-93", description: "", stage: "security", createdAt: "", spec: "security-review-scoped" };
+	const dataDir = getLetraDir(projectRoot);
+	const write = (path: string, contents: string): void => {
+		mkdirSync(dirname(join(dataDir, path)), { recursive: true });
+		writeFileSync(join(dataDir, path), contents, "utf8");
+	};
+	const baselineSnapshot = buildBaselineSnapshot(item.id, snapshotBaseline);
+	write(baselineSnapshot.ref.path, baselineSnapshot.contents);
+	item.securityBaselineRef = baselineSnapshot.ref;
+	if (report) {
+		const reviewSnapshot = buildReviewSnapshot(item.id, report);
+		write(reviewSnapshot.ref.path, reviewSnapshot.contents);
+		item.securityReviewRef = reviewSnapshot.ref;
+	}
+	return item;
 }
 
 describe("security-clear scoped gate", () => {
@@ -134,7 +152,7 @@ describe("security-clear scoped gate", () => {
 			dependencyPaths: { "changed-package": ["changed-package"] },
 		});
 		const report = evaluateSecurityReview(linkedContext, [], undefined, undefined, [], scannerEvidence);
-		const result = new GateChecker(project, manifest).check("security-clear", { id: "ITEM-93", description: "", stage: "security", createdAt: "", spec: "security-review-scoped", securityBaseline: linkedBaseline, securityReview: report });
+		const result = new GateChecker(project, manifest).check("security-clear", itemWithReport(report, project, linkedBaseline));
 		expect(result).toMatchObject({ allowed: true, reasonCode: "SECURITY_SCOPED_CLEAR" });
 	});
 

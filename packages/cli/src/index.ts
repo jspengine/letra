@@ -13,6 +13,7 @@ import pulseCommand from "./commands/pulse.js";
 import sitrepCommand from "./commands/sitrep.js";
 import syncCommand from "./commands/sync.js";
 import acCommand from "./commands/ac.js";
+import backupsCommand from "./commands/backups.js";
 import activityContextCommand from "./commands/activity-context.js";
 import directionCommand from "./commands/direction.js";
 import mcpCommand from "./commands/mcp.js";
@@ -184,6 +185,7 @@ program
 program.addCommand(flowCommand());
 program.addCommand(focus());
 program.addCommand(healthCommand());
+program.addCommand(backupsCommand());
 program.addCommand(logCommand());
 program.addCommand(pulseCommand());
 program.addCommand(sitrepCommand());

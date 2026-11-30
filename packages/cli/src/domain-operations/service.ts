@@ -97,9 +97,16 @@ import {
   captureSecurityBaseline,
   runScopedSecurityReview,
   resolveSecurityExecutionRoot,
-  securityReportPath,
   type SecurityReviewReport,
 } from "../security/scoped-review.js";
+import {
+  isUsableBaselineRef,
+  stageItemBaseline,
+  stageItemReview,
+  stagedSnapshotTransactionWrites,
+  summarizeSecurityReview,
+  type SecurityReviewSummary,
+} from "../security/snapshot-store.js";
 import { loadAgents } from "../agents/service.js";
 import { executorSupports } from "../agents/runtime-binding.js";
 import { isMcpActor, resolveClaimActor, resolveOperationActor } from "./operation-actor.js";
@@ -216,6 +223,8 @@ export interface OperationResult {
   validation?: ValidationSummary;
   workspace?: WorkspaceIntegrityDiagnostic;
   securityReview?: SecurityReviewReport;
+  /** ITEM-88: what audit and the idempotency store keep of a security review; the report is in its file. */
+  securitySummary?: SecurityReviewSummary;
   createdItem?: Pick<Item, "id" | "description" | "stage" | "spec">;
   linkedSpec?: string;
 }
@@ -1448,7 +1457,7 @@ function result(
   nextDirection = direction,
   extra: Pick<
     OperationResult,
-    "validation" | "workspace" | "securityReview"
+    "validation" | "workspace" | "securityReview" | "securitySummary"
   > = {},
 ): OperationResult {
   return {
@@ -2361,9 +2370,11 @@ async function claimOperationLocked(
   const capturesBaseline = (stage?.hooks?.on_enter ?? []).some(
     (hook) => hook.auto && hook.action === "capture_baseline",
   );
-  if (capturesBaseline && !isUsableBaseline(item.securityBaseline))
-    item.securityBaseline = captureSecurityBaseline(
-      securityExecutionRoot(workspaceRoot, workflow),
+  if (capturesBaseline && !isUsableBaseline(item.securityBaselineRef))
+    stageItemBaseline(
+      workflow,
+      item,
+      captureSecurityBaseline(securityExecutionRoot(workspaceRoot, workflow)),
     );
   // ITEM-58 AC1: item claim and Run are written under one workspace lock,
   // taken before any write, so a busy lock refuses cleanly instead of leaving
@@ -2586,7 +2597,7 @@ async function claimOperationLocked(
       const hookResult = await runSecurityReviewOperation(workspaceRoot, hookInput);
       after = hookResult.nextDirection;
       if (hookResult.outcome !== "accepted") {
-        return rememberIdempotent(
+        return rememberIdempotentWithoutReport(
           workspaceRoot,
           input,
           result(
@@ -2596,7 +2607,10 @@ async function claimOperationLocked(
             hookResult.reasonCode,
             hookResult.reason,
             after,
-            { securityReview: hookResult.securityReview },
+            {
+              securityReview: hookResult.securityReview,
+              securitySummary: hookResult.securitySummary,
+            },
           ),
         );
       }
@@ -3003,22 +3017,36 @@ function runClaimFreeEnterHooks(
 ): void {
   for (const hook of stage?.hooks?.on_enter ?? []) {
     if (!hook.auto || hook.requiresClaim) continue;
-    if (hook.action === "capture_baseline" && !isUsableBaseline(item.securityBaseline))
-      item.securityBaseline = captureSecurityBaseline(
-        securityExecutionRoot(root, workflow),
+    if (hook.action === "capture_baseline" && !isUsableBaseline(item.securityBaselineRef))
+      stageItemBaseline(
+        workflow,
+        item,
+        captureSecurityBaseline(securityExecutionRoot(root, workflow)),
       );
   }
 }
 
-/** A baseline the Security review can validate: complete file and dependency snapshots. */
+/**
+ * A baseline the Security review can validate: complete file and dependency
+ * snapshots. The reference records completeness, so no file is read here; a
+ * missing or altered file fails the gate instead of being captured again,
+ * which would replace the pre-Code state with the post-Code one.
+ */
 function isUsableBaseline(
-  baseline: Workflow["items"][number]["securityBaseline"],
+  ref: Workflow["items"][number]["securityBaselineRef"],
 ): boolean {
-  return Boolean(
-    baseline?.capturedAt &&
-      baseline.fileSnapshotComplete === true &&
-      baseline.dependencySnapshotComplete === true,
-  );
+  return isUsableBaselineRef(ref);
+}
+
+/** The idempotency store keeps the summary of a security review, never the report. */
+function rememberIdempotentWithoutReport(
+  root: string,
+  input: OperationContext,
+  value: OperationResult,
+): OperationResult {
+  const { securityReview: _report, ...stored } = value;
+  rememberIdempotent(root, input, stored);
+  return value;
 }
 
 /** Execute and persist the one canonical item-scoped Security report. */
@@ -3137,14 +3165,11 @@ export async function runSecurityReviewOperation(
     item,
     securityPolicyFor(workspaceRoot),
   );
-  item.securityReview = report;
+  // ITEM-88: the report goes to its own file; the item keeps its reference.
+  // The file is written with workflow.json in one workspace transaction.
+  const reviewRef = stageItemReview(workflow, item, report);
+  const securitySummary = summarizeSecurityReview(report, reviewRef);
   workflow.updatedAt = new Date().toISOString();
-  const reportPath = securityReportPath(workspaceRoot, item.id);
-  mkdirSync(join(getLetraDir(workspaceRoot), "reports", "security"), {
-    recursive: true,
-  });
-  const reportTmp = `${reportPath}.tmp`;
-  writeFileSync(reportTmp, JSON.stringify(report, null, 2), "utf8");
   const writeResult = await writeWorkflow(workspaceRoot, {
     workflow,
     source: "security-review",
@@ -3158,11 +3183,6 @@ export async function runSecurityReviewOperation(
     expectedRevision: before.revision,
   });
   if (!writeResult.ok) {
-    try {
-      unlinkSync(reportTmp);
-    } catch {
-      /* keep the canonical workspace usable after a failed CAS */
-    }
     return rejected(
       workspaceRoot,
       before,
@@ -3172,9 +3192,6 @@ export async function runSecurityReviewOperation(
       subject,
     );
   }
-  // Rename only after the workflow write succeeds, avoiding a report that
-  // claims a review which was not recorded in the canonical item state.
-  renameSync(reportTmp, reportPath);
   const after = directionForOperation(workspaceRoot, input);
   const entry = audit(workspaceRoot, "agent_execution_event", before, {
     outcome:
@@ -3185,9 +3202,9 @@ export async function runSecurityReviewOperation(
     reason: input.reason,
     actor: input.actor,
     itemId: item.id,
-    details: { executorId: input.executorId, securityReview: report },
+    details: { executorId: input.executorId, securitySummary },
   });
-  return rememberIdempotent(
+  return rememberIdempotentWithoutReport(
     workspaceRoot,
     input,
     result(
@@ -3199,7 +3216,7 @@ export async function runSecurityReviewOperation(
       report.reasonCode,
       input.reason,
       after,
-      { securityReview: report },
+      { securityReview: report, securitySummary },
     ),
   );
 }
@@ -3728,9 +3745,9 @@ export async function requestTransitionOperation(
   for (const hook of onEnterHooks) {
     if (!hook.auto) continue;
     if (hook.requiresClaim && !ownsClaim) continue;
-    if (hook.action === "capture_baseline" && !isUsableBaseline(item.securityBaseline)) {
+    if (hook.action === "capture_baseline" && !isUsableBaseline(item.securityBaselineRef)) {
       const executionRoot = securityExecutionRoot(workspaceRoot, workflow);
-      item.securityBaseline = captureSecurityBaseline(executionRoot);
+      stageItemBaseline(workflow, item, captureSecurityBaseline(executionRoot));
     }
   }
   item.stage = target.id;
@@ -5955,6 +5972,8 @@ export async function decideGateOperation(
           expectedHash: sha(workflowRaw),
           contents: JSON.stringify(workflow, null, 2),
         },
+        // ITEM-88: a baseline captured by an entry hook commits with the item that references it.
+        ...stagedSnapshotTransactionWrites(workspaceRoot, workflow),
         ...(nextRun || closedRuns.size > 0
           ? [
               {

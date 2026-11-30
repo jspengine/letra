@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -18,13 +19,22 @@ import {
 } from "../workspace/resolver.js";
 import { getLetraDir } from "./../workspace/resolver.js";
 import {
+	commitWorkspaceTransaction,
 	recoverWorkspaceTransaction,
 	withWorkspaceTransactionLock,
 	withWorkspaceTransactionLockSync,
 	workspaceTransactionLockOwnerPid,
 } from "../domain-operations/workspace-transaction.js";
 import { normalizeStageZone, type LegacyStageZone, type StageZone, type ValidationEvidence } from "@letra/types";
-import type { SecurityBaseline, SecurityReviewReport } from "../security/scoped-review.js";
+import { externalizeSnapshots, hasEmbeddedSnapshots } from "../security/snapshot-migration.js";
+import {
+	clearStagedSnapshotWrites,
+	stagedSnapshotTransactionWrites,
+	stagedSnapshotWrites,
+	type SecurityBaselineRef,
+	type SecurityReviewRef,
+} from "../security/snapshot-store.js";
+import { writePreMigrationBackup, writeRotatingBackup } from "../workflow-backups.js";
 
 export interface Stage {
 	id: string;
@@ -88,9 +98,12 @@ export interface Item {
 	lastHeartbeatAt?: string;
 	lastFailure?: { code: string; message: string; recovery: string; at: string };
 	validation?: ValidationEvidence;
-	/** Immutable pre-Code snapshot and the latest item-scoped Security result. */
-	securityBaseline?: SecurityBaseline;
-	securityReview?: SecurityReviewReport;
+	/**
+	 * ITEM-88: the immutable pre-Code snapshot and the latest item-scoped
+	 * Security report live in `reports/security/`; the item keeps their hashes.
+	 */
+	securityBaselineRef?: SecurityBaselineRef;
+	securityReviewRef?: SecurityReviewRef;
 	retryCount?: number;
 	lastOperationKey?: string;
 	currentPhase?: string;
@@ -311,27 +324,72 @@ export function migrateTargetsToLocations(workflow: Workflow): {
 	return { workflow, migrated };
 }
 
+function sha256Text(value: string): string {
+	return createHash("sha256").update(value).digest("hex");
+}
+
+/** Parses workflow.json and applies the read-time normalisations (no file is written). */
+function parseWorkflow(text: string): Workflow {
+	const workflow = JSON.parse(text) as Workflow;
+	// ITEM-69: readers compare only the four zones; old values are read as
+	// new ones here, without a migration of the file.
+	if (Array.isArray(workflow.stages))
+		for (const stage of workflow.stages) {
+			const zone = normalizeStageZone(stage.zone);
+			if (zone) stage.zone = zone;
+		}
+	return workflow;
+}
+
+/**
+ * Rewrites workflow.json after a migration: under the workspace lock, with a
+ * backup first, the snapshot files written and verified before the item
+ * references replace them (ITEM-88), and the workflow replaced atomically with a
+ * hash check against the contents the migration started from.
+ */
+function migrateWorkflowFile(root: string, filePath: string): Workflow {
+	return withWorkspaceTransactionLockSync(root, () => {
+		// Read again under the lock: another process may have migrated meanwhile.
+		const raw = readFileSync(filePath, "utf-8");
+		const workflow = parseWorkflow(raw);
+		const targets = migrateTargetsToLocations(workflow);
+		const embedded = hasEmbeddedSnapshots(workflow);
+		if (!targets.migrated && !embedded) return workflow;
+		if (embedded) writePreMigrationBackup(root, raw);
+		else writeRotatingBackup(root, raw);
+		if (embedded) externalizeSnapshots(root, workflow);
+		if (targets.migrated) workflow.updatedAt = now();
+		commitWorkspaceTransaction(root, {
+			transactionId: randomUUID(),
+			writes: [{ path: filePath, expectedHash: sha256Text(raw), contents: JSON.stringify(workflow, null, 2) }],
+			validate: () => {},
+		});
+		return workflow;
+	});
+}
+
 export function loadWorkflow(root: string): Workflow | null {
 	recoverWorkspaceTransaction(root);
 	const filePath = workflowFilePath(root);
 	if (!existsSync(filePath)) return null;
+	let workflow: Workflow;
 	try {
-		const workflow = JSON.parse(readFileSync(filePath, "utf-8")) as Workflow;
-		// ITEM-69: readers compare only the four zones; old values are read as
-		// new ones here, without a migration of the file.
-		if (Array.isArray(workflow.stages))
-			for (const stage of workflow.stages) {
-				const zone = normalizeStageZone(stage.zone);
-				if (zone) stage.zone = zone;
-			}
-		const result = migrateTargetsToLocations(workflow);
-		if (result.migrated) {
-			result.workflow.updatedAt = now();
-			writeFileSync(filePath, JSON.stringify(result.workflow, null, 2), "utf-8");
-		}
-		return result.workflow;
+		workflow = parseWorkflow(readFileSync(filePath, "utf-8"));
 	} catch {
 		return null;
+	}
+	try {
+		const needsTargets = Array.isArray(workflow.targets) && workflow.targets.length > 0;
+		const needsLocations =
+			Array.isArray(workflow.locations) &&
+			workflow.locations.some((location) => !Array.isArray(location.adapters) || location.path !== normalizedPath(location.path));
+		if (!needsTargets && !needsLocations && !hasEmbeddedSnapshots(workflow)) return workflow;
+		return migrateWorkflowFile(root, filePath);
+	} catch {
+		// The migration could not run now (a busy lock, a read-only disk): the
+		// file is untouched and the next load tries again. Readers get the
+		// workflow as parsed, with the location migration applied in memory.
+		return migrateTargetsToLocations(workflow).workflow;
 	}
 }
 
@@ -342,20 +400,29 @@ function saveWorkflowUnlocked(root: string, workflow: Workflow): void {
 	const dir = getLetraDir(root);
 	if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 	const filePath = workflowFilePath(root);
+	let existing: string | null = null;
 	if (existsSync(filePath)) {
-		const backupDir = join(getLetraDir(root), "backups");
-		if (!existsSync(backupDir)) mkdirSync(backupDir, { recursive: true });
-		const ts = new Date().toISOString().replace(/[:.]/g, "-");
-		const backupPath = join(backupDir, `workflow-${ts}.json`);
 		try {
-			const existing = readFileSync(filePath, "utf-8");
-			writeFileSync(backupPath, existing, "utf-8");
+			existing = readFileSync(filePath, "utf-8");
+			// ITEM-88: the copies rotate, keeping the newest 20.
+			writeRotatingBackup(root, existing);
 		} catch {
 			// best-effort backup
 		}
 	}
+	const body = JSON.stringify(workflow, null, 2);
+	const staged = stagedSnapshotWrites(workflow);
+	if (staged && staged.size > 0) {
+		// ITEM-88: the snapshot files staged by the operation and workflow.json
+		// commit together, so a reference never lands without its file.
+		const writes = stagedSnapshotTransactionWrites(root, workflow);
+		writes.push({ path: filePath, expectedHash: existing === null ? null : sha256Text(existing), contents: body });
+		commitWorkspaceTransaction(root, { transactionId: randomUUID(), writes, validate: () => {} });
+		clearStagedSnapshotWrites(workflow);
+		return;
+	}
 	const temporaryPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
-	writeFileSync(temporaryPath, JSON.stringify(workflow, null, 2), "utf-8");
+	writeFileSync(temporaryPath, body, "utf-8");
 	renameSync(temporaryPath, filePath);
 }
 

@@ -1,5 +1,4 @@
-import { readFileSync, existsSync } from "node:fs";
-import { securityReportPath } from "../../security/scoped-review.js";
+import { readItemReview } from "../../security/snapshot-store.js";
 import { loadWorkflow } from "../../commands/flow-init.js";
 import { directionForOperation, runSecurityReviewOperation } from "../../domain-operations/service.js";
 import { HttpBodyError, readJson, routeParam, sendJson } from "../http.js";
@@ -17,11 +16,9 @@ export function createSecurityReviewRoutes(): RouteHandler {
 		const item = workflow?.items.find((candidate) => candidate.id === itemId);
 		if (!item) { sendSecurityError(res, 404, "ITEM_NOT_FOUND", "Item not found"); return true; }
 		if (method === "GET") {
-			const pathToReport = securityReportPath(workspaceRoot, itemId);
-			let report = item.securityReview;
-			if (!report && existsSync(pathToReport)) {
-				try { report = JSON.parse(readFileSync(pathToReport, "utf8")); } catch { report = undefined; }
-			}
+			// ITEM-88: the report is the file the item references, hash-checked.
+			const loaded = readItemReview(workspaceRoot, item);
+			const report = loaded.ok ? loaded.value : undefined;
 			sendJson(res, 200, report ?? { reasonCode: "SECURITY_REVIEW_REQUIRED", itemId });
 			return true;
 		}

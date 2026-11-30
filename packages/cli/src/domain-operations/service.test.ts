@@ -33,6 +33,7 @@ import { commitWorkspaceTransaction, setWorkspaceTransactionFailureInjectorForTe
 import { createHash, randomUUID } from "node:crypto";
 import type { RepetitionPolicy } from "../workflow-versions/repetition-policy.js";
 import { captureSecurityBaseline } from "../security/scoped-review.js";
+import { baselineSnapshotPath, buildBaselineSnapshot, snapshotSha256 } from "../security/snapshot-store.js";
 
 const roots: string[] = [];
 
@@ -76,6 +77,25 @@ function fixture(): string {
 			"## Acceptance Criteria\n\n- [ ] **AC1**: operation is controlled\n",
 	);
 	return root;
+}
+
+/** ITEM-88: a baseline lives in its own file; the item keeps a reference. */
+function seedBaseline(root: string, itemId: string, baseline = captureSecurityBaseline(root)): void {
+	const snapshot = buildBaselineSnapshot(itemId, baseline);
+	mkdirSync(join(root, ".letra", "reports", "security"), { recursive: true });
+	writeFileSync(join(root, ".letra", snapshot.ref.path), snapshot.contents, "utf8");
+	const workflowPath = join(root, ".letra", "workflow.json");
+	const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
+	workflow.items.find((item: { id: string }) => item.id === itemId).securityBaselineRef = snapshot.ref;
+	writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
+}
+
+/** The baseline a stored item references, read from its file with the hash checked. */
+function storedBaseline(root: string, item: { securityBaselineRef?: { path: string; sha256: string } }): Record<string, unknown> {
+	expect(item.securityBaselineRef).toBeDefined();
+	const text = readFileSync(join(root, ".letra", item.securityBaselineRef!.path), "utf8");
+	expect(snapshotSha256(text)).toBe(item.securityBaselineRef!.sha256);
+	return JSON.parse(text);
 }
 
 function configureHarness(root: string, codeGate?: string): void {
@@ -1025,6 +1045,47 @@ describe("domain operations", () => {
 		expect(denied).toMatchObject({ outcome: "rejected", reasonCode: "SECURITY_STAGE_REQUIRED" });
 	});
 
+	it("AC6: audit, result and idempotency store keep a summary of the security review; the report stays in its file", async () => {
+		const root = fixture();
+		configureHarness(root);
+		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
+		workflow.stages[0] = { id: "nebula", name: "Nebula", order: 0, zone: "doing" };
+		workflow.items[0].stage = "nebula";
+		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
+		const flowPath = join(root, ".letra", "harness", "v0.2.0", "flows", "controlled-flow.yaml");
+		writeFileSync(flowPath, readFileSync(flowPath, "utf8").replace("defaultPolicy: default", "defaultPolicy: default\noperations:\n  security_review:\n    requires_claim: false\n    allowed_in_stages:\n      - nebula").replace("id: code", "id: nebula"));
+		const before = resolveAgentDirection(root, "ITEM-1");
+		const input = { itemId: "ITEM-1", executorId: "scanner", actor: "sentinel", expectedRevision: before.revision, reason: "Scan with a summary.", idempotencyKey: "review-summary-1" };
+		const first = await runSecurityReviewOperation(root, input);
+		expect(first.reasonCode).toBe("SECURITY_BASELINE_INVALID");
+		const stored = JSON.parse(readFileSync(workflowPath, "utf8")).items[0];
+		expect(stored).not.toHaveProperty("securityReview");
+		const reportText = readFileSync(join(root, ".letra", stored.securityReviewRef.path), "utf8");
+		expect(snapshotSha256(reportText)).toBe(stored.securityReviewRef.sha256);
+		const report = JSON.parse(reportText);
+		const summary = { decision: report.decision, reasonCode: report.reasonCode, findings: report.findings.length, blockingFindings: report.blockingFindings.length, generatedAt: report.generatedAt, reference: { path: stored.securityReviewRef.path, sha256: stored.securityReviewRef.sha256, reportFingerprint: report.reportFingerprint } };
+		expect(first.securitySummary).toEqual(summary);
+
+		// Audit log: the summary, not the report.
+		const entry = loadSessionLog(root).entries.find((candidate) => candidate.action === "agent_execution_event" && candidate.itemId === "ITEM-1");
+		expect(entry?.details).toMatchObject({ securitySummary: summary });
+		expect(entry?.details).not.toHaveProperty("securityReview");
+
+		// Idempotency store: the summary, not the report.
+		const stores = readdirSync(join(root, ".letra", "operations")).map((name) => readFileSync(join(root, ".letra", "operations", name), "utf8")).join("\n");
+		expect(stores).toContain("review-summary-1");
+		expect(stores).toContain(summary.reference.sha256);
+		expect(stores).not.toContain("scannerEvidence");
+		expect(stores).not.toContain("globalFindings");
+
+		// Replay returns the same summary.
+		const replay = await runSecurityReviewOperation(root, input);
+		expect(replay.securitySummary).toEqual(summary);
+		expect(replay.auditId).toBe(first.auditId);
+		expect(replay).not.toHaveProperty("securityReview");
+	});
+
 	it("runs the claim's security_review hook against the revision the claim produced", async () => {
 		const root = fixture();
 		configureHarness(root);
@@ -1045,8 +1106,9 @@ describe("domain operations", () => {
 		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish security hook flow." });
 		const workflowPath = join(root, ".letra", "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
-		Object.assign(workflow.items[0], { stage: "security", workflowVersionId: published.id, workflowVersionNumber: published.number, securityBaseline: captureSecurityBaseline(root) });
+		Object.assign(workflow.items[0], { stage: "security", workflowVersionId: published.id, workflowVersionNumber: published.number });
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
+		seedBaseline(root, "ITEM-1");
 		const before = resolveDirection(root, { itemId: "ITEM-1" });
 		const claimed = await claimOperation(root, {
 			itemId: "ITEM-1", actor: "security", executorId: "scanner", capability: "security_scan",
@@ -1086,7 +1148,8 @@ describe("domain operations", () => {
 			const result = await requestTransitionOperation(root, { itemId: "ITEM-1", targetStageId: "review", actor: "human:owner", expectedRevision: before.revision, reason: "Exercise hook policy.", force: true });
 			expect(result.outcome).toBe("accepted");
 			const stored = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8"));
-			expect(stored.items[0].securityBaseline).toBeUndefined();
+			expect(stored.items[0].securityBaselineRef).toBeUndefined();
+			expect(existsSync(join(root, ".letra", baselineSnapshotPath("ITEM-1")))).toBe(false);
 		}
 	});
 	it("activates a backlog item through the canonical human operation and creates the first handoff", async () => {
@@ -1832,7 +1895,39 @@ describe("domain operations", () => {
 
 		expect(claimed).toMatchObject({ outcome: "accepted", reasonCode: "CLAIM_ACCEPTED" });
 		const stored = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8"));
-		expect(stored.items[0].securityBaseline).toMatchObject({ version: "1", capturedAt: expect.any(String), fingerprint: expect.any(String) });
+		expect(stored.items[0]).not.toHaveProperty("securityBaseline");
+		expect(storedBaseline(root, stored.items[0])).toMatchObject({ version: "1", capturedAt: expect.any(String), fingerprint: expect.any(String) });
+		expect(stored.items[0].securityBaselineRef).toMatchObject({ path: "reports/security/ITEM-1.baseline.json", fingerprint: expect.any(String) });
+	});
+
+	it("AC5: a failure between the baseline file and workflow.json leaves no orphan reference and no orphan file", async () => {
+		const root = fixture();
+		configureHarness(root);
+		const flowPath = join(root, ".letra", "harness", "v0.2.0", "flows", "controlled-flow.yaml");
+		writeFileSync(
+			flowPath,
+			readFileSync(flowPath, "utf8").replace(
+				"    agents: [\"implementer\"]",
+				"    agents: [\"implementer\"]\n    hooks:\n      on_enter:\n        - action: capture_baseline\n          auto: true\n          requires_claim: true",
+			),
+		);
+		const before = resolveAgentDirection(root, "ITEM-1");
+		let injected = false;
+		setWorkspaceTransactionFailureInjectorForTests((point) => {
+			if (point !== "after-prepare" || injected) return;
+			injected = true;
+			throw new Error("INJECTED_BETWEEN_FILE_AND_WORKFLOW");
+		});
+		try {
+			await claimOperation(root, {
+				itemId: "ITEM-1", actor: "implementer", executorId: "codex", capability: "write_code",
+				expectedRevision: before.revision, reason: "Claim with an injected failure.",
+			}).catch(() => undefined);
+		} finally { setWorkspaceTransactionFailureInjectorForTests(undefined); }
+		expect(injected).toBe(true);
+		const stored = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8"));
+		expect(stored.items[0].securityBaselineRef).toBeUndefined();
+		expect(existsSync(join(root, ".letra", baselineSnapshotPath("ITEM-1")))).toBe(false);
 	});
 
 	it("requires a canonical passage when entering a stage with an exit gate", async () => {
@@ -2090,7 +2185,7 @@ it("allows a backward correction via rework operation without the destination ex
 		expect(approved).toMatchObject({ outcome: "accepted", reasonCode: "GATE_DECISION_RECORDED", nextDirection: { item: { stage: "review" } } });
 		expect(JSON.parse(readFileSync(workflowPath, "utf8")).items[0].handoff).toMatchObject({ to: "reviewer" });
 		expect(JSON.parse(readFileSync(workflowPath, "utf8")).items[0].handoff).not.toHaveProperty("targetExecutorId");
-		expect(JSON.parse(readFileSync(workflowPath, "utf8")).items[0].securityBaseline).toMatchObject({ version: "1", capturedAt: expect.any(String) });
+		expect(storedBaseline(root, JSON.parse(readFileSync(workflowPath, "utf8")).items[0])).toMatchObject({ version: "1", capturedAt: expect.any(String) });
 		const waitingRun = readExecutionRuns(root).runs[0];
 		expect(waitingRun).toMatchObject({ id: run.id, status: "queued", revision: 2, workflowStageId: "review", cycle: { number: 1, endedAt: expect.any(String) }, gateDecisions: [{ gateId: "human-review", decision: "approve", decidedBy: "human:owner" }] });
 

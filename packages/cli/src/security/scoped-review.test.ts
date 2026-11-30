@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,6 +13,8 @@ import {
 	securityReportFingerprint,
 	type SecurityBaseline,
 } from "./scoped-review.js";
+import { buildBaselineSnapshot, snapshotSha256, serializeSnapshot } from "./snapshot-store.js";
+import { getLetraDir } from "../workspace/resolver.js";
 
 const baseline: SecurityBaseline = {
 	version: "1",
@@ -86,7 +88,9 @@ describe("scoped security review", () => {
 
 		expect(report.context.itemId).toBe("ITEM-93");
 		expect(report.context.specId).toBe("security-review-scoped");
-		expect(report.context.baseline.packageLockSha256).toBe("lock-before");
+		// ITEM-88: the report holds the identity of its baseline, not a copy of it.
+		expect(report.context.baseline).toEqual({ fingerprint: baseline.fingerprint ?? "", capturedAt: baseline.capturedAt, sha256: snapshotSha256(serializeSnapshot(baseline)) });
+		expect(report.context.baseline).not.toHaveProperty("files");
 		expect(report.context.changedFiles).toEqual(["src/changed.ts"]);
 	});
 
@@ -167,14 +171,17 @@ describe("scoped security review", () => {
 			dependencies: { "changed-package": "1.0.0" },
 			gitRevision: "abc123",
 		});
+		const stored = buildBaselineSnapshot("ITEM-93", snapshot);
+		mkdirSync(join(getLetraDir(root), "reports", "security"), { recursive: true });
+		writeFileSync(join(getLetraDir(root), stored.ref.path), stored.contents, "utf8");
 		const report = runScopedSecurityReview(root, {
 			id: "ITEM-93",
 			description: "",
 			stage: "security",
 			createdAt: "",
 			spec: "security-review-scoped",
-			securityBaseline: snapshot,
-		} as never, { blockOnCritical: true, blockOnHigh: true });
+			securityBaselineRef: stored.ref,
+		}, { blockOnCritical: true, blockOnHigh: true });
 		expect(report.scanErrors?.some((error) => error.includes("Git não conseguiu enumerar"))).toBe(true);
 		expect(report.reasonCode).toBe("SECURITY_SCAN_FAILED");
 		expect(report.scannerEvidence).toEqual(expect.arrayContaining([

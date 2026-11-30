@@ -129,12 +129,13 @@ describe("context-cost benchmark", () => {
 			report.measures["workflow.item_average"]?.bytes ?? 0,
 		);
 		expect(report.detail.heaviestItemFields).toHaveLength(3);
-		expect(
-			report.detail.heaviestItemFields
-				.slice(0, 2)
-				.map((entry) => entry.field)
-				.sort(),
-		).toEqual(["securityBaseline", "securityReview"]);
+		// ITEM-88: the snapshots live in their own files; the heaviest item fields are no longer them.
+		const heaviestFields = report.detail.heaviestItemFields.map((entry) => entry.field);
+		expect(heaviestFields).not.toContain("securityBaseline");
+		expect(heaviestFields).not.toContain("securityReview");
+		expect(report.measures["workflow.total"]?.bytes).toBeLessThan(300 * 1024);
+		expect(report.measures["board.api_workflow"]?.bytes).toBeLessThan(300 * 1024);
+		expect(report.measures["workflow.item_max"]?.bytes).toBeLessThan(15 * 1024);
 		expect(report.detail.workflowItems).toBeGreaterThan(0);
 	});
 
