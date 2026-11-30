@@ -50,7 +50,7 @@ import {
 } from "./operation-commands.js";
 import { generateAdapters } from "../adapters/generate.js";
 import { writeFocusWithRecommendations } from "../adapters/focus-recommendations.js";
-import { loadWorkflow, writeWorkflow } from "../commands/flow-init.js";
+import { loadWorkflow, MAX_STORED_REWORKS, writeWorkflow } from "../commands/flow-init.js";
 import { validate, type ValidationSummary } from "../commands/validate.js";
 import { resolveActiveFlow } from "../flow-definition/resolve.js";
 import {
@@ -5484,6 +5484,17 @@ export async function requestReworkOperation(
   const now = new Date();
   const from = item.stage;
   // YAML-driven: use rework target stage and its first agent
+  item.reworkHistory = [
+    ...(item.reworkHistory ?? []),
+    {
+      from,
+      to: reworkTargetStage.id,
+      ...((sourceStageDef.rework as { kind?: string }).kind ? { kind: (sourceStageDef.rework as { kind?: string }).kind } : {}),
+      reason: input.reason,
+      actor: input.actor,
+      at: now.toISOString(),
+    },
+  ].slice(-MAX_STORED_REWORKS);
   item.stage = reworkTargetStage.id;
   runClaimFreeEnterHooks(workspaceRoot, workflow, item, reworkTargetStage);
   const handoffTarget = reworkTargetStage.agents?.[0] ?? reworkTargetStage.id;

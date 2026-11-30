@@ -1136,6 +1136,25 @@ describe("domain operations", () => {
 		expect(readFileSync(specPath, "utf8")).toBe(original);
 	});
 
+	it("records the rework on the item and shows it in the next direction (ITEM-78)", async () => {
+		const root = fixture();
+		configureHarness(root);
+		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
+		workflow.items[0].stage = "review";
+		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
+		const before = resolveAgentDirection(root, "ITEM-1");
+		expect(before.item && "rework" in before.item).toBe(false);
+		const result = await requestReworkOperation(root, { itemId: "ITEM-1", actor: "reviewer", expectedRevision: before.revision, reason: "Cobrir o caso vazio.", acceptanceCriteria: [{ description: "Cobre o caso vazio" }] });
+		expect(result.outcome).toBe("accepted");
+		const stored = JSON.parse(readFileSync(workflowPath, "utf8"));
+		expect(stored.items[0].reworkHistory).toEqual([
+			expect.objectContaining({ from: "review", to: "code", reason: "Cobrir o caso vazio.", actor: "reviewer" }),
+		]);
+		expect(result.nextDirection.item?.rework).toEqual([
+			expect.objectContaining({ from: "review", to: "code", reason: "Cobrir o caso vazio." }),
+		]);
+	});
 	it("enforces auto and requires_claim semantics for on_enter hooks", async () => {
 		for (const hookConfig of ["auto: false", "auto: true\n          requires_claim: true"]) {
 			const root = fixture();

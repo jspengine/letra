@@ -75,6 +75,20 @@ export interface ItemHandoff {
 	lateByMinutes?: number;
 }
 
+/** ITEM-78: one rework recorded on the item by request_rework. */
+export interface ItemReworkEntry {
+	from: string;
+	to: string;
+	/** "spec" | "code" | "pr", when the workflow declares it. */
+	kind?: string;
+	reason: string;
+	actor: string;
+	at: string;
+}
+
+/** ITEM-78: reworks kept on the item; older ones fall off. */
+export const MAX_STORED_REWORKS = 10;
+
 export interface Item {
 	id: string;
 	description: string;
@@ -110,6 +124,8 @@ export interface Item {
 	repetitionState?: Record<string, { count: number; firstTraversalAt: string }>;
 	handoff?: ItemHandoff;
 	handoffHistory?: ItemHandoff[];
+	/** ITEM-78: the item's recent reworks, newest last; the direction exposes the last three. */
+	reworkHistory?: ItemReworkEntry[];
 }
 
 export interface SpecLink {
