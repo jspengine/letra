@@ -2,7 +2,6 @@ import type { ActivityContextAction, ActivityContextReference, ActivityKind } fr
 
 export interface CompatibilityIntentContext {
 	specName: string | null;
-	hasFocus: boolean;
 	hasCurrentItem: boolean;
 	review?: {
 		emphasis: string;

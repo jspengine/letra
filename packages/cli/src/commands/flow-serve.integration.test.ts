@@ -278,8 +278,9 @@ describe("FlowServer HTTP API integration", () => {
 			expect(runB.binding.executorId).toBe("executor-b");
 			const beforeA = resolveDirection(root, { runId: runA.id, executorId: "executor-a" });
 			const beforeB = resolveDirection(root, { runId: runB.id, executorId: "executor-b" });
+			// ITEM-78: the focus route is gone, so a stale client cannot move any attention.
 			const attention = await api("POST", `${isolatedUrl}/api/items/ITEM-3/focus`);
-			expect(attention.status).toBe(200);
+			expect(attention.status).toBe(404);
 			vi.spyOn(syncCommand, "syncNow").mockRejectedValueOnce(new Error("simulated adapter write failure"));
 			const adapterFailure = await api("POST", `${isolatedUrl}/api/adapters`);
 			expect(adapterFailure.status).toBe(500);
@@ -308,35 +309,20 @@ describe("FlowServer HTTP API integration", () => {
 		});
 	});
 
-	describe("AC1.3 — Focus set via POST /api/items/:id/focus", () => {
-		it("should write focus.md with correct itemId", async () => {
-			const { status, body } = await api("POST", `${baseUrl}/api/items/ITEM-1/focus`);
-			expect(status).toBe(200);
-			const res = body as { itemId?: string; spec?: string };
-			expect(res.itemId).toBe("ITEM-1");
-			expect(res.spec).toBe("auth");
-
-			const focusFile = join(tmpDir, ".letra", "focus.md");
-			expect(existsSync(focusFile)).toBe(true);
-			const content = readFileSync(focusFile, "utf-8");
-			expect(content).toContain("**Item**: ITEM-1");
-			expect(content).toContain("# Focus: auth");
-		});
-	});
-
-	describe("AC1.4 — Focus clear via DELETE /api/focus", () => {
-		it("should remove focus.md", async () => {
-			await api("POST", `${baseUrl}/api/items/ITEM-1/focus`);
-			expect(existsSync(join(tmpDir, ".letra", "focus.md"))).toBe(true);
-
-			const { status, body } = await api("DELETE", `${baseUrl}/api/focus`);
-			expect(status).toBe(200);
-			const res = body as { active?: boolean };
-			expect(res.active).toBe(false);
+	describe("ITEM-78 — the focus routes are gone", () => {
+		it("answers 404 to POST /api/items/:id/focus and writes no focus.md", async () => {
+			const { status } = await api("POST", `${baseUrl}/api/items/ITEM-1/focus`);
+			expect(status).toBe(404);
 			expect(existsSync(join(tmpDir, ".letra", "focus.md"))).toBe(false);
 		});
-	});
 
+		it("answers 404 to GET, POST and DELETE /api/focus", async () => {
+			for (const method of ["GET", "POST", "DELETE"]) {
+				const { status } = await api(method, `${baseUrl}/api/focus`);
+				expect(status).toBe(404);
+			}
+		});
+	});
 	describe("GET /api/workflow", () => {
 		it("should return the full workflow with item state", async () => {
 			await api("POST", `${baseUrl}/api/items/ITEM-1/claim`, executorBody(tmpDir, "ITEM-1", "integration-workflow-claim"));
@@ -514,20 +500,6 @@ describe("FlowServer HTTP API integration", () => {
 			expect(received).toBe(true);
 		});
 
-		it("should broadcast workflow-updated after focus set", async () => {
-			const received = await sseWaitForEvent(baseUrl, "workflow-updated", async () => {
-				await api("POST", `${baseUrl}/api/items/ITEM-1/focus`);
-			});
-			expect(received).toBe(true);
-		});
-
-		it("should broadcast workflow-updated after focus clear", async () => {
-			await api("POST", `${baseUrl}/api/items/ITEM-1/focus`);
-			const received = await sseWaitForEvent(baseUrl, "workflow-updated", async () => {
-				await api("DELETE", `${baseUrl}/api/focus`);
-			});
-			expect(received).toBe(true);
-		});
 	});
 
 	describe("GET /api/activity-context", () => {
@@ -564,7 +536,7 @@ describe("FlowServer HTTP API integration", () => {
 	});
 });
 
-describe("CLI integration (AC1.5 — focus)", () => {
+describe("CLI integration (ITEM-78 — letra focus is refused)", () => {
 	let tmpDir: string;
 
 	beforeAll(() => {
@@ -601,19 +573,22 @@ describe("CLI integration (AC1.5 — focus)", () => {
 		}
 	});
 
-	it("focus <spec> without --claim leaves claimedBy unchanged", () => {
-		runCLI(["focus", "auth"], tmpDir);
-		const wf = JSON.parse(readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8"));
-		expect(wf.items[0].claimedBy).toBeUndefined();
+	it("focus <spec> is refused with the path to the direction, and changes nothing", () => {
+		const before = readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8");
+		const result = runCLI(["focus", "auth"], tmpDir);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("FOCUS_COMMAND_REMOVED");
+		expect(result.stderr).toContain("letra direction --item <ITEM-ID> --json");
+		expect(readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8")).toBe(before);
+		expect(existsSync(join(tmpDir, ".letra", "focus.md"))).toBe(false);
 	}, 20000);
 
-	it("focus <spec> --claim populates claimedBy", () => {
-		runCLI(["focus", "auth", "--claim"], tmpDir);
+	it("focus <spec> --claim is refused too and claims nothing", () => {
+		const result = runCLI(["focus", "auth", "--claim"], tmpDir);
+		expect(result.status).toBe(1);
 		const wf = JSON.parse(readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8"));
-		expect(wf.items[0].claimedBy).toBe("opencode");
-		expect(wf.items[0].claimedAt).toEqual(expect.any(String));
-	}, 20000);
-});
+		expect(wf.items[0].claimedBy).toBeUndefined();
+	}, 20000);});
 
 describe("CLI integration (AC1.6 — flow move syncs focus)", () => {
 	let tmpDir: string;

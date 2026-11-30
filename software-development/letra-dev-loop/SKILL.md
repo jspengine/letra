@@ -1,11 +1,11 @@
 # Letra Dev Loop
 
-Fluxo oficial do projeto letra. Siga na ordem: pulse -> context -> focus -> spec.
+Fluxo oficial do projeto letra. Siga na ordem: pulse -> direction -> spec.
 
 ## Pré-sessão
 - Rode `letra pulse`
-- Leia `AGENTS.md`, `context.md`, `focus.md`, `specs/<foco>`
-- Não mova `focus.md` manualmente; use `letra focus`
+- Leia `AGENTS.md` e a direção do item (`letra direction --item <ITEM> --json`): ela traz o objetivo da spec, os caminhos da spec e dos ACs e o histórico de rework
+- Não use `focus.md` nem `letra focus`: foram removidos; o estado vem da direção
 
 ## Regras fixas
 - Use `letra flow move ... --auto`; nunca use `--force`

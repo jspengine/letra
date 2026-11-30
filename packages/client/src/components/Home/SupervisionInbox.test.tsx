@@ -21,7 +21,7 @@ describe("SupervisionInbox", () => {
 				]}
 				signals={[]}
 				activity={[]}
-				primaryItemId="ITEM-9"
+				primaryWork={{ id: "ITEM-9", title: "ITEM-9" }}
 				onReviewDecision={onReviewDecision}
 				onOpenItem={vi.fn()}
 				onOpenActivity={vi.fn()}
@@ -71,7 +71,7 @@ describe("SupervisionInbox", () => {
 						itemId: "ITEM-62",
 					},
 				]}
-				primaryItemId="ITEM-62"
+				primaryWork={{ id: "ITEM-62", title: "ITEM-62" }}
 				onReviewDecision={vi.fn()}
 				onOpenItem={vi.fn()}
 				onOpenActivity={vi.fn()}
@@ -103,7 +103,7 @@ describe("SupervisionInbox", () => {
 				decisions={[]}
 				signals={[]}
 				activity={[]}
-				primaryItemId="ITEM-62"
+				primaryWork={{ id: "ITEM-62", title: "ITEM-62" }}
 				onReviewDecision={vi.fn()}
 				onOpenItem={onOpenItem}
 				onOpenActivity={vi.fn()}

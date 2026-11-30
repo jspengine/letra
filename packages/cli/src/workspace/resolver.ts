@@ -295,7 +295,7 @@ export function clearWorkspaceCache(): void {
 
 /**
  * Resolve the effective workspace data directory (the directory that contains
- * workflow.json, specs/, focus.md, etc.) given a starting root — **without**
+ * workflow.json, specs/, etc.) given a starting root — **without**
  * walking up the filesystem tree, so initialization and explicit paths behave
  * deterministically.
  *
@@ -387,10 +387,6 @@ export function getSessionLogPath(root: string): string {
 
 export function getHealthRecordPath(root: string): string {
 	return join(getLetraDir(root), "health-record.json");
-}
-
-export function getFocusPath(root: string): string {
-	return join(getLetraDir(root), "focus.md");
 }
 
 export function getConfigPath(root: string): string {

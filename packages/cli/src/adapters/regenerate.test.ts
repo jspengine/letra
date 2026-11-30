@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { loadWorkflow, saveWorkflow } from "../commands/flow-init.js";
 import { syncMirror, syncNow } from "../commands/sync.js";
 import { clearWorkspaceCache } from "../workspace/resolver.js";
 import { detectGeneratedArtifacts, regenerateLocationAdapters } from "./regenerate.js";
@@ -102,4 +103,37 @@ describe("adapter regeneration (ITEM-19/27)", () => {
 		expect(statSync(workflowPath).mtimeMs).toBe(workflowMtime);
 		expect(synced.filesUpdated.some((path) => path.includes(".letra/workflow.json"))).toBe(false);
 	});
-});
+
+	it("ITEM-78 AC5: an old workflow with primaryItemId and a focus.md opens, the field is ignored, and sync removes focus.md", async () => {
+		const root = tempDir("letra-regen-focus-");
+		const workflowPath = join(root, "workflow.json");
+		writeFileSync(
+			workflowPath,
+			JSON.stringify({
+				version: "1.0",
+				name: "Old",
+				createdAt: "2026-01-01T00:00:00.000Z",
+				updatedAt: "2026-01-01T00:00:00.000Z",
+				stages: [{ id: "code", name: "Code", order: 0 }],
+				items: [{ id: "ITEM-1", description: "x", stage: "code", createdAt: "2026-01-01T00:00:00.000Z" }],
+				tools: [],
+				primaryItemId: "ITEM-1",
+			}),
+		);
+		writeFileSync(join(root, "focus.md"), "# Focus: old-spec\n**Item**: ITEM-1\n");
+
+		const dryRun = await syncNow(root, { dryRun: true });
+		expect(dryRun.ok).toBe(true);
+		expect(dryRun.filesUpdated).toContain(join(root, "focus.md"));
+		expect(existsSync(join(root, "focus.md"))).toBe(true);
+
+		const synced = await syncNow(root);
+		expect(synced.ok).toBe(true);
+		expect(synced.filesUpdated).toContain(join(root, "focus.md"));
+		expect(existsSync(join(root, "focus.md"))).toBe(false);
+
+		const loaded = loadWorkflow(root);
+		expect(loaded?.items.map((item) => item.id)).toEqual(["ITEM-1"]);
+		saveWorkflow(root, loaded!);
+		expect("primaryItemId" in JSON.parse(readFileSync(workflowPath, "utf8"))).toBe(false);
+	});});

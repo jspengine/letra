@@ -72,7 +72,6 @@ interface Props {
 	activity: ActivityEvent[];
 	signalsAvailable?: boolean;
 	activityAvailable?: boolean;
-	primaryItemId?: string;
 	primaryWork?: FocusedWork;
 	onReviewDecision: (itemId: string) => void;
 	onOpenItem: (itemId: string) => void;
@@ -184,7 +183,6 @@ export default function SupervisionInbox({
 	activity,
 	signalsAvailable = true,
 	activityAvailable = true,
-	primaryItemId,
 	primaryWork,
 	onReviewDecision,
 	onOpenItem,
@@ -194,14 +192,7 @@ export default function SupervisionInbox({
 	onScanHealth,
 	healthBusy = false,
 }: Props) {
-	const focusedWork =
-		primaryWork ??
-		(primaryItemId
-			? {
-					id: primaryItemId,
-					title: primaryItemId,
-				}
-			: null);
+	const focusedWork = primaryWork ?? null;
 
 	const nextAction = decisions[0]
 		? {

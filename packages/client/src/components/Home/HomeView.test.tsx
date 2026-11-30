@@ -18,17 +18,14 @@ const workflow: Workflow = {
 			stage: "review",
 			createdAt: "2026-07-01T00:00:00.000Z",
 			spec: "diagnostics-hub",
+			claimedBy: "implementer",
 		},
 	],
-	primaryItemId: "ITEM-29",
 };
 
 function mockFetch() {
 	const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
 		const url = String(input);
-		if (url === "/api/focus") {
-			return Response.json({ active: true, spec: "diagnostics-hub" });
-		}
 		if (url === "/api/health") {
 			return Response.json({
 				summary: { novo: 1, ciente: 0, resolvido: 0, descartado: 0 },

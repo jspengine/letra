@@ -35,8 +35,6 @@ function sources(overrides: Partial<ActivityContextSources> = {}): ActivityConte
 		activePhaseHarness: null,
 		activeReviewExpectation: null,
 		activeGateExpectation: null,
-		focus: null,
-		focusDiverged: false,
 		spec: null,
 		activeAlerts: [],
 		lastActions: [],

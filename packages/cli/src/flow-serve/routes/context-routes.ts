@@ -1,4 +1,3 @@
-import type { clearFocusFile, writeFocusFile } from "../../adapters/focus-sync.js";
 import type { pulse } from "../../commands/pulse.js";
 import type { sitrep } from "../../commands/sitrep.js";
 import type { logEntry, queryLog, queryLogWithMeta } from "../../session-log.js";
@@ -7,8 +6,6 @@ import type {
 	buildRequestedActivityContext,
 	contextFileExists,
 	readDecisions,
-	readFocusDocument,
-	readFocusState,
 } from "../context.js";
 import type { readAllowedContextFile } from "../specs.js";
 import type { getRecurringSystemActions } from "../system-actions.js";
@@ -16,13 +13,9 @@ import { HttpBodyError, readJson, sendError, sendJson } from "../http.js";
 import type { RouteHandler } from "../router.js";
 
 export interface ContextRouteDependencies {
-	clearFocusFile: typeof clearFocusFile;
-	writeFocusFile: typeof writeFocusFile;
 	logEntry: typeof logEntry;
 	queryLog: typeof queryLog;
 	queryLogWithMeta: typeof queryLogWithMeta;
-	readFocusState: typeof readFocusState;
-	readFocusDocument: typeof readFocusDocument;
 	readDecisions: typeof readDecisions;
 	readAllowedContextFile: typeof readAllowedContextFile;
 	contextFileExists: typeof contextFileExists;
@@ -40,40 +33,6 @@ function sendBodyError(error: unknown, res: Parameters<typeof sendError>[0]): vo
 
 export function createContextRoutes(dependencies: ContextRouteDependencies): RouteHandler {
 	return async ({ method, path, req, res, url, workspaceRoot, workspaceDir }) => {
-		if (path === "/api/focus") {
-			if (method === "DELETE") {
-				dependencies.clearFocusFile(workspaceRoot);
-				dependencies.logEntry(workspaceRoot, "focus_clear", "Focus cleared via UI");
-				dependencies.broadcast();
-				sendJson(res, 200, { active: false });
-				return true;
-			}
-			if (method === "POST") {
-				try {
-					const data = await readJson<{ spec?: string; itemId?: string }>(req);
-					const spec = data.spec || "unknown";
-					const itemId = data.itemId || "";
-					dependencies.writeFocusFile(workspaceRoot, spec, itemId);
-					dependencies.logEntry(workspaceRoot, "focus_set", `Focus set via UI: ${spec}`, {
-						itemId,
-					});
-					dependencies.broadcast();
-					sendJson(res, 200, { active: true, spec, itemId });
-				} catch (error) {
-					sendBodyError(error, res);
-				}
-				return true;
-			}
-			const state = dependencies.readFocusState(workspaceDir);
-			const content = dependencies.readFocusDocument(workspaceDir);
-			sendJson(
-				res,
-				200,
-				state.active ? { ...state, content: content ?? "" } : { active: false },
-			);
-			return true;
-		}
-
 		if (path === "/api/context") {
 			const file = url.searchParams.get("file") || "context.md";
 			if (file === "decisions") {

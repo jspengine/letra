@@ -3,7 +3,6 @@ import type { GateDecision, ResolvedFlowDefinition } from "@letra/types";
 import type { Workflow } from "../../commands/flow-init.js";
 import type { loadHealthRecord } from "../../health-record.js";
 import type { logEntry } from "../../session-log.js";
-import type { writeFocusFile } from "../../adapters/focus-sync.js";
 import type { writeWorkflow } from "../../commands/flow-init.js";
 import type { resolveActiveFlowFor } from "../../flow-definition/resolve.js";
 import {
@@ -42,7 +41,6 @@ import type { HumanSessionGateway } from "../human-session.js";
 export interface ItemRouteDependencies {
   writeWorkflow: typeof writeWorkflow;
   loadHealthRecord: typeof loadHealthRecord;
-  writeFocusFile: typeof writeFocusFile;
   logEntry: typeof logEntry;
   resolveActiveFlow: typeof resolveActiveFlowFor;
   broadcast: () => void;
@@ -753,32 +751,6 @@ export function createItemRoutes(
       } catch (error) {
         sendBodyError(error, res);
       }
-      return true;
-    }
-
-    const focusId = routeParam(path, "/api/items/:id/focus");
-    if (focusId !== null && method === "POST") {
-      if (!workflow) {
-        sendError(res, 404, "No workflow");
-        return true;
-      }
-      const item = workflow.items.find((candidate) => candidate.id === focusId);
-      if (!item) {
-        sendError(res, 404, "Item not found");
-        return true;
-      }
-      const specName = item.spec || focusId;
-      dependencies.writeFocusFile(workspaceRoot, specName, item.id);
-      dependencies.logEntry(
-        workspaceRoot,
-        "focus_set",
-        `Focus set via UI: ${specName}`,
-        {
-          itemId: focusId,
-        },
-      );
-      dependencies.broadcast();
-      sendJson(res, 200, { itemId: focusId, spec: specName });
       return true;
     }
 

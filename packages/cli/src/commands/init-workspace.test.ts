@@ -20,7 +20,6 @@ const CANONICAL_WORKSPACE_FILES = [
 	"workflow.json",
 	"workspace.json",
 	"context.md",
-	"focus.md",
 	"constitution.md",
 	"constraints.md",
 	"glossary.md",

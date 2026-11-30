@@ -9,7 +9,6 @@ import type { Workflow } from "../commands/flow-init.js";
 import { createAgentDirectionSnapshot, extractSpecOutcome, MAX_OUTCOME_LENGTH, resolveAgentDirection, resolveDirection } from "./service.js";
 import { createExecutionRun } from "../execution-runs/store.js";
 import { readExecutionRuns } from "../execution-runs/store.js";
-import { writeFocusFile } from "../adapters/focus-sync.js";
 import { saveWorkflow } from "../commands/flow-init.js";
 import { createWorkflowDefinition, createWorkflowDraft, updateWorkflowDraft } from "../workflow-versions/service.js";
 
@@ -352,7 +351,7 @@ describe("AgentDirectionService", () => {
 		expect(snapshot.item?.id).toBe("ITEM-2");
 		expect(snapshot.run).toMatchObject({ id: "RUN-2", itemId: "ITEM-2", executorId: "executor-a" });
 		expect(snapshot.pendingAC?.id).toBe("AC9");
-		writeFocusFile(root, "adapter-platform-v2", "ITEM-1");
+		writeFileSync(join(root, ".letra", "focus.md"), "# Focus: adapter-platform-v2\n**Item**: ITEM-1\n");
 		const afterAttentionChange = resolveAgentDirection(root, undefined, { runId: "RUN-2" });
 		expect(afterAttentionChange.revision).toBe(snapshot.revision);
 		expect(afterAttentionChange.item?.id).toBe("ITEM-2");
@@ -365,12 +364,12 @@ describe("AgentDirectionService", () => {
 		expect(() => resolveDirection(root, { runId: "RUN-EXPIRED" })).toThrow("RUN_INACTIVE");
 	});
 
-	it("does not use focus or primaryItemId as execution direction without a Run", () => {
+	it("ignores a leftover focus.md and a legacy primaryItemId as execution direction without a Run", () => {
 		const root = tempRoot();
 		const currentWorkflow = workflow();
-		currentWorkflow.primaryItemId = "ITEM-1";
+		(currentWorkflow as Workflow & { primaryItemId?: string }).primaryItemId = "ITEM-1";
 		writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify(currentWorkflow));
-		writeFocusFile(root, "adapter-platform-v2", "ITEM-1");
+		writeFileSync(join(root, ".letra", "focus.md"), "# Focus: adapter-platform-v2\n**Item**: ITEM-1\n");
 
 		const legacy = resolveAgentDirection(root);
 		const direction = resolveDirection(root);
@@ -385,7 +384,7 @@ describe("AgentDirectionService", () => {
 	it("reconstructs the same Run direction after restart from durable state only", () => {
 		const root = tempRoot();
 		const currentWorkflow = workflow();
-		currentWorkflow.primaryItemId = "ITEM-1";
+		(currentWorkflow as Workflow & { primaryItemId?: string }).primaryItemId = "ITEM-1";
 		saveWorkflow(root, currentWorkflow);
 		const { version } = publishTestWorkflow(root, "Reconstruct Flow");
 		const now = "2026-07-04T00:00:00.000Z";
@@ -400,7 +399,7 @@ describe("AgentDirectionService", () => {
 		const before = resolveDirection(root, { runId: "RUN-RECONSTRUCT" });
 
 		// Simulate a fresh resolver process with contradictory, non-canonical projections.
-		writeFocusFile(root, "different-spec", "ITEM-OTHER");
+		writeFileSync(join(root, ".letra", "focus.md"), "# Focus: different-spec\n**Item**: ITEM-OTHER\n");
 		writeFileSync(join(root, ".letra", "context.md"), "# Context\n\n<!-- sitrep:start -->\nITEM-OTHER\n<!-- sitrep:end -->\n");
 		const reconstructed = resolveDirection(root, { runId: "RUN-RECONSTRUCT" });
 

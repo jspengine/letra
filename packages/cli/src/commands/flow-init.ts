@@ -170,7 +170,6 @@ export interface Workflow {
 	items: Item[];
 	tools: string[];
 	webhooks?: WebhookConfig[];
-	primaryItemId?: string;
 	state?: {
 		currentStage?: string;
 		locked?: boolean;
@@ -409,6 +408,15 @@ export function loadWorkflow(root: string): Workflow | null {
 	}
 }
 
+/**
+ * ITEM-78: primaryItemId is gone. A workflow written by an older version may still
+ * carry it; it is ignored on read and dropped on the next write.
+ */
+function withoutLegacyFields(workflow: Workflow): Workflow {
+	const { primaryItemId: _ignored, ...rest } = workflow as Workflow & { primaryItemId?: string };
+	return rest;
+}
+
 export function saveWorkflow(root: string, workflow: Workflow): void {
 	withWorkspaceTransactionLockSync(root, () => saveWorkflowUnlocked(root, workflow));
 }
@@ -426,7 +434,7 @@ function saveWorkflowUnlocked(root: string, workflow: Workflow): void {
 			// best-effort backup
 		}
 	}
-	const body = JSON.stringify(workflow, null, 2);
+	const body = JSON.stringify(withoutLegacyFields(workflow), null, 2);
 	const staged = stagedSnapshotWrites(workflow);
 	if (staged && staged.size > 0) {
 		// ITEM-88: the snapshot files staged by the operation and workflow.json
@@ -478,13 +486,13 @@ export type WriteWorkflowSource =
 	| "init"
 	| "stage-drift"
 	| "web-ui"
-	| "web-ui-gate-decision"
-	| "focus";
+	| "web-ui-gate-decision";
 
 export interface WriteWorkflowOptions {
 	workflow: Workflow;
 	source: WriteWorkflowSource;
-	primaryItemId?: string;
+	/** Item whose direction expectedRevision is compared against; without it, the workspace direction. */
+	itemId?: string;
 	skipAdapters?: boolean;
 	skipSitrep?: boolean;
 	skipLog?: boolean;
@@ -540,7 +548,7 @@ export interface WorkflowConfigRefusal {
 }
 
 export interface UpdateWorkflowConfigOptions
-	extends Omit<WriteWorkflowOptions, "workflow" | "primaryItemId" | "expectedRevision"> {
+	extends Omit<WriteWorkflowOptions, "workflow" | "itemId" | "expectedRevision"> {
 	/**
 	 * Applies the change to the workflow read under the lock. Synchronous on
 	 * purpose: nothing can be awaited between that read and the write.
@@ -608,7 +616,7 @@ async function writeWorkflowUnlocked(
 	const {
 		workflow,
 		source,
-		primaryItemId,
+		itemId,
 		skipAdapters,
 		skipSitrep,
 		skipLog,
@@ -628,10 +636,10 @@ async function writeWorkflowUnlocked(
 		// Same direction the operations compare (ITEM-39): a private copy of
 		// the item/Run selection here diverged from them once a Run was active.
 		const { resolveOperationDirection } = await import("../agent-direction/service.js");
-		const existingTarget = primaryItemId
-			? loadWorkflow(root)?.items.some((item) => item.id === primaryItemId) === true
+		const existingTarget = itemId
+			? loadWorkflow(root)?.items.some((item) => item.id === itemId) === true
 			: false;
-		const currentRevision = resolveOperationDirection(root, existingTarget ? { itemId: primaryItemId } : {}).revision;
+		const currentRevision = resolveOperationDirection(root, existingTarget ? { itemId } : {}).revision;
 		if (currentRevision !== options.expectedRevision) {
 			return { ok: false, filesUpdated: [], error: `DIRECTION_STALE: expected ${options.expectedRevision}, current ${currentRevision}` };
 		}
@@ -641,7 +649,6 @@ async function writeWorkflowUnlocked(
 	let graveIssueCount = 0;
 
 	// 1. Persist workflow.json
-	if (primaryItemId) workflow.primaryItemId = primaryItemId;
 	saveWorkflow(root, workflow);
 	filesUpdated.push(".letra/workflow.json");
 
@@ -678,8 +685,8 @@ async function writeWorkflowUnlocked(
 
 	// 3. Regenerate adapters (AC9.5: pass grave issue count for top warning)
 	if (!skipAdapters && workflow.tools && workflow.tools.length > 0) {
-		const activeStage = primaryItemId
-			? workflow.items.find((i) => i.id === primaryItemId)?.stage
+		const activeStage = itemId
+			? workflow.items.find((i) => i.id === itemId)?.stage
 			: workflow.items[0]?.stage;
 		const adapterOpts = {
 			source: "flow-move" as const,
@@ -689,7 +696,7 @@ async function writeWorkflowUnlocked(
 				items: workflow.items,
 			},
 			activeStageId: activeStage || workflow.stages[0]?.id || "backlog",
-			primaryItemId: primaryItemId || workflow.items[0]?.id,
+			primaryItemId: itemId || workflow.items[0]?.id,
 			graveIssueCount: graveIssueCount > 0 ? graveIssueCount : undefined,
 			workspaceDir: resolution?.workspaceDir,
 			quiet,

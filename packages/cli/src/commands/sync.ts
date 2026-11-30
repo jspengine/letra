@@ -1,37 +1,13 @@
-import { existsSync, readFileSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { Command } from "commander";
 import chalk from "chalk";
 import { loadWorkflow } from "./flow-init.js";
-import { readFocusFile } from "../adapters/focus-sync.js";
 import { regenerateLocationAdapters } from "../adapters/regenerate.js";
 import { applyUsageHook, type UsageHookResult } from "../adapters/claude-settings.js";
 import { clearWorkspaceCache, getLetraDir, LETRA_FOLDER, resolveWorkspaceRoot } from "./../workspace/resolver.js";
 import { inspectWorkspaceIntegrity } from "../workspace/integrity.js";
 import { logEntry } from "../session-log.js";
-
-export async function validateFocus(
-	focusSpec: string,
-	items: Array<{ id: string; spec?: string; stage: string; description: string }>,
-	stages: Array<{ id: string }>,
-): Promise<string[]> {
-	const warnings: string[] = [];
-	const doneIds = new Set(stages.filter((s) => s.id === "done").map((s) => s.id));
-	const matchingItems = items.filter((i) => i.spec === focusSpec);
-
-	if (matchingItems.length === 0) {
-		warnings.push(`Focus spec "${focusSpec}" does not match any item's spec in workflow`);
-	} else {
-		for (const item of matchingItems) {
-			if (doneIds.has(item.stage)) {
-				warnings.push(
-					`Focus spec "${focusSpec}" matches ${item.id} which is in "done" stage`,
-				);
-			}
-		}
-	}
-	return warnings;
-}
 
 /**
  * Regenerate the agent instruction files of every location of the active
@@ -68,6 +44,21 @@ export function regenerateWorkspaceAdapters(
 	return { ok: true, filesUpdated, conflicts };
 }
 
+/** ITEM-78: removes the focus.md that an older Letra generated; lists it on a dry run. */
+export function removeLegacyFocusFiles(rootPath: string, dryRun: boolean): string[] {
+	const candidates = new Set([
+		join(resolveWorkspaceRoot(rootPath).workspaceDir, "focus.md"),
+		join(getLetraDir(rootPath), "focus.md"),
+	]);
+	const removed: string[] = [];
+	for (const file of candidates) {
+		if (!existsSync(file)) continue;
+		if (!dryRun) rmSync(file, { force: true });
+		removed.push(file);
+	}
+	return removed;
+}
+
 export async function syncNow(
 	rootPath: string,
 	options?: { dryRun?: boolean; skipSitrep?: boolean },
@@ -79,12 +70,10 @@ export async function syncNow(
 	}
 
 	const warnings: string[] = [];
-	const focus = readFocusFile(rootPath);
-	if (focus?.specName) {
-		warnings.push(...(await validateFocus(focus.specName, workflow.items, workflow.stages)));
-	}
 
 	const result = regenerateWorkspaceAdapters(rootPath, { dryRun: options?.dryRun });
+	// ITEM-78: focus.md is derived and gone; sync removes the one an older version left.
+	result.filesUpdated.push(...removeLegacyFocusFiles(rootPath, options?.dryRun === true));
 	for (const path of result.conflicts) {
 		warnings.push(`Arquivo de autoria humana preservado (sem cabeçalho do Letra): ${path}`);
 	}
