@@ -6,6 +6,20 @@ import { presenceProofFor } from "../identity/policy-presence.js";
 import { itemActionPresenceDetails, PRESENCE_OPERATIONS, transitionPresenceDetails } from "../workflow-policy/policy.js";
 import { activityOperation, migrateRunWorkflowOperation } from "../domain-operations/service.js";
 import { signWithHumanPresence } from "../identity/presence.js";
+import { validateExecutionUsage, type ExecutionUsage } from "../usage/execution-usage.js";
+
+/** Parses `--usage-json` of `operation event` (ITEM-93): counts only, same shape as the MCP `usage` field. */
+export function parseUsageJson(text: string): ExecutionUsage {
+	let value: unknown;
+	try {
+		value = JSON.parse(text);
+	} catch {
+		throw new Error("--usage-json must be valid JSON, e.g. '{\"inputTokens\":1200,\"outputTokens\":340}'.");
+	}
+	const checked = validateExecutionUsage(value);
+	if ("error" in checked) throw new Error(`--usage-json: ${checked.error}`);
+	return checked.usage;
+}
 
 function collectEvidence(value: string, previous: string[]): string[] {
 	return [...previous, value];
@@ -89,10 +103,12 @@ export default function operationCommand(): Command {
 		.option("--message <message>", "Mensagem do evento")
 		.option("--recovery <recovery>", "retry, release, handoff ou human")
 		.option("--error-code <code>", "Código da falha")
+		.option("--usage-json <json>", "Real token usage of the adapter, counts only: {\"inputTokens\":N,\"outputTokens\":N,\"cacheReadTokens\":N,\"cacheCreationTokens\":N,\"model\":\"...\"}")
 		.option("--idempotency-key <key>", "Chave idempotente da operação")
-		.action(async (itemId: string, options: { status: "started" | "heartbeat" | "succeeded" | "failed"; executor: string; expectedRevision: string; reason: string; actor: string; message?: string; recovery?: "retry" | "release" | "handoff" | "human"; errorCode?: string; idempotencyKey?: string }) => {
+		.action(async (itemId: string, options: { status: "started" | "heartbeat" | "succeeded" | "failed"; executor: string; expectedRevision: string; reason: string; actor: string; message?: string; recovery?: "retry" | "release" | "handoff" | "human"; errorCode?: string; usageJson?: string; idempotencyKey?: string }) => {
 			const { recordExecutionEvent } = await import("../domain-operations/service.js");
-			printJson(await recordExecutionEvent(resolve(process.cwd()), { itemId, status: options.status, executorId: options.executor, expectedRevision: options.expectedRevision, reason: options.reason, actor: options.actor, message: options.message, recovery: options.recovery, errorCode: options.errorCode, idempotencyKey: options.idempotencyKey }));
+			const usage = options.usageJson === undefined ? undefined : parseUsageJson(options.usageJson);
+			printJson(await recordExecutionEvent(resolve(process.cwd()), { itemId, status: options.status, executorId: options.executor, expectedRevision: options.expectedRevision, reason: options.reason, actor: options.actor, message: options.message, recovery: options.recovery, errorCode: options.errorCode, ...(usage ? { usage } : {}), idempotencyKey: options.idempotencyKey }));
 		});
 
 	command
