@@ -21,6 +21,7 @@ import {
 	requestTransitionOperation,
 	runValidationOperation,
 	claimOperation,
+	nextWorkOperation,
 	recordExecutionEvent,
 	activityOperation,
 	submitEvidenceOperation,
@@ -166,6 +167,7 @@ export const AGENT_PROFILE_TOOLS: ReadonlySet<string> = new Set([
 	"load_reference",
 	// 2. Assumir e executar a Run.
 	"claim",
+	"next_work",
 	"execution_event",
 	// 3. Provar o trabalho.
 	"submit_evidence",
@@ -482,6 +484,11 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		const expected = expectedSha256 ?? reference.sha256;
 		const verified = expected === sha256;
 		return reply({ id, path: reference.path, status: verified ? "current" : "stale", reasonCode: verified ? null : "REFERENCE_STALE", expectedSha256: expected, sha256, verified, content });
+	});
+	server.registerTool("next_work", { description: "Pede o próximo item do seu papel: o workflow escolhe, respeita o WIP, puxa da fila ready e faz o claim.", inputSchema: { role: z.string(), executorId: z.string().optional() }, annotations: mutationAnnotations }, async (input) => {
+		const executorId = input.executorId ?? sessionExecutor();
+		if (!executorId) return reply({ outcome: "rejected", reasonCode: "EXECUTOR_REQUIRED", reason: "Informe executorId: esta sessão não tem um executor derivado.", humanRequired: false });
+		return reply(await nextWorkOperation(operationRoot, { ...input, executorId }));
 	});
 	server.registerTool("claim", { description: "Solicita claim exclusivo.", inputSchema: { itemId: z.string(), executorId: z.string(), capability: z.string(), expectedRevision, reason, ttlMinutes: z.number().optional(), idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await claimOperation(operationRoot, { ...input, actor: mcpActor() })));
 	// ITEM-69: who may create, change, activate and remove an item is the

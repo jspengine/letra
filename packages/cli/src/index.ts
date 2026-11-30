@@ -21,6 +21,7 @@ import resumeCommand from "./commands/resume.js";
 import hookCommand from "./commands/hook.js";
 import mcpCommand from "./commands/mcp.js";
 import operationCommand from "./commands/operation.js";
+import workCommand from "./commands/work.js";
 import { init } from "./commands/init.js";
 import { lint } from "./commands/lint.js";
 import { specCatalog, specNew } from "./commands/spec.js";
@@ -180,6 +181,7 @@ program.addCommand(hookCommand());
 program.addCommand(resumeCommand());
 program.addCommand(mcpCommand());
 program.addCommand(operationCommand());
+program.addCommand(workCommand());
 program.addCommand(decisionCommand());
 program
 	.command("push [path]")

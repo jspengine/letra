@@ -15,11 +15,14 @@ import type {
   AgentDirectionSnapshot,
   AgentRegistry,
   AgentRuntimeBinding,
+  PullOrder,
   ResolvedFlowStage,
   RunEntity,
   StageActionName,
 } from "@letra/types";
 import type { Item, Workflow } from "../commands/flow-init.js";
+import { normalizeStageZone } from "@letra/types";
+import { hasLiveClaim as itemHasLiveClaim, roleFlowStages, selectWork } from "../work-queue/select.js";
 import {
   createAgentDirectionSnapshot,
   resolveAgentDirection,
@@ -43,6 +46,7 @@ import { evaluateTransitionRepetition } from "../workflow-versions/repetition-po
 import { PUBLISH_INITIAL_VERSION_COMMAND } from "../workflow-versions/bootstrap.js";
 import {
   claimCommand,
+  stageWorkCapability,
   claimTarget,
   requiredCapability,
   retryCapability,
@@ -238,6 +242,24 @@ export interface OperationResult {
   securitySummary?: SecurityReviewSummary;
   createdItem?: Pick<Item, "id" | "description" | "stage" | "spec">;
   linkedSpec?: string;
+  /** ITEM-71: what 
+ext_work handed out. */
+  work?: {
+    itemId: string;
+    stage: string;
+    /** The eady stage the item was pulled from, when it was. */
+    pulledFrom?: string;
+    order: PullOrder;
+  };
+  /** ITEM-71: why 
+ext_work handed nothing out. */
+  blocked?: {
+    queued: number;
+    claimed: string[];
+    dependencies: string[];
+    handoff: string[];
+    wip: Array<{ stageId: string; limit: number; occupants: string[]; waiting: string[] }>;
+  };
 }
 
 interface OperationContext {
@@ -2704,6 +2726,202 @@ async function claimOperationLocked(
   );
 }
 
+// ---------------------------------------------------------------------------
+// ITEM-71 (spec proximo-trabalho): next_work
+// ---------------------------------------------------------------------------
+
+export interface NextWorkInput {
+  /** The role asking for work; `roles` lets one actor hold several. */
+  role: string;
+  roles?: string[];
+  executorId: string;
+  capability?: string;
+  ttlMinutes?: number;
+  reason?: string;
+  idempotencyKey?: string;
+}
+
+export type NextWorkResult = OperationResult;
+
+/** Reading the direction takes the workspace lock; a short wait is not a failure of `next_work`. */
+async function retryBusy<T>(work: () => T | Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await work();
+    } catch (error) {
+      if (attempt >= 12 || !(error instanceof Error) || error.message !== "WORKSPACE_TRANSACTION_BUSY") throw error;
+      await new Promise((done) => setTimeout(done, 25 + attempt * 25));
+    }
+  }
+}
+
+async function pullItemInto(
+  root: string,
+  itemId: string,
+  stageId: string,
+): Promise<boolean> {
+  const workflow = loadWorkflow(root);
+  const item = workflow?.items.find((candidate) => candidate.id === itemId);
+  if (!workflow || !item) return false;
+  const now = new Date().toISOString();
+  item.stage = stageId;
+  item.stageEnteredAt = now;
+  workflow.updatedAt = now;
+  const written = await retryBusy(async () =>
+    writeWorkflow(root, {
+      workflow,
+      source: "flow-move",
+      itemId,
+      skipSitrep: true,
+      skipLog: true,
+      skipAdapters: true,
+      quiet: true,
+      confineAdapterWrites: true,
+      expectedRevision: directionForOperation(root, { itemId }).revision,
+    }),
+  );
+  return written.ok;
+}
+
+/**
+ * Hands the next item of the role to the caller: select, pull from `ready` when the
+ * stage declares it, and claim, as one request. Exclusivity is the claim's (ITEM-58):
+ * two callers that pick the same item cannot both get it, and the one that loses
+ * takes the next. A pulled item whose claim then fails goes back to `ready`, so it
+ * never stays in the stage without an owner because of this operation.
+ */
+export async function nextWorkOperation(
+  root: string,
+  input: NextWorkInput,
+): Promise<NextWorkResult> {
+  const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
+  const roles = [...new Set([input.role, ...(input.roles ?? [])].map((role) => role.trim()).filter(Boolean))];
+  const reason = input.reason?.trim() || "next_work";
+  const before = await retryBusy(() => directionForOperation(workspaceRoot, {}));
+  const context: OperationContext = { expectedRevision: before.revision, reason, actor: roles[0] };
+  const subject = { operation: "next_work" };
+  const refuse = (
+    code: string,
+    message: string,
+    guidance: RefusalGuidance = {},
+    extra: Pick<NextWorkResult, "blocked"> = {},
+  ): NextWorkResult => ({
+    ...rejected(workspaceRoot, before, code, message, context, subject, guidance),
+    ...extra,
+  });
+
+  const invalid = guardInvalidWorkspace(workspaceRoot, context, subject);
+  if (invalid) return invalid;
+  if (roles.length === 0)
+    return refuse("ROLE_REQUIRED", "next_work exige o papel de quem pede trabalho (--role).");
+  const flow = resolveActiveFlow(workspaceRoot).flow;
+  if (!flow || !loadWorkflow(workspaceRoot))
+    return refuse("WORKFLOW_NOT_CONFIGURED", "Não há workflow publicado neste workspace.");
+
+  // AC9: a role that no flow stage staffs has nothing to ask for; say which roles do.
+  if (roleFlowStages(flow, roles).length === 0) {
+    const staffed = [
+      ...new Set(
+        flow.stages
+          .filter((stage) => normalizeStageZone(stage.zone) === "flow")
+          .flatMap((stage) => stage.roleIds),
+      ),
+    ];
+    return refuse(
+      "ROLE_NOT_ALLOWED",
+      `Nenhum estágio do fluxo é atendido por ${roles.join(", ")}. Papéis que atendem estágios: ${staffed.join(", ") || "nenhum"}.`,
+      staffed[0]
+        ? { nextCommand: `letra work next --role ${staffed[0]} --executor ${input.executorId}` }
+        : {},
+    );
+  }
+
+  const tried = new Set<string>();
+  let lastRefusal: OperationResult | undefined;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const workflow = await retryBusy(() => loadWorkflow(workspaceRoot));
+    if (!workflow) break;
+    const selection = selectWork({ workflow, flow, roles });
+    const candidate = selection.eligible.find((entry) => !tried.has(entry.item.id));
+    if (!candidate) {
+      if (lastRefusal) return { ...lastRefusal } as NextWorkResult;
+      const blocked = { queued: selection.queued, ...selection.blocked };
+      const full = selection.blocked.wip[0];
+      if (full)
+        return refuse(
+          "WIP_LIMIT_REACHED",
+          `O estágio ${full.stageId} está no limite de WIP (${full.limit}), ocupado por ${full.occupants.join(", ")}; aguardam: ${full.waiting.join(", ")}.`,
+          {},
+          { blocked },
+        );
+      const motives = [
+        selection.queued === 0 ? "a fila está vazia" : "",
+        blocked.claimed.length ? `com claim vigente: ${blocked.claimed.join(", ")}` : "",
+        blocked.dependencies.length ? `com dependências pendentes: ${blocked.dependencies.join(", ")}` : "",
+        blocked.handoff.length ? `reservados por handoff a outro papel: ${blocked.handoff.join(", ")}` : "",
+      ].filter(Boolean);
+      return refuse(
+        "NO_ELIGIBLE_WORK",
+        `Nenhum item elegível para ${roles.join(", ")}: ${motives.join("; ")}.`,
+        {},
+        { blocked },
+      );
+    }
+    tried.add(candidate.item.id);
+    const { item, target, from, pulled } = candidate;
+    const capability = input.capability ?? stageWorkCapability(target.id, flow);
+    const claimRole = roles.find((role) => target.roleIds.includes(role)) ?? roles[0]!;
+    if (!capability) {
+      lastRefusal = refuse(
+        "CAPABILITY_UNKNOWN",
+        `O estágio ${target.id} não declara a capability do seu trabalho; passe --capability.`,
+      );
+      continue;
+    }
+    if (pulled && !(await pullItemInto(workspaceRoot, item.id, target.id))) {
+      lastRefusal = refuse(
+        "PULL_FAILED",
+        `Não foi possível mover ${item.id} de ${from.id} para ${target.id}; nada foi alterado.`,
+      );
+      continue;
+    }
+    let claimed: OperationResult | undefined;
+    for (let busy = 0; busy < 5; busy += 1) {
+      claimed = await claimOperation(workspaceRoot, {
+        itemId: item.id,
+        executorId: input.executorId,
+        capability,
+        actor: claimRole,
+        ttlMinutes: input.ttlMinutes,
+        reason,
+        expectedRevision: (await retryBusy(() => directionForOperation(workspaceRoot, { itemId: item.id }))).revision,
+        ...(input.idempotencyKey ? { idempotencyKey: `${input.idempotencyKey}:${item.id}` } : {}),
+      });
+      if (claimed.reasonCode !== "WORKSPACE_BUSY") break;
+      await new Promise((done) => setTimeout(done, 40 + busy * 30));
+    }
+    if (claimed?.outcome === "accepted") {
+      return {
+        ...claimed,
+        work: {
+          itemId: item.id,
+          stage: target.id,
+          ...(pulled ? { pulledFrom: from.id } : {}),
+          order: target.pull?.order ?? "rank",
+        },
+      };
+    }
+    lastRefusal = claimed;
+    if (pulled) {
+      // Taken by someone else in the meantime: the item is theirs. Otherwise it goes back.
+      const current = loadWorkflow(workspaceRoot)?.items.find((entry) => entry.id === item.id);
+      if (current && !itemHasLiveClaim(current, Date.now())) await pullItemInto(workspaceRoot, item.id, from.id);
+    }
+  }
+  return lastRefusal
+    ? ({ ...lastRefusal } as NextWorkResult)
+    : refuse("NO_ELIGIBLE_WORK", "Nenhum item pôde ser reivindicado agora.");
+}
 export async function recordExecutionEvent(
   root: string,
   input: ExecutionEventInput,

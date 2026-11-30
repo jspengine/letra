@@ -576,11 +576,25 @@ export interface FlowDefinitionWarning {
 export type StageActors = "any" | "human-only";
 export const STAGE_ACTORS: readonly StageActors[] = ["any", "human-only"];
 
+/** ITEM-71: how `next_work` orders the eligible items of a stage. `rank` is the default. */
+export const PULL_ORDERS = ["rank", "fifo", "downstream-first"] as const;
+export type PullOrder = (typeof PULL_ORDERS)[number];
+
+/** ITEM-71: the `ready` stage a stage pulls from, and the order it pulls in. */
+export interface StagePull {
+	from: string;
+	order?: PullOrder;
+}
+
 export interface ResolvedFlowStage {
 	id: string;
 	name: string;
 	order: number;
 	zone?: StageZone;
+	/** ITEM-71: limit of items in the stage; absent means no limit. */
+	wip?: number;
+	/** ITEM-71: the ready stage this one pulls from. */
+	pull?: StagePull;
 	description?: string;
 	/** Absent means `any`. */
 	actors?: StageActors;

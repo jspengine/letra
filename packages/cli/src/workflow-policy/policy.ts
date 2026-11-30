@@ -14,6 +14,9 @@ import {
 	STAGE_ACTION_NAMES,
 	type StageActionName,
 	type StageActors,
+	PULL_ORDERS,
+	type PullOrder,
+	type StagePull,
 } from "@letra/types";
 
 /**
@@ -167,6 +170,19 @@ export function readGateDecisions(value: unknown): {
 	return Object.keys(decisions).length > 0 ? { decisions, rules } : null;
 }
 
+/** ITEM-71: `wip` and `pull` as the published version declares them; invalid values are dropped (they were rejected at publication). */
+export function readWip(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : undefined;
+}
+
+export function readPull(value: unknown): StagePull | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	const raw = value as Record<string, unknown>;
+	if (typeof raw.from !== "string" || !raw.from.trim()) return undefined;
+	const order = PULL_ORDERS.includes(raw.order as PullOrder) ? (raw.order as PullOrder) : undefined;
+	return { from: raw.from.trim(), ...(order ? { order } : {}) };
+}
+
 /** Zone of a stage declaration: the declared one (old values read as new), else inferred; `ready` is never inferred. */
 export function resolveStageZone(
 	declared: unknown,
@@ -178,6 +194,62 @@ export function resolveStageZone(
 	);
 }
 
+/**
+ * ITEM-71 AC1: `wip` is a positive integer; `pull` is `{ from, order? }` where `from` is a
+ * stage of zone `ready` and `order` is one of the declared rules. A stage with neither
+ * is valid: no limit, order `rank`.
+ */
+function validateWipAndPull(
+	// biome-ignore lint/suspicious/noExplicitAny: published content is untyped JSON, validated field by field here.
+	stage: Record<string, any> | undefined,
+	base: string,
+	zoneOf: Map<string, string | undefined>,
+): PolicyValidationError[] {
+	const errors: PolicyValidationError[] = [];
+	if (stage?.wip !== undefined && readWip(stage.wip) === undefined)
+		errors.push({
+			code: "WIP_INVALID",
+			message: `wip do estágio ${stage?.id} deve ser um inteiro positivo; recebeu ${JSON.stringify(stage.wip)}`,
+			path: `${base}.wip`,
+		});
+	if (stage?.pull === undefined) return errors;
+	const pull = stage.pull as unknown;
+	if (!pull || typeof pull !== "object" || Array.isArray(pull)) {
+		errors.push({
+			code: "PULL_INVALID",
+			message: "pull deve ser um objeto { from, order }",
+			path: `${base}.pull`,
+		});
+		return errors;
+	}
+	const raw = pull as Record<string, unknown>;
+	for (const key of Object.keys(raw))
+		if (!["from", "order"].includes(key))
+			errors.push({
+				code: "PULL_INVALID",
+				message: `campo desconhecido em pull: ${key}`,
+				path: `${base}.pull.${key}`,
+			});
+	if (typeof raw.from !== "string" || !raw.from.trim())
+		errors.push({
+			code: "PULL_INVALID",
+			message: "pull.from deve ser o id de um estágio de zona ready",
+			path: `${base}.pull.from`,
+		});
+	else if (zoneOf.get(raw.from.trim()) !== "ready")
+		errors.push({
+			code: "PULL_FROM_NOT_READY",
+			message: `pull.from aponta para ${raw.from}, que não é um estágio de zona ready`,
+			path: `${base}.pull.from`,
+		});
+	if (raw.order !== undefined && !PULL_ORDERS.includes(raw.order as PullOrder))
+		errors.push({
+			code: "PULL_ORDER_INVALID",
+			message: `pull.order ${String(raw.order)} inválido; use ${PULL_ORDERS.join(", ")}`,
+			path: `${base}.pull.order`,
+		});
+	return errors;
+}
 /**
  * Validates zones, policies and commitment of a workflow definition's stages
  * (AC1, AC2, AC8). The caller adds these errors to its own validation.
@@ -229,6 +301,7 @@ export function validateZonesAndPolicy(
 				path: `${base}.zone`,
 			});
 		errors.push(...validateStageActions(stage?.actions, `${base}.actions`));
+		errors.push(...validateWipAndPull(stage, base, zoneOf));
 		for (const [transitionIndex, transition] of (Array.isArray(stage?.transitions)
 			? stage.transitions
 			: []
