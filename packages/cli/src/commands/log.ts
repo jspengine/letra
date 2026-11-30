@@ -98,14 +98,24 @@ export default function () {
 	cmd.command("session-end")
 		.description("Mark end of session")
 		.option("--item <id>", "Current item at end of session")
-		.action((options: { item?: string }) => {
+		.option("--summary <text>", "What was done in the session (shown by `letra resume`)")
+		.option("--next <text>", "What to do next (shown by `letra resume`)")
+		.action((options: { item?: string; summary?: string; next?: string }) => {
 			const root = resolve(process.cwd());
-			logEntry(root, "session_end", "Sessão encerrada", { itemId: options.item });
+			const details: Record<string, unknown> = {};
+			if (options.summary) details.summary = options.summary;
+			if (options.next) details.next = options.next;
+			logEntry(root, "session_end", "Sessão encerrada", {
+				itemId: options.item,
+				...(Object.keys(details).length > 0 ? { details } : {}),
+			});
 			console.log(chalk.green("Fim de sessão registrado."));
 		});
 
 	cmd.command("usage")
-		.description("Record real token usage from a Claude Code Stop/SubagentStop hook payload read from stdin (counts only)")
+		.description(
+			"Record real token usage from a Claude Code Stop/SubagentStop hook payload read from stdin (counts only)",
+		)
 		.action(async () => {
 			try {
 				const chunks: Buffer[] = [];
@@ -117,11 +127,16 @@ export default function () {
 				} catch {
 					throw new Error("stdin is not the JSON payload of a Claude Code hook.");
 				}
-				const root = typeof payload.cwd === "string" && existsSync(payload.cwd) ? resolve(payload.cwd) : resolve(process.cwd());
+				const root =
+					typeof payload.cwd === "string" && existsSync(payload.cwd)
+						? resolve(payload.cwd)
+						: resolve(process.cwd());
 				recordAgentUsage(root, payload);
 			} catch (error) {
 				// A hook must never break the agent: report on stderr, exit 1 (non-blocking for Claude Code).
-				process.stderr.write(`letra log usage: ${error instanceof Error ? error.message : String(error)}\n`);
+				process.stderr.write(
+					`letra log usage: ${error instanceof Error ? error.message : String(error)}\n`,
+				);
 				process.exitCode = 1;
 			}
 		});
