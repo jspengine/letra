@@ -79,9 +79,9 @@ describe("spec catalog", () => {
 
 	it("writes and reads the canonical inventory in the resolved Letra data directory", () => {
 		const catalog = writeSpecCatalog(root, workflow);
-		expect(specCatalogPath(root)).toBe(join(".letra", "spec-catalog.json"));
+		expect(specCatalogPath(root)).toBe(join(".letra", "derived", "spec-catalog.json"));
 		expect(readSpecCatalog(root)).toEqual(catalog);
-		const dispositionFile = JSON.parse(readFileSync(join(root, ".letra", "spec-dispositions.json"), "utf8")) as { records: Array<{ specId: string; disposition: string; rationale: string; decidedBy: string; rollbackRef: string }> };
+		const dispositionFile = JSON.parse(readFileSync(join(root, ".letra", "derived", "spec-dispositions.json"), "utf8")) as { records: Array<{ specId: string; disposition: string; rationale: string; decidedBy: string; rollbackRef: string }> };
 		expect(dispositionFile.records).toHaveLength(5);
 		expect(dispositionFile.records.find((record) => record.specId === "feature-spec")).toMatchObject({
 			disposition: "active",
@@ -104,7 +104,7 @@ describe("spec catalog", () => {
 
 	it("detects invalid dispositions, duplicate canonical claims, broken links, and active archived items", () => {
 		writeSpecCatalog(root, workflow);
-		const dispositionPath = join(root, ".letra", "spec-dispositions.json");
+		const dispositionPath = join(root, ".letra", "derived", "spec-dispositions.json");
 		const parsed = JSON.parse(readFileSync(dispositionPath, "utf8")) as { records: Array<Record<string, unknown>> };
 		const feature = parsed.records.find((record) => record.specId === "feature-spec")!;
 		feature.disposition = "active";
@@ -181,8 +181,8 @@ describe("spec catalog", () => {
 	it("AC9 — buildSpecCatalog does not write files (read-only consultation)", () => {
 		const catalog = buildSpecCatalog(root, workflow);
 		// After buildSpecCatalog, no spec-catalog.json or spec-dispositions.json should exist
-		expect(existsSync(join(root, ".letra", "spec-catalog.json"))).toBe(false);
-		expect(existsSync(join(root, ".letra", "spec-dispositions.json"))).toBe(false);
+		expect(existsSync(join(root, ".letra", "derived", "spec-catalog.json"))).toBe(false);
+		expect(existsSync(join(root, ".letra", "derived", "spec-dispositions.json"))).toBe(false);
 		// The catalog is returned but not persisted
 		expect(catalog.specs.length).toBeGreaterThan(0);
 	});
@@ -203,14 +203,14 @@ describe("spec catalog", () => {
 		};
 		expect(strip(catalog1)).toEqual(strip(catalog2));
 		// No files should have been written
-		expect(existsSync(join(root, ".letra", "spec-catalog.json"))).toBe(false);
-		expect(existsSync(join(root, ".letra", "spec-dispositions.json"))).toBe(false);
+		expect(existsSync(join(root, ".letra", "derived", "spec-catalog.json"))).toBe(false);
+		expect(existsSync(join(root, ".letra", "derived", "spec-dispositions.json"))).toBe(false);
 	});
 
 	it("AC9 — writeSpecCatalog preserves manually created decisions on regeneration", () => {
 		// First write: generates default dispositions
 		const catalog1 = writeSpecCatalog(root, workflow);
-		const dispositionPath = join(root, ".letra", "spec-dispositions.json");
+		const dispositionPath = join(root, ".letra", "derived", "spec-dispositions.json");
 		const parsed1 = JSON.parse(readFileSync(dispositionPath, "utf8")) as { records: Array<{ specId: string; decidedBy: string; decidedAt: string; rationale: string }> };
 		const featureRecord1 = parsed1.records.find((r) => r.specId === "feature-spec")!;
 		expect(featureRecord1.decidedBy).toBe("spec-governance-hygiene");
@@ -234,7 +234,7 @@ describe("spec catalog", () => {
 
 	it("AC10 — invalid JSON in dispositions produces structured diagnostic", () => {
 		writeSpecCatalog(root, workflow);
-		const dispositionPath = join(root, ".letra", "spec-dispositions.json");
+		const dispositionPath = join(root, ".letra", "derived", "spec-dispositions.json");
 		writeFileSync(dispositionPath, "{ invalid json", "utf8");
 		const result = validateSpecCatalog(root, workflow);
 		expect(result.valid).toBe(false);
@@ -245,7 +245,7 @@ describe("spec catalog", () => {
 
 	it("AC10 — null records in dispositions produces structured diagnostic", () => {
 		writeSpecCatalog(root, workflow);
-		const dispositionPath = join(root, ".letra", "spec-dispositions.json");
+		const dispositionPath = join(root, ".letra", "derived", "spec-dispositions.json");
 		writeFileSync(dispositionPath, JSON.stringify({ schemaVersion: "1", records: [null, { specId: "core-spec", disposition: "active", canonicalSpecId: "core-spec", rationale: "test", decidedBy: "test", decidedAt: "2026-09-14T00:00:00Z", rollbackRef: "specs/core-spec", preservedPaths: ["specs/core-spec/spec.md"] }] }, null, 2), "utf8");
 		const result = validateSpecCatalog(root, workflow);
 		expect(result.valid).toBe(false);
@@ -256,7 +256,7 @@ describe("spec catalog", () => {
 
 	it("AC10 — unknown schema version produces structured diagnostic", () => {
 		writeSpecCatalog(root, workflow);
-		const dispositionPath = join(root, ".letra", "spec-dispositions.json");
+		const dispositionPath = join(root, ".letra", "derived", "spec-dispositions.json");
 		const parsed = JSON.parse(readFileSync(dispositionPath, "utf8"));
 		parsed.schemaVersion = "99";
 		writeFileSync(dispositionPath, JSON.stringify(parsed, null, 2), "utf8");
@@ -283,7 +283,7 @@ describe("spec catalog", () => {
 		const specs = join(root, ".letra", "specs");
 		mkdirSync(join(specs, "archived-mockup"), { recursive: true });
 		writeFileSync(join(specs, "archived-mockup", "mockup.md"), "# Historical mockup\n", "utf8");
-		const dispositionPath = join(root, ".letra", "spec-dispositions.json");
+		const dispositionPath = join(root, ".letra", "derived", "spec-dispositions.json");
 		const dispositions = JSON.parse(readFileSync(dispositionPath, "utf8"));
 		dispositions.records.push({
 			specId: "archived-mockup",
@@ -361,7 +361,7 @@ describe("spec catalog", () => {
 		const unlinkedBefore = catalog1.specs.find((s) => s.id === "unlinked-spec");
 		expect(unlinkedBefore?.disposition.disposition).toBe("archived");
 
-		const dispositionPath = join(root, ".letra", "spec-dispositions.json");
+		const dispositionPath = join(root, ".letra", "derived", "spec-dispositions.json");
 		const parsed = JSON.parse(readFileSync(dispositionPath, "utf8"));
 		const unlinkedRecord = parsed.records.find((r: { specId: string }) => r.specId === "unlinked-spec");
 		unlinkedRecord.disposition = "active";
@@ -376,7 +376,7 @@ describe("spec catalog", () => {
 
 	it("AC11 — CATALOG_STALE detected when dispositions modified after catalog generation", () => {
 		writeSpecCatalog(root, workflow);
-		const dispositionPath = join(root, ".letra", "spec-dispositions.json");
+		const dispositionPath = join(root, ".letra", "derived", "spec-dispositions.json");
 		const parsed = JSON.parse(readFileSync(dispositionPath, "utf8"));
 		parsed.records[0].rationale = "modified after catalog";
 		writeFileSync(dispositionPath, JSON.stringify(parsed, null, 2));
@@ -508,7 +508,7 @@ describe("spec catalog", () => {
 
 	it("AC14 — restoreDisposition restores archived spec to active with audit trail", () => {
 		writeSpecCatalog(root, workflow);
-		const dispositionPath = join(root, ".letra", "spec-dispositions.json");
+		const dispositionPath = join(root, ".letra", "derived", "spec-dispositions.json");
 		const parsed = JSON.parse(readFileSync(dispositionPath, "utf8"));
 		const unlinked = parsed.records.find((r: { specId: string }) => r.specId === "unlinked-spec");
 		expect(unlinked?.disposition).toBe("archived");
@@ -529,7 +529,7 @@ describe("spec catalog", () => {
 		writeFileSync(join(specs, "design-system", "spec.md"), "# DS v1\n");
 		writeFileSync(join(specs, "design-system-v2", "spec.md"), "# DS v2\n");
 		writeSpecCatalog(root, workflow);
-		const dispositionPath = join(root, ".letra", "spec-dispositions.json");
+		const dispositionPath = join(root, ".letra", "derived", "spec-dispositions.json");
 		const parsed = JSON.parse(readFileSync(dispositionPath, "utf8"));
 		const ds = parsed.records.find((r: { specId: string }) => r.specId === "design-system");
 		expect(ds?.disposition).toBe("consolidated");
@@ -540,7 +540,7 @@ describe("spec catalog", () => {
 
 	it("AC14 — archive/restore cycle preserves all links without loss", () => {
 		writeSpecCatalog(root, workflow);
-		const dispositionPath = join(root, ".letra", "spec-dispositions.json");
+		const dispositionPath = join(root, ".letra", "derived", "spec-dispositions.json");
 		let parsed = JSON.parse(readFileSync(dispositionPath, "utf8"));
 		const original = parsed.records.find((r: { specId: string }) => r.specId === "feature-spec");
 		const originalRationale = original.rationale;
@@ -567,7 +567,7 @@ describe("spec catalog", () => {
 
 	it("AC14 — writeSpecCatalog writes dispositions atomically (no partial state)", () => {
 		writeSpecCatalog(root, workflow);
-		const dispositionPath = join(root, ".letra", "spec-dispositions.json");
+		const dispositionPath = join(root, ".letra", "derived", "spec-dispositions.json");
 		const parsed = JSON.parse(readFileSync(dispositionPath, "utf8"));
 		expect(parsed.schemaVersion).toBe("1");
 		expect(Array.isArray(parsed.records)).toBe(true);

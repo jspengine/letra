@@ -1,3 +1,4 @@
+import { hasSubstantiveContent } from "../workspace/substantive.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -373,7 +374,10 @@ export function createAgentDirectionSnapshot(
 	const referenceCandidates = [
 		...(item?.spec ? [{ path: `specs/${item.spec}/spec.md`, reason: "Acceptance criteria and task context" }] : []),
 		...(hint?.mustRead ?? []).map((reference) => ({ path: reference.path, reason: reference.reason })),
-		{ path: "constitution.md", reason: "Workspace governance" },
+		// ITEM-97 AC5: an empty constitution is not a mandatory read.
+		...(hasSubstantiveContent(join(getLetraDir(input.workspaceRoot), "constitution.md"))
+			? [{ path: "constitution.md", reason: "Workspace governance" }]
+			: []),
 	];
 	// The boundary resolves the data dir with realpath, which throws when it
 	// does not exist yet (uninitialized workspace). That must leave every

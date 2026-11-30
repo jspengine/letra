@@ -193,8 +193,10 @@ describe("adapters", () => {
 			});
 			expect(content).toContain("PASSO OBRIGATÓRIO #1");
 			expect(content).toContain("PASSO OBRIGATÓRIO #2");
+			// ITEM-97 AC5: the fixture has no context.md content, so it is not a mandatory read and the steps stay contiguous.
 			expect(content).toContain("PASSO OBRIGATÓRIO #3");
-			expect(content).toContain("PASSO OBRIGATÓRIO #4");
+			expect(content).not.toContain("PASSO OBRIGATÓRIO #4");
+			expect(content).not.toContain("Leia .letra/context.md");
 			expect(content).not.toContain("Se não há item ativo");
 		});
 
@@ -905,9 +907,9 @@ describe("adapters", () => {
 					source: "flow-move",
 					displayName: "Test",
 				});
-				expect(content).toContain("Após completar uma ação");
-				expect(content).toContain("letra flow move ITEM-1");
-				expect(content).toContain("review");
+				// ITEM-97 AC2: no fixed command after an action; the direction says what comes next.
+				expect(content).not.toContain("Após completar uma ação");
+				expect(content).not.toContain("letra flow move ITEM-1");
 			});
 
 			it("AC5: does not appear without primary item", () => {
@@ -975,9 +977,8 @@ describe("adapters", () => {
 					source: "flow-move",
 					displayName: "Test",
 				});
-				expect(content).toContain("letra test");
-				expect(content).toContain("custom step");
-				expect(content).toContain("fix it");
+				// ITEM-97 AC2: custom handoff steps are no longer rendered into generated files.
+				expect(content).not.toContain("custom step");
 			});
 
 			it("AC8: skipSteps removes default steps", () => {
@@ -1023,8 +1024,7 @@ describe("adapters", () => {
 					source: "flow-move",
 					displayName: "Test",
 				});
-				expect(content).toContain("❌ Se falhar");
-				expect(content).toContain("letra diagnose");
+				expect(content).not.toContain("❌ Se falhar");
 			});
 
 			it("AC9: uses item ID in flow move command", () => {
@@ -1046,8 +1046,7 @@ describe("adapters", () => {
 					source: "flow-move",
 					displayName: "Test",
 				});
-				expect(content).toContain("ITEM-42");
-				expect(content).toContain("review");
+				expect(content).not.toContain("letra flow move ITEM-42");
 			});
 
 			it("AC10: regenerated when item changes (different ID)", () => {

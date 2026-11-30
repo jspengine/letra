@@ -57,14 +57,45 @@ describe("AC8: backups retention", () => {
 		expect(files).toHaveLength(20);
 	});
 
-	it("never deletes backups that already existed before the rotation", () => {
+	it("ITEM-97 AC6: copies made before the rotation count in the same limit, newest kept", () => {
 		const ws = workspace();
 		const legacy = legacyBackups(ws.backups, 40);
 		for (let index = 0; index < 30; index++) saveWorkflow(ws.root, workflow(index));
-		const files = readdirSync(ws.backups);
-		for (const name of legacy) expect(files).toContain(name);
-		expect(files.filter((name) => !legacy.includes(name))).toHaveLength(20);
+		const files = readdirSync(ws.backups).filter((name) => name.startsWith("workflow-"));
+		expect(files).toHaveLength(20);
+		// The new copies are the newest, so they all stay; the old ones that remain are the most recent old ones.
+		expect(files.filter((name) => name.endsWith(".rotating.json"))).toHaveLength(20);
+		for (const name of legacy) expect(files).not.toContain(name);
 	});
+
+	it("ITEM-97 AC6: a copy the workflow or the session log names is never removed", () => {
+		const ws = workspace();
+		const legacy = legacyBackups(ws.backups, 30);
+		const kept = legacy[0] as string;
+		writeFileSync(join(ws.root, ".letra", "session-log.json"), JSON.stringify({ entries: [{ note: `restore from ${kept}` }] }));
+		for (let index = 0; index < 25; index++) saveWorkflow(ws.root, workflow(index));
+		expect(readdirSync(ws.backups)).toContain(kept);
+	});
+
+	it("ITEM-97 AC6: stray copies of workspace.json and empty folders are removed, filled folders stay", () => {
+		const ws = workspace();
+		const dir = join(ws.root, ".letra");
+		writeFileSync(join(dir, "workspace - Copia.json"), "{}");
+		writeFileSync(join(dir, "workspace - Copy (2).json"), "{}");
+		mkdirSync(join(dir, "brand"), { recursive: true });
+		mkdirSync(join(dir, "memories"), { recursive: true });
+		mkdirSync(join(dir, "decisions"), { recursive: true });
+		writeFileSync(join(dir, "decisions", "d.md"), "# d");
+		saveWorkflow(ws.root, workflow(1));
+		saveWorkflow(ws.root, workflow(2)); // a backup is taken from the second save on
+		const entries = readdirSync(dir);
+		expect(entries).not.toContain("workspace - Copia.json");
+		expect(entries).not.toContain("workspace - Copy (2).json");
+		expect(entries).not.toContain("brand");
+		expect(entries).not.toContain("memories");
+		expect(entries).toContain("decisions");
+	});
+
 
 	it("prune --dry-run lists what would remain and what would go, and deletes nothing", () => {
 		const ws = workspace();

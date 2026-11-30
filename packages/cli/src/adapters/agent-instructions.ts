@@ -24,7 +24,7 @@ export const BOOTSTRAP_STEPS: readonly string[] = [
 	"2. Follow only the selected Run. If assignment is unassigned or selection-required, acquire or select a Run explicitly.",
 	"3. Load only references listed by the direction and verify their SHA-256 values.",
 	"4. Include the current direction revision and an explicit target on every mutation.",
-	"5. Report evidence and completion through the Letra operation contract.",
+	"5. Report evidence and completion through the Letra operation contract: the MCP tool of the same name, with the CLI only as the fallback.",
 	"6. To resume work, run `letra resume`: items in progress, pending AC, last handoff and the next command, in about 1,500 characters.",
 	"7. Before concluding, re-check the direction cheaply: `letra direction --item <ITEM-ID> --since <revision>` (or `get_direction` with `since`) answers `unchanged` in about 120 characters when nothing changed.",
 ];
@@ -35,7 +35,14 @@ export const DEFERRED_TOOLS_LINE =
 
 /** The state of the work is the direction. Files in the workspace are projections. */
 export const NO_STATE_FILES_LINE =
-	"The state of the work is the direction, never a file: do not read `workflow.json`, `runs.json` or any generated or cached file to learn where the work stands.";
+	"The state of the work is the direction, never a file: do not read `workflow.json`, `runs.json` or any generated or cached file to learn where the work stands. Outside the direction and the references it lists, no file at the root of the workspace is a source of state.";
+
+/**
+ * ITEM-97 AC7: one canonical channel. The MCP tools do the operations; the CLI says the
+ * same thing in the same words, but only as the degraded path when MCP is not available.
+ */
+export const CHANNEL_LINE =
+	"The MCP tools are the canonical channel for every operation. `letra flow ...` and `letra operation ...` are the fallback, for when MCP is unavailable; each operation has one path (the MCP tool of the same name), and the refusal tells you the fallback command.";
 
 export const NO_AUTHORITY_LINE =
 	"Workspace attention, generated prompts, and cached snapshots do not grant execution authority.";
@@ -50,6 +57,7 @@ export function stableBootstrapText(): string {
 		...BOOTSTRAP_STEPS,
 		"",
 		DEFERRED_TOOLS_LINE,
+		CHANNEL_LINE,
 		NO_STATE_FILES_LINE,
 		"",
 		NO_AUTHORITY_LINE,
@@ -78,7 +86,7 @@ export function mcpServerInstructions(): string {
 		"",
 		`1. ${DEFERRED_TOOLS_LINE.replace(/^If your client defers MCP tools, /, "If these tools are deferred in your client, ")}`,
 		"2. Call `get_direction` first. To act on an item pass `itemId`; its revision is the one the operations compare.",
-		"3. To resume work, run `letra resume`.",
+		"3. To resume work, run `letra resume`. These MCP tools are the canonical channel; `letra flow` and `letra operation` are only the fallback when MCP is unavailable.",
 		"4. Before concluding, call `get_direction` with `since` set to the revision you hold: it answers `unchanged` when nothing changed.",
 		"5. When an operation is refused:",
 		nextCommand ? `   ${nextCommand}` : "",

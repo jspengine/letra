@@ -35,6 +35,9 @@ function writeWorkflow(dir: string, overrides?: Record<string, unknown>) {
 				stage: "code",
 				createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
 				spec: "feature-x",
+				claimedBy: "implementer",
+				claimedAt: new Date().toISOString(),
+				claimExpiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
 			},
 			{
 				id: "ITEM-2",
@@ -145,6 +148,7 @@ describe("pulse", () => {
 					description: "Feature X",
 					stage: "code",
 					createdAt: new Date().toISOString(),
+					claimedBy: "implementer", claimedAt: new Date().toISOString(), claimExpiresAt: new Date(Date.now() + 3600000).toISOString(),
 					tasks: [
 						{ id: "t1", description: "Task 1", done: true },
 						{ id: "t2", description: "Task 2", done: false },
@@ -320,6 +324,7 @@ describe("pulse", () => {
 					description: "Feature X",
 					stage: "code",
 					createdAt: new Date().toISOString(),
+					claimedBy: "implementer", claimedAt: new Date().toISOString(), claimExpiresAt: new Date(Date.now() + 3600000).toISOString(),
 				},
 			],
 		});
@@ -343,4 +348,30 @@ describe("pulse", () => {
 		expect(readFileSync(focusFile, "utf8")).toBe("# Focus: some-other-spec\n**Item**: ITEM-2\n");
 		const json = await pulse(dir, { json: true });
 		expect("focusDiverged" in json).toBe(false);
-	});});
+	});
+	it("ITEM-97 AC3: the active item is the claimed one, never the newest item of a flow stage", async () => {
+		writeWorkflow(dir, {
+			items: [
+				{ id: "ITEM-1", description: "Old", stage: "code", createdAt: new Date(Date.now() - 86400000).toISOString() },
+				{ id: "ITEM-2", description: "Newer, unclaimed", stage: "code", createdAt: new Date().toISOString() },
+			],
+		});
+		expect((await pulse(dir, { json: true })).currentItem).toBeNull();
+		writeWorkflow(dir, {
+			items: [
+				{ id: "ITEM-1", description: "Old", stage: "code", createdAt: new Date(Date.now() - 86400000).toISOString(), claimedBy: "implementer", claimedAt: new Date().toISOString(), claimExpiresAt: new Date(Date.now() + 3600000).toISOString() },
+				{ id: "ITEM-2", description: "Newer, unclaimed", stage: "code", createdAt: new Date().toISOString() },
+			],
+		});
+		expect((await pulse(dir, { json: true })).currentItem?.id).toBe("ITEM-1");
+	});
+
+	it("ITEM-97 AC3: the text never tells the agent to run a repair command", async () => {
+		writeWorkflow(dir);
+		writeHealthRecord(dir, [{ id: "a", severity: "alta", status: "novo", message: "x", createdAt: new Date().toISOString() }]);
+		const lines: string[] = [];
+		vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => void lines.push(args.join(" ")));
+		await pulse(dir, { json: false });
+		expect(lines.join("\n")).not.toMatch(/[Cc]orra\s+`?letra|run\s+`?letra/);
+	});
+});

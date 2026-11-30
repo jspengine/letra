@@ -94,9 +94,9 @@ describe("CLI integration: externalize via `letra migrate` (ITEM-79)", () => {
 		// 4. loadWorkflow picks the externalized workflow.json
 		expect(loadWorkflow(root)?.name).toBe("CLI Demo");
 
-		// 5. Another CLI command (sitrep) reads the externalized workflow without error
+		// 5. Another CLI command (resume) reads the externalized workflow without error
 		//    (execFileSync throws on non-zero exit, which is enough to prove the chain)
-		const sitrem = run(["sitrep", "."]);
+		const sitrem = run(["resume"]);
 		expect(existsSync(join(root, LINK_FILE))).toBe(true);
 	});
 });
