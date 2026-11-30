@@ -16,9 +16,9 @@ import { dirname, join } from "node:path";
 export const USAGE_HOOK_COMMAND = "letra log usage";
 export const USAGE_HOOK_EVENTS = ["Stop", "SubagentStop"] as const;
 
-type JsonObject = Record<string, unknown>;
+export type JsonObject = Record<string, unknown>;
 
-const isObject = (value: unknown): value is JsonObject =>
+export const isObject = (value: unknown): value is JsonObject =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isOurGroup = (group: unknown): boolean =>
@@ -27,7 +27,7 @@ const isOurGroup = (group: unknown): boolean =>
 	group.hooks.length > 0 &&
 	group.hooks.every((hook) => isObject(hook) && hook.command === USAGE_HOOK_COMMAND);
 
-function parseSettings(content: string, path: string): JsonObject {
+export function parseSettings(content: string, path: string): JsonObject {
 	if (content.trim().length === 0) return {};
 	let doc: unknown;
 	try {
@@ -41,13 +41,13 @@ function parseSettings(content: string, path: string): JsonObject {
 	return doc;
 }
 
-function hooksOf(doc: JsonObject, path: string): JsonObject {
+export function hooksOf(doc: JsonObject, path: string): JsonObject {
 	const hooks = doc.hooks ?? {};
 	if (!isObject(hooks)) throw new Error(`"${path}" has a "hooks" field that is not an object.`);
 	return hooks;
 }
 
-function eventGroups(hooks: JsonObject, event: string, path: string): unknown[] {
+export function eventGroups(hooks: JsonObject, event: string, path: string): unknown[] {
 	const groups = hooks[event] ?? [];
 	if (!Array.isArray(groups))
 		throw new Error(`"${path}" has hooks.${event} that is not an array.`);

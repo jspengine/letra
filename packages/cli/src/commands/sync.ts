@@ -3,6 +3,7 @@ import { resolve, join, dirname } from "node:path";
 import { Command } from "commander";
 import chalk from "chalk";
 import { loadWorkflow } from "./flow-init.js";
+import { applyClaudeSessionHooks } from "../adapters/claude-session-hooks.js";
 import { regenerateLocationAdapters } from "../adapters/regenerate.js";
 import { applyUsageHook, type UsageHookResult } from "../adapters/claude-settings.js";
 import { clearWorkspaceCache, getLetraDir, LETRA_FOLDER, resolveWorkspaceRoot } from "./../workspace/resolver.js";
@@ -40,6 +41,12 @@ export function regenerateWorkspaceAdapters(
 			if (file.action === "conflict") conflicts.push(file.path);
 			else if (file.action !== "unchanged") filesUpdated.push(file.path);
 		}
+		// ITEM-95: a project that uses Claude Code gets the session and guard hooks (settings.local.json).
+		if ([...(workflow.tools ?? []), ...location.adapters].includes("claude-code")) {
+			const hooks = applyClaudeSessionHooks(location.path, "install", { dryRun: options.dryRun });
+			if (hooks.skipped) conflicts.push(hooks.path);
+			else if (hooks.changed) filesUpdated.push(hooks.path);
+		}
 	}
 	// ITEM-27: a session opened in the data dir itself gets the same orientation
 	// (CLAUDE.md importing AGENTS.md). Instructions only: the MCP config belongs
@@ -57,6 +64,10 @@ export function regenerateWorkspaceAdapters(
 			if (file.action === "conflict") conflicts.push(file.path);
 			else if (file.action !== "unchanged") filesUpdated.push(file.path);
 		}
+		// ITEM-95: the data dir is where the sessions that operate Letra are opened, so it gets the hooks too.
+		const hooks = applyClaudeSessionHooks(dataDir, "install", { dryRun: options.dryRun });
+		if (hooks.skipped) conflicts.push(hooks.path);
+		else if (hooks.changed) filesUpdated.push(hooks.path);
 	}
 	return { ok: true, filesUpdated, conflicts };
 }
