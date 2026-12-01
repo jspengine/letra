@@ -75,7 +75,8 @@ import { PersistentDispatcher } from "../orchestrator/dispatcher.js";
 import { createCodexExecutor } from "../orchestrator/codex-executor.js";
 import { HumanSessionGateway } from "../flow-serve/human-session.js";
 import { createMutationGuard } from "../flow-serve/mutation-guard.js";
-import { isLoopbackHost } from "../flow-serve/host-guard.js";
+import { isLoopbackAddress, isLoopbackHost } from "../flow-serve/host-guard.js";
+import { detectAgentRuntime } from "../identity/agent-runtime.js";
 import { sendError } from "../flow-serve/http.js";
 import { resolveExecutionWorkspace } from "../orchestrator/execution-workspace.js";
 import type { AgenticExecutor } from "../executor/executor.js";
@@ -565,13 +566,21 @@ export class FlowServer {
 	}
 
 	private handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+		// ITEM-9: the peer address comes from the socket, not from a header the
+		// client writes; refuse a non-local peer before anything else runs.
+		if (!isLoopbackAddress(req.socket.remoteAddress)) {
+			sendError(res, 403, "PEER_NOT_LOCAL");
+			return;
+		}
 		// DNS rebinding: refuse any Host that is not a loopback name before a
 		// session cookie is issued or a route runs (see host-guard.ts).
 		if (!isLoopbackHost(req.headers.host)) {
 			sendError(res, 403, "HOST_NOT_ALLOWED");
 			return;
 		}
-		this.humanSessions.establishNavigationSession(req, res);
+		// ITEM-9: a session cookie is issued only for a live login token; when it
+		// is, the request is answered here (redirect to the page without the token).
+		if (this.humanSessions.establishNavigationSession(req, res)) return;
 		const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
 		const path = url.pathname;
 		const requestRoot = this.workspaceRootFor(url);
@@ -693,12 +702,43 @@ export class FlowServer {
 	getPort(): number {
 		return this.port;
 	}
+
+	/**
+	 * ITEM-9: a single-use link that starts a human session. Meant for the
+	 * terminal of whoever started the server; nothing else exposes it.
+	 */
+	loginLink(host: string = BOARD_HOST): string {
+		return `http://${host}:${this.port}/?token=${this.humanSessions.issueLoginToken()}`;
+	}
+}
+
+/**
+ * ITEM-9: the host name in the printed login link. The dev server (Vite on
+ * another port) reaches the board by `localhost`, and a cookie is per host name,
+ * so `npm run dev` asks for `localhost` through this variable.
+ */
+export function boardLinkHost(env: NodeJS.ProcessEnv = process.env): string {
+	const host = env.LETRA_BOARD_LINK_HOST?.trim();
+	return host && isLoopbackHost(host) ? host : BOARD_HOST;
 }
 
 export async function flowServeAction(
 	targetPath: string | undefined,
 	options?: { port?: number; open?: boolean; autopilot?: boolean },
+	env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
+	// ITEM-9: the board is started by a human, in the human's terminal. Inside an
+	// agent the login link would land in the agent's own output. This guards
+	// against a mistake, not fraud: an agent can strip its environment markers.
+	const agentRuntime = detectAgentRuntime(env);
+	if (agentRuntime) {
+		console.error(
+			`O board abre uma sessão humana e não deve ser iniciado por um agente (${agentRuntime}). ` +
+				"Peça ao humano para rodar `letra flow serve` no terminal dele.",
+		);
+		process.exitCode = 1;
+		return;
+	}
 	const root = resolve(process.cwd(), targetPath ?? ".");
 	const port = options?.port ?? DEFAULT_PORT;
 
@@ -711,8 +751,11 @@ export async function flowServeAction(
 	const server = new FlowServer(root, port, { autopilot: options?.autopilot });
 	try {
 		await server.start();
-		console.log(`\n  Flow Board → http://${BOARD_HOST}:${port}\n`);
-		console.log("  Press Ctrl+C to stop\n");
+		const linkHost = boardLinkHost(env);
+		const link = server.loginLink(linkHost);
+		console.log(`\n  Flow Board → ${link}\n`);
+		console.log("  Abra este link no navegador: vale por 10 minutos e para um único uso.");
+		console.log("  Enter gera um novo link · Ctrl+C para sair\n");
 
 		if (options?.open) {
 			const { execSync } = await import("node:child_process");
@@ -722,13 +765,26 @@ export async function flowServeAction(
 					: process.platform === "darwin"
 						? "open"
 						: "xdg-open";
+			// The token passes through this process's arguments: a risk the spec
+			// accepts and records (a same-user program could read it briefly).
 			try {
-				execSync(`${cmd} http://${BOARD_HOST}:${port}`, { stdio: "ignore" });
+				execSync(`${cmd} ${link}`, { stdio: "ignore" });
 			} catch {}
+		}
+
+		// Enter, in the terminal that owns this process, prints a new link. There
+		// is no command or file that asks the server for one from outside.
+		let lines: { close: () => void } | undefined;
+		if (process.stdin.isTTY) {
+			const { createInterface } = await import("node:readline");
+			const rl = createInterface({ input: process.stdin });
+			rl.on("line", () => console.log(`\n  Flow Board → ${server.loginLink(linkHost)}\n`));
+			lines = rl;
 		}
 
 		await new Promise<void>((resolve) => {
 			process.on("SIGINT", () => {
+				lines?.close();
 				server.stop();
 				resolve();
 			});

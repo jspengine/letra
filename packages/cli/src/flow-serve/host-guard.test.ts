@@ -99,7 +99,8 @@ describe("board refuses DNS-rebound requests", () => {
 	});
 
 	it("refuses a same-origin mutation from a rebound name, even with a session cookie", async () => {
-		const local = await send(port, "/", { Host: `127.0.0.1:${port}` });
+		const link = new URL(server.loginLink());
+		const local = await send(port, `${link.pathname}${link.search}`, { Host: `127.0.0.1:${port}` });
 		const cookie = local.setCookie[0]?.split(";")[0] ?? "";
 		expect(cookie).toContain("letra_human_session=");
 		const rebound = await send(

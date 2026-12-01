@@ -199,7 +199,7 @@ describe("FlowServer HTTP API integration", () => {
 		server = new FlowServer(tmpDir, port);
 		await server.start();
 		baseUrl = `http://localhost:${port}`;
-		const navigation = await fetch(baseUrl);
+		const navigation = await fetch(server.loginLink("localhost"), { redirect: "manual" });
 		const cookie = navigation.headers.get("set-cookie")?.split(";")[0];
 		if (!cookie) throw new Error("Integration navigation did not establish a human session");
 		sessionCookies.set(baseUrl, cookie);
@@ -260,7 +260,7 @@ describe("FlowServer HTTP API integration", () => {
 			}
 			saveWorkflow(root, workflow);
 			await isolatedServer.start();
-			const navigation = await fetch(isolatedUrl);
+			const navigation = await fetch(isolatedServer.loginLink("localhost"), { redirect: "manual" });
 			const cookie = navigation.headers.get("set-cookie")?.split(";")[0];
 			if (!cookie) throw new Error("Integration navigation did not establish a human session");
 			sessionCookies.set(isolatedUrl, cookie);
