@@ -11,8 +11,7 @@
 		"packages/types",
 		"packages/client",
 		"packages/cli",
-		"packages/ui",
-		"packages/design-toolkit"
+		"packages/ui"
 	],
 	"scripts": {
 		"dev": "node scripts/dev.mjs",
@@ -26,10 +25,7 @@
 		"bench:context": "npm -w packages/cli run bench:context --",
 		"test:client": "npm -w packages/client run test",
 		"launch-site:check": "node scripts/check-launch-site.mjs",
-		"test:package": "node scripts/test-package.mjs",
-		"ds:playground": "npm -w packages/design-toolkit run playground",
-		"ds:check": "npm -w packages/design-toolkit run check",
-		"ds:validate": "npm -w packages/design-toolkit run validate"
+		"test:package": "node scripts/test-package.mjs"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",

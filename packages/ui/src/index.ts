@@ -55,7 +55,7 @@ export { DateField } from "./date-field";
 export { TimeField } from "./time-field";
 export { DateRangeField } from "./date-range-field";
 export { Wizard, WizardSteps, WizardStep, WizardPanel, WizardActions } from "./wizard";
-export { ScrollArea } from "./scroll-area";
+export { ScrollArea, ScrollAreaViewport } from "./scroll-area";
 export {
 	DropdownMenu,
 	DropdownMenuTrigger,
