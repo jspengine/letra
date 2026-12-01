@@ -19,6 +19,9 @@ setTimeout(() => {
 		cwd: root,
 		stdio: "inherit",
 		shell: true,
+		// ITEM-9: the login link must use `localhost`, the name Vite (5173) is
+		// reached by; the session cookie is per host name, not per port.
+		env: { ...process.env, LETRA_BOARD_LINK_HOST: "localhost" },
 	});
 	cli.on("close", () => {
 		vite.kill();

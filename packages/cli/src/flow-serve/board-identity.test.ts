@@ -29,7 +29,7 @@ function dataDir(identity: string): string {
 
 const base = { host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000" };
 const request = (overrides: Partial<IncomingMessage> = {}) => ({ method: "GET", url: "/", headers: { host: base.host }, ...overrides }) as IncomingMessage;
-const response = () => ({ setHeader: vi.fn() }) as unknown as ServerResponse;
+const response = () => ({ statusCode: 200, setHeader: vi.fn(), end: vi.fn() }) as unknown as ServerResponse;
 
 describe("AC1 — the session acts as the active workspace's identity", () => {
 	it("follows a workspace switch instead of keeping the identity of the first workspace", () => {
@@ -38,7 +38,7 @@ describe("AC1 — the session acts as the active workspace's identity", () => {
 		let active = first;
 		const gateway = new HumanSessionGateway(() => active);
 		const res = response();
-		gateway.establishNavigationSession(request(), res);
+		gateway.establishNavigationSession(request({ url: `/?token=${gateway.issueLoginToken()}` }), res);
 		const cookie = (vi.mocked(res.setHeader).mock.calls[0]?.[1] as string).split(";")[0];
 		const post = request({ method: "POST", headers: { ...base, cookie } });
 		expect(gateway.resolveHumanActor(post)).toBe("human:local:first");

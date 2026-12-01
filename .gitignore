@@ -16,9 +16,6 @@ packages/*/.letra/
 .opencode/
 
 # Build / generated outputs (regenerable)
-storybook-static/
-**/storybook-static/
-**/.storybook-static/
 test-results/
 .tmp/
 # Output of `npm run bench:context` (ITEM-49); reports are compared, not committed
@@ -51,7 +48,6 @@ playwright.config.d.ts
 playwright.config.js.map
 playwright.config.d.ts.map
 packages/*/build/
-packages/ui/storybook-visual-snapshots/
 
 # Local git worktrees (never versioned)
 .worktrees/

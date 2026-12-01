@@ -30,3 +30,16 @@ export function isLoopbackHost(hostHeader: string | undefined): boolean {
 	if (!hostHeader) return false;
 	return LOOPBACK_NAMES.has(hostName(hostHeader));
 }
+
+/**
+ * ITEM-9: the address of the peer that opened the connection. Unlike `Host`,
+ * which the client writes, this comes from the operating system's socket, so a
+ * client cannot choose it. It keeps the board local even if the listening
+ * address is ever widened (a `0.0.0.0` bind to reach it from WSL, say).
+ */
+const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+export function isLoopbackAddress(address: string | undefined): boolean {
+	if (!address) return false;
+	return LOOPBACK_ADDRESSES.has(address.toLowerCase());
+}
