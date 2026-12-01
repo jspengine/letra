@@ -722,6 +722,20 @@ export function boardLinkHost(env: NodeJS.ProcessEnv = process.env): string {
 	return host && isLoopbackHost(host) ? host : BOARD_HOST;
 }
 
+/**
+ * ITEM-9: every line typed (Enter) on `input`, the terminal that owns the
+ * process, prints a new login link. Closing the returned handle stops it.
+ */
+export async function printNewLinkOnEnter(
+	input: NodeJS.ReadableStream,
+	nextLink: () => string,
+): Promise<{ close: () => void }> {
+	const { createInterface } = await import("node:readline");
+	const rl = createInterface({ input });
+	rl.on("line", () => console.log(`\n  Flow Board → ${nextLink()}\n`));
+	return rl;
+}
+
 export async function flowServeAction(
 	targetPath: string | undefined,
 	options?: { port?: number; open?: boolean; autopilot?: boolean },
@@ -776,10 +790,7 @@ export async function flowServeAction(
 		// is no command or file that asks the server for one from outside.
 		let lines: { close: () => void } | undefined;
 		if (process.stdin.isTTY) {
-			const { createInterface } = await import("node:readline");
-			const rl = createInterface({ input: process.stdin });
-			rl.on("line", () => console.log(`\n  Flow Board → ${server.loginLink(linkHost)}\n`));
-			lines = rl;
+			lines = await printNewLinkOnEnter(process.stdin, () => server.loginLink(linkHost));
 		}
 
 		await new Promise<void>((resolve) => {

@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { FlowServer, boardLinkHost, flowServeAction } from "../commands/flow-serve.js";
+import { PassThrough } from "node:stream";
+import { FlowServer, boardLinkHost, flowServeAction, printNewLinkOnEnter } from "../commands/flow-serve.js";
 import { isLoopbackAddress } from "./host-guard.js";
 
 // ITEM-9 (spec sessao-humana-por-token-local): only whoever saw the terminal of
@@ -122,6 +123,31 @@ describe("board login token (ITEM-9)", () => {
 			const second = await send(port, pathOf(link));
 			expect(second.cookie).toBeUndefined();
 			expect(second.status).not.toBe(302);
+		});
+	});
+
+	describe("AC3 — Enter in the terminal prints a new link", () => {
+		it("prints a different, working link for every line typed, and stops when closed", async () => {
+			const printed: string[] = [];
+			const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => void printed.push(args.map(String).join(" ")));
+			const input = new PassThrough();
+			try {
+				const handle = await printNewLinkOnEnter(input, () => server.loginLink());
+				input.write("\n");
+				input.write("\n");
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				const links = printed.map((line) => line.match(/http:\/\/\S+/)?.[0]).filter((link): link is string => Boolean(link));
+				expect(links).toHaveLength(2);
+				expect(tokenOf(links[0])).not.toBe(tokenOf(links[1]));
+				for (const link of links) expect((await send(port, pathOf(link))).cookie).toContain("letra_human_session=");
+
+				handle.close();
+				input.write("\n");
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				expect(printed.filter((line) => line.includes("http://"))).toHaveLength(2);
+			} finally {
+				spy.mockRestore();
+			}
 		});
 	});
 
