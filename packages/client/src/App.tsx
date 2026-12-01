@@ -18,6 +18,7 @@ import { AppShell, SidebarProvider, ToastProvider, SkeletonCard, useSidebar } fr
 import { FlowDefinitionWarnings } from "./components/Flow/FlowDefinitionWarnings";
 import { createEventSourceWithReconnect } from "./lib/withReconnect";
 import { humanGateStageIds, type ActiveFlowDefinition } from "./lib/active-flow";
+import { FROZEN_SCREENS, resolveVisibleTab } from "./lib/frozenScreens";
 
 interface HealthSummary {
 	activeAlerts: number;
@@ -57,7 +58,9 @@ function AppContent() {
 	const [wf, setWf] = useState<Workflow | null>(null);
 	const [activeFlow, setActiveFlow] = useState<ActiveFlowDefinition | null>(null);
 	const [loading, setLoading] = useState(true);
-	const [tab, setTab] = useState<Tab>("supervision");
+	const [rawTab, setTab] = useState<Tab>("supervision");
+	// Telas congeladas (ITEM-5) nunca ficam ativas: a guarda cai no board.
+	const tab = resolveVisibleTab(rawTab);
 	const [knowledgeInitialTab, setKnowledgeInitialTab] = useState<KnowledgeTab>("context.md");
 	const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceData | null>(() => {
 		try {
@@ -301,7 +304,7 @@ function AppContent() {
 						activeFlow={activeFlow}
 						specRefreshKey={specRefreshKey}
 						onItemMoved={refreshWorkflow}
-						onOpenSpec={() => openKnowledge("specs")}
+						onOpenSpec={FROZEN_SCREENS.knowledge ? undefined : () => openKnowledge("specs")}
 					/>
 				);
 			case "knowledge":
