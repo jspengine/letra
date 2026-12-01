@@ -1,6 +1,10 @@
 import type { IncomingMessage } from "node:http";
-import { sendError } from "./http.js";
+import { sendJson } from "./http.js";
 import type { RouteHandler } from "./router.js";
+
+/** What to tell whoever was refused for lack of a human session. */
+export const HUMAN_SESSION_HINT =
+	"Sem sessão humana. Abra o board pelo link impresso no terminal onde o `letra flow serve` está rodando (aperte Enter nele para gerar um novo link).";
 
 /** Methods that never change state; everything else is a mutation. */
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -24,7 +28,13 @@ export function createMutationGuard(
 		if (!path.startsWith("/api/")) return false;
 		if (SAFE_METHODS.has(method.toUpperCase())) return false;
 		if (resolveHumanActor(req)) return false;
-		sendError(res, 403, "HUMAN_CONFIRMATION_REQUIRED");
+		// ITEM-9: `error` keeps the shape older clients read; `message` says how
+		// to get the session instead of leaving only a code.
+		sendJson(res, 403, {
+			error: "HUMAN_CONFIRMATION_REQUIRED",
+			message: HUMAN_SESSION_HINT,
+			humanRequired: true,
+		});
 		return true;
 	};
 }

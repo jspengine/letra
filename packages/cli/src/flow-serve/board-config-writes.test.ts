@@ -230,7 +230,7 @@ async function board(root: string): Promise<Board> {
 	const server = new FlowServer(root, port);
 	servers.push(server);
 	await server.start();
-	const navigation = await fetch(`http://127.0.0.1:${port}/`);
+	const navigation = await fetch(server.loginLink(), { redirect: "manual" });
 	const cookie = navigation.headers.get("set-cookie")?.split(";")[0];
 	if (!cookie) throw new Error("navigation did not establish a human session");
 	const handlers = (server as unknown as { router: { handlers: RouteHandler[] } }).router

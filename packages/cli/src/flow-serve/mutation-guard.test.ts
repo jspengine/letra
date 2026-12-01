@@ -39,7 +39,7 @@ describe("mutation guard (ITEM-11 AC5)", () => {
 		writeFileSync(join(workspaceRoot, "workflow.json"), "{}", "utf8");
 		gateway = new HumanSessionGateway(workspaceRoot);
 		const navigation = response();
-		gateway.establishNavigationSession(request("GET", "/"), navigation);
+		gateway.establishNavigationSession(request("GET", `/?token=${gateway.issueLoginToken()}`), navigation);
 		cookie = (vi.mocked(navigation.setHeader).mock.calls[0][1] as string).split(";")[0];
 	});
 	afterAll(() => rmSync(workspaceRoot, { recursive: true, force: true }));
@@ -67,6 +67,16 @@ describe("mutation guard (ITEM-11 AC5)", () => {
 				"HUMAN_CONFIRMATION_REQUIRED",
 			);
 		}
+	});
+
+	it("tells the refused caller how to get a session (ITEM-9)", async () => {
+		const res = response();
+		expect(await guard()(context(request("POST", "/api/items/ITEM-1/gate-decisions"), res))).toBe(true);
+		const body = JSON.parse(String(vi.mocked(res.end).mock.calls[0][0]));
+		expect(body.error).toBe("HUMAN_CONFIRMATION_REQUIRED");
+		expect(body.humanRequired).toBe(true);
+		expect(body.message).toContain("letra flow serve");
+		expect(body.message).toContain("link");
 	});
 
 	it("refuses a valid session cookie sent from another origin", async () => {
