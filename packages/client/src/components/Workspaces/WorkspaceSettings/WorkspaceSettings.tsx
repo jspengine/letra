@@ -18,6 +18,7 @@ import {
 } from "@letra/ui";
 import type { WorkspaceData } from "../WorkspacesView";
 import WorkflowDefinitionPage from "../../Flow/WorkflowDefinitionPage";
+import { FROZEN_SCREENS, type FrozenScreens } from "../../../lib/frozenScreens";
 
 interface WorkflowLocation {
 	id: string;
@@ -61,6 +62,8 @@ interface Props {
 	onRefreshWorkflow: () => void;
 	onCreateWorkspace?: () => void;
 	onClose?: () => void;
+	/** Telas congeladas; o padrão vem de `FROZEN_SCREENS`. */
+	frozenScreens?: FrozenScreens;
 }
 
 export default function WorkspaceSettings({
@@ -70,6 +73,7 @@ export default function WorkspaceSettings({
 	onRefreshWorkflow,
 	onCreateWorkspace,
 	onClose,
+	frozenScreens = FROZEN_SCREENS,
 }: Props) {
 	const { toast, toastWithOptions } = useToast();
 	const [activeTab, setActiveTab] = useState("general");
@@ -689,11 +693,15 @@ export default function WorkspaceSettings({
 						},
 						{ id: "flow", label: "Fluxo", icon: <Icon name="flow" size={14} /> },
 						{ id: "adapters", label: "Adapters", icon: <Icon name="cpu" size={14} /> },
-						{
-							id: "advanced",
-							label: "Avançado",
-							icon: <Icon name="shield" size={14} />,
-						},
+						...(frozenScreens.settingsAdvanced
+							? []
+							: [
+									{
+										id: "advanced",
+										label: "Avançado",
+										icon: <Icon name="shield" size={14} />,
+									},
+								]),
 						{
 							id: "externalization",
 							label: "Externalização",
@@ -1383,7 +1391,7 @@ export default function WorkspaceSettings({
 								</div>
 							)}
 
-							{activeId === "advanced" && (
+							{activeId === "advanced" && !frozenScreens.settingsAdvanced && (
 								<div className="space-y-4">
 									<div
 										className="rounded-[var(--radius-md)] border p-4"
