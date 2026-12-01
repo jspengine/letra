@@ -588,10 +588,36 @@ describe("WorkspaceSettings", () => {
 		expect(await screen.findByRole("button", { name: "Desfazer" })).toBeTruthy();
 	});
 
+	it("hides the frozen advanced tab and keeps the other five tabs in order", () => {
+		renderSettings();
+
+		const labels = screen.getAllByRole("tab").map((tab) => tab.textContent?.trim());
+		expect(labels).toEqual([
+			"Geral",
+			"Pastas/projetos",
+			"Fluxo",
+			"Adapters",
+			"Externalização",
+		]);
+		expect(screen.queryByRole("tab", { name: /Avan/ })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Excluir Workspace" })).toBeNull();
+	});
+
+	it("brings the advanced tab back when its frozen key is turned off", () => {
+		renderSettings({
+			frozenScreens: { knowledge: true, agents: true, settingsAdvanced: false },
+		});
+
+		expect(screen.getByRole("tab", { name: /Avan/ })).toBeTruthy();
+	});
+
 	it("requires typing the exact workspace name before permanent deletion", async () => {
 		const user = userEvent.setup();
 		const onWorkspaceDeleted = vi.fn();
-		renderSettings({ onWorkspaceDeleted });
+		renderSettings({
+			onWorkspaceDeleted,
+			frozenScreens: { knowledge: true, agents: true, settingsAdvanced: false },
+		});
 
 		await user.click(screen.getByRole("tab", { name: /Avan/ }));
 		await user.click(screen.getByRole("button", { name: "Excluir Workspace" }));

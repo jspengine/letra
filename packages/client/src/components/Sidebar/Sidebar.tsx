@@ -13,6 +13,7 @@ import {
 } from "@letra/ui";
 import { Icon } from "@letra/ui";
 import type { IconName } from "@letra/ui";
+import { FROZEN_SCREENS, isTabFrozen, type FrozenScreens } from "../../lib/frozenScreens";
 import LogoDiamond from "../Header/LogoDiamond";
 import type { WorkspaceData } from "../Workspaces/WorkspacesView";
 
@@ -27,6 +28,8 @@ interface SidebarProps {
 	activeDirectory?: string | null;
 	onDirectoryChange?: (dir: string | null) => void;
 	onOpenWorkspaceSettings?: () => void;
+	/** Telas congeladas; o padrão vem de `FROZEN_SCREENS`. */
+	frozenScreens?: FrozenScreens;
 }
 
 interface NavItem {
@@ -53,8 +56,12 @@ export default function Sidebar({
 	onTabChange,
 	workspaceActive,
 	onOpenWorkspaceSettings,
+	frozenScreens = FROZEN_SCREENS,
 }: SidebarProps) {
 	const { open, isMobile, setOpenMobile } = useSidebar();
+	const primaryDestinations = PRIMARY_DESTINATIONS.filter(
+		(item) => !isTabFrozen(item.id, frozenScreens),
+	);
 
 	return (
 		<ShadcnSidebar collapsible="icon" side="left">
@@ -95,7 +102,7 @@ export default function Sidebar({
 					<SidebarGroupLabel>Navegação</SidebarGroupLabel>
 					<SidebarGroupContent>
 						<SidebarMenu>
-							{PRIMARY_DESTINATIONS.map((item) => (
+							{primaryDestinations.map((item) => (
 								<SidebarMenuItem key={item.id}>
 									<SidebarMenuButton
 										aria-label={item.label}

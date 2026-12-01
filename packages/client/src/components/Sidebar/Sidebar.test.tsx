@@ -4,12 +4,14 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { SidebarProvider } from "@letra/ui";
 import Sidebar, { type Tab } from "./Sidebar";
 
+// Telas congeladas (ITEM-5): Conhecimento e Regras e Agentes ficam fora da navegação.
 const PRIMARY_DESTINATIONS: Array<{ id: Tab; label: string }> = [
 	{ id: "supervision", label: "Supervisão" },
 	{ id: "work", label: "Trabalho" },
-	{ id: "knowledge", label: "Conhecimento e Regras" },
 	{ id: "activity", label: "Atividade" },
 ];
+
+const FROZEN_DESTINATIONS = ["Conhecimento e Regras", "Agentes"];
 
 beforeAll(() => {
 	Object.defineProperty(window, "matchMedia", {
@@ -51,7 +53,31 @@ function renderCollapsedSidebar(onTabChange = vi.fn()) {
 }
 
 describe("Sidebar", () => {
-	it("exposes only the four primary destinations organized by user intent", () => {
+	it("hides the frozen screens from the primary navigation", () => {
+		renderSidebar();
+
+		for (const label of FROZEN_DESTINATIONS) {
+			expect(screen.queryByRole("button", { name: label })).toBeNull();
+		}
+	});
+
+	it("shows only the active destinations when a frozen screen is reactivated", () => {
+		render(
+			<SidebarProvider>
+				<Sidebar
+					activeTab="supervision"
+					onTabChange={vi.fn()}
+					workspaceActive
+					frozenScreens={{ knowledge: false, agents: true, settingsAdvanced: true }}
+				/>
+			</SidebarProvider>,
+		);
+
+		expect(screen.getByRole("button", { name: "Conhecimento e Regras" })).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Agentes" })).toBeNull();
+	});
+
+	it("exposes only the active primary destinations organized by user intent", () => {
 		renderSidebar();
 
 		for (const destination of PRIMARY_DESTINATIONS) {
