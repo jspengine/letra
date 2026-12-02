@@ -33,6 +33,7 @@ import { LETRA_FOLDER, LINK_FILE, clearWorkspaceCache, getLetraDir } from "./../
 import { resolveCliActor } from "../identity/agent-runtime.js";
 import { PUBLISH_INITIAL_VERSION_COMMAND, prepareInitialWorkflowVersion, publishInitialWorkflowVersion } from "../workflow-versions/bootstrap.js";
 import { signWithHumanPresence } from "../identity/presence.js";
+import { preferredExecutorForTools } from "../identity/executor-ids.js";
 import { listWorkflowDefinitions } from "../workflow-versions/service.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
@@ -512,6 +513,9 @@ async function initExternal(
 		const workflow = externalWorkspaceWorkflow(name, root, info.harnessVersion);
 		// ITEM-100: the chosen tools decide which adapters are generated, and are what `letra sync` uses later.
 		workflow.tools = setup.tools;
+		// ITEM-105: the executor follows the tool the person chose; no fixed default.
+		const preferredExecutor = preferredExecutorForTools(setup.tools);
+		if (preferredExecutor) workflow.preferredExecutor = preferredExecutor;
 		if (lang) workflow.language = lang;
 		writeFileSync(join(workspaceDir, "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
 		// ITEM-19 AC3: instruction files already in the project (e.g. from a
@@ -603,6 +607,7 @@ async function initLocal(
 				],
 				items: [],
 				tools,
+				...(preferredExecutorForTools(tools) ? { preferredExecutor: preferredExecutorForTools(tools) } : {}),
 			};
 			writeWorkflow(root, { workflow, source: "init", skipSitrep: true, quiet: true });
 		}

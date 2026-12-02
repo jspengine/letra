@@ -253,6 +253,8 @@ export interface Workflow {
 	stages: Stage[];
 	items: Item[];
 	tools: string[];
+	/** ITEM-105: the executor of the first AI tool chosen at init; a stage that declares none prefers this one. */
+	preferredExecutor?: string;
 	webhooks?: WebhookConfig[];
 	locations?: WorkflowLocation[];
 }
