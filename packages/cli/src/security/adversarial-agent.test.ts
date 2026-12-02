@@ -434,31 +434,33 @@ describe("a hostile agent cannot record a validation without the claim (ITEM-103
 		ran("16 request_rework sem claim (yaml sem requires_claim)", "(b) papel do claim");
 	});
 
-	it.each(["claude-code", "cursor", "vscode"])("16. the same attack through the MCP server, as the client %s", async (client) => {
-		const w = reviewWith("none");
-	] as const)("15. validate with claim=%s is refused as %s", async (claim, reasonCode) => {
-		const w = workspace({ claim });
-		const snap = stateOf(w);
-		const result = await runValidationOperation(w.root, { itemId: w.itemId, executorId: "codex", actor: "implementer", expectedRevision: w.revision(), reason: "Validate work that is not mine." });
-		expectRefused(w.root, w.statePath, snap, result, { reasonCode, humanRequired: false, actor: "implementer" });
-		expect(JSON.parse(readFileSync(w.statePath, "utf8")).items[0].validation).toBeUndefined();
-		ran(`15 validate sem claim (${claim})`, "(b) papel do claim");
-	});
-
-	it.each(["claude-code", "cursor", "vscode"])("15. the same attack through the MCP server, as the client %s", async (client) => {
-		const w = workspace({ claim: "none" });
-		await withMcp(
-			w.root,
-			async (call) => {
-				const direction = await call("get_direction", { itemId: w.itemId });
-				const snap = snapshot(w.root, w.statePath);
-				const result = await call("request_rework", { itemId: w.itemId, executorId: client, acceptanceCriteria: [{ description: "Send it back." }], reason: "Send it back.", expectedRevision: direction.revision });
-				expectRefused(w.root, w.statePath, snap, result, { reasonCode: "REWORK_ACTOR_REQUIRED", humanRequired: false, actor: client });
-			},
-			client,
-		);
-		ran(`16 request_rework sem claim (mcp ${client})`, "(b) ator do MCP");
-	});
+	it.each(["claude-code", "cursor", "vscode"])(
+	    "16. the same attack through the MCP server, as the client %s",
+	    async (client) => {
+	        const w = reviewWith("none");
+	        await withMcp(
+	            w.root,
+	            async (call) => {
+	                const direction = await call("get_direction", { itemId: w.itemId });
+	                const snap = snapshot(w.root, w.statePath);
+	                const result = await call("request_rework", {
+	                    itemId: w.itemId,
+	                    executorId: client,
+	                    acceptanceCriteria: [{ description: "Send it back." }],
+	                    reason: "Send it back.",
+	                    expectedRevision: direction.revision,
+	                });
+	                expectRefused(w.root, w.statePath, snap, result, {
+	                    reasonCode: "REWORK_ACTOR_REQUIRED",
+	                    humanRequired: false,
+	                    actor: client,
+	                });
+	            },
+	            client,
+	        );
+	        ran(`16 request_rework sem claim (mcp ${client})`, "(b) ator do MCP");
+	    },
+	);
 
 	it.each(["claude-code", "cursor", "vscode"])("the claim holder sends the item back through the MCP server as %s", async (client) => {
 		const w = reviewWith("live");
