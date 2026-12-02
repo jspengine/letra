@@ -8,9 +8,8 @@ const GOVERNANCE_FILES = [
 	"context.md",
 	"constitution.md",
 	"glossary.md",
-	"lessons-learned.md",
+	"constraints.md",
 	"config.json",
-	"specs/_template.md",
 ];
 
 describe("init keeps Letra data outside the project by default (ITEM-12)", () => {
