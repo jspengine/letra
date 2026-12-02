@@ -43,7 +43,7 @@ describe("one place decides which role an MCP actor is (AC2)", () => {
 
 	it("every operation that compares an actor with the claim goes through resolveOperationActor", () => {
 		const source = readFileSync(join(here, "service.ts"), "utf8");
-		expect(source.match(/resolveOperationActor\(/g)?.length).toBe(10);
+		expect(source.match(/resolveOperationActor\(/g)?.length).toBe(11);
 		expect(source.match(/resolveClaimActor\(/g)?.length).toBe(1);
 	});
 });
