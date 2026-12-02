@@ -787,7 +787,7 @@ describe("adapters", () => {
 				quiet: true,
 			});
 
-			const content = readFileSync(join(tmpDir, ".cursorrules"), "utf-8");
+			const content = readFileSync(join(tmpDir, ".cursor", "rules", "letra.mdc"), "utf-8");
 			expect(content).toContain("Gerado por letra flow move");
 			expect(content).not.toContain("@.letra/context.md");
 			expect(content).not.toContain("ITEM-1:");
@@ -848,12 +848,12 @@ describe("adapters", () => {
 			});
 
 			// Assert all 3 files exist
-			expect(existsSync(join(tmpDir, ".cursorrules"))).toBe(true);
+			expect(existsSync(join(tmpDir, ".cursor", "rules", "letra.mdc"))).toBe(true);
 			expect(existsSync(join(tmpDir, "AGENTS.md"))).toBe(true);
 			expect(existsSync(join(tmpDir, ".github/copilot-instructions.md"))).toBe(true);
 
 			// Assert cursor has @ format
-			const cursor = readFileSync(join(tmpDir, ".cursorrules"), "utf-8");
+			const cursor = readFileSync(join(tmpDir, ".cursor", "rules", "letra.mdc"), "utf-8");
 			expect(cursor).not.toContain("@.letra/context.md");
 
 			// Assert opencode has bullet format
@@ -867,7 +867,7 @@ describe("adapters", () => {
 
 		it("keeps already generated adapters intact when a later destination cannot be published", () => {
 			generateAdapters(tmpDir, ["cursor", "opencode"], { source: "init", quiet: true });
-			const cursorPath = join(tmpDir, ".cursorrules");
+			const cursorPath = join(tmpDir, ".cursor", "rules", "letra.mdc");
 			const agentsPath = join(tmpDir, "AGENTS.md");
 			const cursorBefore = readFileSync(cursorPath, "utf-8");
 			const agentsBefore = readFileSync(agentsPath, "utf-8");

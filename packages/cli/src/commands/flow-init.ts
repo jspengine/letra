@@ -519,7 +519,7 @@ export interface WriteWorkflowResult {
 let workflowWriteQueue: Promise<void> = Promise.resolve();
 
 const ADAPTER_TARGETS: Record<string, string> = {
-	cursor: ".cursorrules",
+	cursor: ".cursor/rules/letra.mdc",
 	opencode: "AGENTS.md",
 	vscode: ".github/copilot-instructions.md",
 	"claude-code": "CLAUDE.md",

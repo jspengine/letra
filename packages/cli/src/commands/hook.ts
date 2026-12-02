@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { evaluateGuard, type GuardInput, guardHookOutput, isProtectedByName, STATE_FILE_ACCESS_DENIED } from "../hooks/guard.js";
+import { type CursorShellInput, cursorHookOutput, evaluateGuard, type GuardInput, guardHookOutput, guardInputFromCursor, isProtectedByName, STATE_FILE_ACCESS_DENIED } from "../hooks/guard.js";
 import { sessionStartContext, sessionStartOutput } from "../hooks/session-start.js";
 
 /** Reads all of stdin as text; empty when there is none (a terminal). */
@@ -35,11 +35,14 @@ export default function hookCommand(): Command {
 	cmd
 		.command("guard")
 		.description("PreToolUse: refuse direct access to workflow.json, runs.json, operations/ and identity/keys/")
-		.action(async () => {
+		.option("--format <format>", "Payload of the tool that calls: claude-code (default) or cursor", "claude-code")
+		.action(async (options: { format: string }) => {
+			const cursor = options.format === "cursor";
 			const raw = await readStdin();
 			let input: GuardInput = {};
 			try {
-				input = raw.trim() ? (JSON.parse(raw) as GuardInput) : {};
+				const parsed = raw.trim() ? JSON.parse(raw) : {};
+				input = cursor ? guardInputFromCursor(parsed as CursorShellInput) : (parsed as GuardInput);
 			} catch {
 				// The payload could not be read: the guard cannot tell what is being touched, and says so.
 				process.stderr.write(`${STATE_FILE_ACCESS_DENIED}: o guard não conseguiu ler a chamada; nada foi liberado por ele.\n`);
@@ -48,7 +51,8 @@ export default function hookCommand(): Command {
 			}
 			try {
 				const refusal = evaluateGuard(input);
-				if (refusal) process.stdout.write(`${guardHookOutput(refusal)}\n`);
+				if (cursor) process.stdout.write(`${cursorHookOutput(refusal)}\n`);
+				else if (refusal) process.stdout.write(`${guardHookOutput(refusal)}\n`);
 			} catch (error) {
 				// Closed for protected access: with the data dir unknown, only the names are checked.
 				const paths = JSON.stringify(input.tool_input ?? {});

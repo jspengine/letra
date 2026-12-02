@@ -109,7 +109,8 @@ describe("init sets up only the tools asked for (ITEM-100)", () => {
 			const dir = project("by-project");
 			writeFileSync(join(dir, ".cursorrules"), "# regras do usuario\n");
 			await init(dir, { yes: true });
-			expect(adapterFilesIn(dir)).toEqual(expect.arrayContaining([".cursorrules"]));
+			// The user's own `.cursorrules` is only the sign; the tool's files are the rule and the hooks.
+			expect(adapterFilesIn(dir)).toEqual(expect.arrayContaining([".cursor/rules/letra.mdc"]));
 			for (const file of adapterFilesIn(dir)) expect(filesForTool("cursor")).toContain(file);
 		});
 

@@ -31,8 +31,10 @@ export interface LocationRegeneration {
 
 function isLetraGenerated(path: string): boolean {
 	try {
-		const firstLine = readFileSync(path, "utf8").split(/\r?\n/, 1)[0] ?? "";
-		return LETRA_GENERATED_HEADER.test(firstLine);
+		const lines = readFileSync(path, "utf8").split(/\r?\n/);
+		// A rule file with frontmatter (Cursor `.mdc`) carries the header right after it.
+		const body = lines[0] === "---" ? lines.slice(lines.indexOf("---", 1) + 1) : lines;
+		return LETRA_GENERATED_HEADER.test(body[0] ?? "");
 	} catch {
 		return false;
 	}

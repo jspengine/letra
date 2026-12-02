@@ -37,9 +37,9 @@ describe("init command", () => {
 
 	it("should generate Cursor adapter", async () => {
 		await init(tmpDir, { local: true, tool: "cursor" });
-		expect(existsSync(join(tmpDir, ".cursorrules"))).toBe(true);
+		expect(existsSync(join(tmpDir, ".cursor", "rules", "letra.mdc"))).toBe(true);
 
-		expectBootstrap(readFileSync(join(tmpDir, ".cursorrules"), "utf-8"));
+		expectBootstrap(readFileSync(join(tmpDir, ".cursor", "rules", "letra.mdc"), "utf-8"));
 	});
 
 	it("should generate Claude Code adapter", async () => {
