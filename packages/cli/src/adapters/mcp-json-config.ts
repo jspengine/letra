@@ -1,9 +1,11 @@
 /**
  * Projeção do servidor MCP do Letra nos arquivos JSON de configuração de MCP
  * dos editores. Os formatos divergem só na chave raiz e no campo `type`:
- *   - VS Code (`.vscode/mcp.json`):           { "servers":    { letra: { type: "stdio", command, args } } }
+ *   - Claude Code e Copilot harness (`.mcp.json`): { "mcpServers": { letra: { command, args } } }
+ *     (o Copilot declara `type: "stdio"`: `mcpServersStdio`)
  *   - Cursor (`.cursor/mcp.json`) e Kiro
  *     (`.kiro/settings/mcp.json`):            { "mcpServers": { letra: { command, args } } }
+ *   - VS Code, formato legado (`.vscode/mcp.json`, `servers`): só lido para ser limpo (ITEM-128).
  *
  * JSON não tem comentários para delimitar uma seção gerenciada (como o
  * `.codex/config.toml`), então a posse é inferida pela forma da entrada:
@@ -12,7 +14,10 @@
  * preservados.
  */
 
-export type McpJsonDialect = "servers" | "mcpServers";
+export type McpJsonDialect = "servers" | "mcpServers" | "mcpServersStdio";
+
+/** The root key of a dialect. */
+const rootKey = (dialect: McpJsonDialect): "servers" | "mcpServers" => (dialect === "servers" ? "servers" : "mcpServers");
 
 const LETRA_COMMAND = "letra";
 const LETRA_ARGS = ["mcp", "serve", "--stdio"] as const;
@@ -25,7 +30,7 @@ function isObject(value: unknown): value is JsonObject {
 
 export function letraMcpEntry(dialect: McpJsonDialect): JsonObject {
 	const base = { command: LETRA_COMMAND, args: [...LETRA_ARGS] };
-	return dialect === "servers" ? { type: "stdio", ...base } : base;
+	return dialect === "mcpServers" ? base : { type: "stdio", ...base };
 }
 
 function isLetraManaged(entry: JsonObject): boolean {
@@ -44,14 +49,40 @@ export function mergeMcpJsonConfig(content: string, dialect: McpJsonDialect, pat
 	}
 	if (!isObject(doc)) throw new Error(`"${path}" must contain a JSON object.`);
 
-	const servers = doc[dialect] ?? {};
-	if (!isObject(servers)) throw new Error(`"${path}" has a "${dialect}" field that is not an object.`);
+	const key = rootKey(dialect);
+	const servers = doc[key] ?? {};
+	if (!isObject(servers)) throw new Error(`"${path}" has a "${key}" field that is not an object.`);
 
 	const existing = servers.letra;
 	if (existing !== undefined && (!isObject(existing) || !isLetraManaged(existing))) {
 		throw new Error(`The existing "letra" server in "${path}" is not managed by Letra and will not be overwritten.`);
 	}
 
-	const next = { ...doc, [dialect]: { ...servers, letra: { ...(existing ?? {}), ...letraMcpEntry(dialect) } } };
+	const next = { ...doc, [key]: { ...servers, letra: { ...(existing ?? {}), ...letraMcpEntry(dialect) } } };
 	return `${JSON.stringify(next, null, 2)}\n`;
+}
+
+/**
+ * ITEM-128: `.vscode/mcp.json` (the `servers` format) is what the Copilot harness no
+ * longer reads. Takes Letra's own entry out of it; what the person put there stays,
+ * and a file left with nothing is deleted.
+ */
+export function retireLegacyVscodeMcp(content: string): { action: "keep" } | { action: "rewrite"; content: string } | { action: "delete" } {
+	let doc: unknown;
+	try {
+		doc = JSON.parse(content);
+	} catch {
+		return { action: "keep" };
+	}
+	if (!isObject(doc) || !isObject(doc.servers)) return { action: "keep" };
+	const letra = doc.servers.letra;
+	if (!isObject(letra) || !isLetraManaged(letra)) return { action: "keep" };
+	const { letra: _letra, ...others } = doc.servers;
+	const { servers: _servers, ...rest } = doc;
+	const inputs = Array.isArray(rest.inputs) ? rest.inputs : [];
+	const restKeys = Object.keys(rest).filter((name) => name !== "inputs");
+	if (Object.keys(others).length === 0 && inputs.length === 0 && restKeys.length === 0) return { action: "delete" };
+	const next = Object.keys(others).length > 0 ? { ...rest, servers: others } : rest;
+	return { action: "rewrite", content: `${JSON.stringify(next, null, 2)}
+` };
 }

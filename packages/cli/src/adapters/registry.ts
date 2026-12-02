@@ -115,7 +115,8 @@ export const ADAPTER_ARTIFACTS = {
 	},
 	"vscode-mcp-config": {
 		id: "vscode-mcp-config",
-		path: ".vscode/mcp.json",
+		// ITEM-128: the Copilot harness reads the project MCP config at the root, the same file Claude Code uses.
+		path: ".mcp.json",
 		format: "json",
 		kind: "config",
 		consumers: ["vscode"],
@@ -142,7 +143,7 @@ export const ADAPTER_ARTIFACTS = {
 /** Artefatos JSON de MCP e o dialeto (chave raiz) que cada editor espera. */
 export const MCP_JSON_CONFIG_ARTIFACTS = {
 	"claude-mcp-config": "mcpServers",
-	"vscode-mcp-config": "servers",
+	"vscode-mcp-config": "mcpServersStdio",
 	"cursor-mcp-config": "mcpServers",
 	"kiro-mcp-config": "mcpServers",
 } as const;
