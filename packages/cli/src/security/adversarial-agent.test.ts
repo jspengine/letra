@@ -459,8 +459,7 @@ describe("a hostile agent cannot record a validation without the claim (ITEM-103
 	            client,
 	        );
 	        ran(`16 request_rework sem claim (mcp ${client})`, "(b) ator do MCP");
-	    },
-	);
+	    });
 
 	it.each(["claude-code", "cursor", "vscode"])("the claim holder sends the item back through the MCP server as %s", async (client) => {
 		const w = reviewWith("live");
