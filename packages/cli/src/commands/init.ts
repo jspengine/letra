@@ -33,6 +33,7 @@ import { LETRA_FOLDER, LINK_FILE, clearWorkspaceCache, getLetraDir } from "./../
 import { resolveCliActor } from "../identity/agent-runtime.js";
 import { PUBLISH_INITIAL_VERSION_COMMAND, prepareInitialWorkflowVersion, publishInitialWorkflowVersion } from "../workflow-versions/bootstrap.js";
 import { signWithHumanPresence } from "../identity/presence.js";
+import { installSkillCommandFor } from "../onboarding/install-skill.js";
 import { listWorkflowDefinitions } from "../workflow-versions/service.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
@@ -397,6 +398,13 @@ export function ensureGitignoreEntry(projectRoot: string, entry: string): void {
 	writeFileSync(path, `${current}${separator}${entry}${eol}`, "utf-8");
 }
 
+/** ITEM-107: offers the onboarding skill for the chosen tools; init never installs it on its own. */
+function printSkillOffer(tools: readonly string[]): void {
+	const command = installSkillCommandFor(tools);
+	if (!command) return;
+	console.log(`    ${chalk.cyan(command)}   Instalar a skill de onboarding na sua ferramenta`);
+}
+
 /** The adapter files of the chosen tools that exist in the project, one line per tool. */
 function printToolSummary(root: string, setup: InitSetup): void {
 	if (setup.tools.length === 0) {
@@ -546,6 +554,7 @@ async function initExternal(
 			console.log(`    ${chalk.cyan(`${PUBLISH_INITIAL_VERSION_COMMAND} --preview`)}   Ver o que será assinado (qualquer um, sem escrever)`);
 			console.log(`    ${chalk.cyan(PUBLISH_INITIAL_VERSION_COMMAND)}   Publicar o workflow: rode no seu terminal, fora do agente`);
 		}
+		printSkillOffer(setup.tools);
 		console.log(`    ${chalk.cyan("letra status")}               View workspace info`);
 		console.log(`    ${chalk.cyan("letra flow backlog")}         Manage backlog items`);
 		console.log(chalk.gray("  Para guardar os dados dentro do projeto, use: letra init --local"));
@@ -584,6 +593,7 @@ async function initLocal(
 		printToolSummary(root, setup);
 		console.log("");
 		console.log("  Next steps:");
+		printSkillOffer(setup.tools);
 		console.log(`    ${chalk.cyan("letra spec new <name>")}  Create your first spec`);
 		console.log(`    ${chalk.cyan("letra lint")}             Validate specs`);
 		console.log(`    ${chalk.cyan("letra init --serve")}   Open web UI to configure workflow`);
