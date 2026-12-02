@@ -10,7 +10,6 @@ const CANONICAL_WORKSPACE_DIRS = [
 	"specs",
 	"decisions",
 	"memories",
-	"adapters",
 	"operations",
 	"session-log",
 	"reports",
