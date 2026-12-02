@@ -1,17 +1,21 @@
 import { resolve } from "node:path";
 import { Command } from "commander";
 import { inspectWorkspaceIntegrity } from "../workspace/integrity.js";
+import { type GovernanceNotFilled, detectGovernanceNotFilled } from "../workspace/governance-skeleton.js";
 import { detectStageDivergence, type StageDivergence } from "../workspace/stage-divergence.js";
 
 export type DoctorReport = ReturnType<typeof inspectWorkspaceIntegrity> & {
 	/** ITEM-73: things worth knowing that do not make the workspace invalid (they never change the exit code). */
-	warnings: StageDivergence[];
+	warnings: Array<StageDivergence | GovernanceNotFilled>;
 };
 
 export function doctor(root = process.cwd()): DoctorReport {
 	const resolved = resolve(root);
 	const divergence = detectStageDivergence(resolved);
-	return { ...inspectWorkspaceIntegrity(resolved), warnings: divergence ? [divergence] : [] };
+	const integrity = inspectWorkspaceIntegrity(resolved);
+	// ITEM-101: governance files still empty are worth a warning, never an error.
+	const notFilled = detectGovernanceNotFilled(integrity.resolution.workspaceDir);
+	return { ...integrity, warnings: [...(divergence ? [divergence] : []), ...(notFilled ? [notFilled] : [])] };
 }
 
 export default function doctorCommand(): Command {
