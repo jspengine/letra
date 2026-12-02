@@ -176,6 +176,9 @@ export interface ValidationEvidence {
 	outcome: "accepted" | "rejected";
 	validatedAt: string;
 	expiresAt: string;
+	/** ITEM-103: who validated (the claim holder, or the human) and with which executor. */
+	validatedBy?: string;
+	executorId?: string;
 	summary: {
 		passed: number;
 		failed: number;
@@ -253,6 +256,8 @@ export interface Workflow {
 	stages: Stage[];
 	items: Item[];
 	tools: string[];
+	/** ITEM-105: the executor of the first AI tool chosen at init; a stage that declares none prefers this one. */
+	preferredExecutor?: string;
 	webhooks?: WebhookConfig[];
 	locations?: WorkflowLocation[];
 }

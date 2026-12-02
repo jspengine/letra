@@ -22,7 +22,7 @@ import {
 	supportedAdapterTools,
 } from "./registry.js";
 import { mergeCursorHooks } from "./cursor-hooks.js";
-import { mergeMcpJsonConfig } from "./mcp-json-config.js";
+import { mergeMcpJsonConfig, retireLegacyVscodeMcp } from "./mcp-json-config.js";
 import type { AdapterSource, GenerateOptions } from "./types.js";
 import { loadAgents } from "../agents/service.js";
 import { buildSkillInstructions } from "./skill-bridge.js";
@@ -104,12 +104,15 @@ export function renderAdapterFiles(
 			if (!options.quiet) console.warn(`  ${chalk.yellow("Skipped")} ${hooksArtifact.path}: ${(error as Error).message}`);
 		}
 	}
+	const mcpFiles = new Map<string, RenderedAdapterFile>();
 	for (const [artifactId, dialect] of Object.entries(MCP_JSON_CONFIG_ARTIFACTS)) {
 		const artifact = ADAPTER_ARTIFACTS[artifactId as keyof typeof MCP_JSON_CONFIG_ARTIFACTS];
 		const tool = artifact.consumers.find((consumer) => tools.includes(consumer));
 		if (!tool) continue;
 		const configPath = join(root, artifact.path);
-		const existing = existsSync(configPath) ? readFileSync(configPath, "utf-8") : "";
+		// ITEM-128: two tools can share one file (.mcp.json); the second merges onto what the first rendered.
+		const sibling = mcpFiles.get(artifact.path);
+		const existing = sibling ? sibling.content : existsSync(configPath) ? readFileSync(configPath, "utf-8") : "";
 		let content: string;
 		try {
 			content = mergeMcpJsonConfig(existing, dialect, artifact.path);
@@ -119,7 +122,13 @@ export function renderAdapterFiles(
 			if (!options.quiet) console.warn(`  ${chalk.yellow("Skipped")} ${artifact.path}: ${(error as Error).message}`);
 			continue;
 		}
-		files.push({ tool, artifactId: artifact.id, path: artifact.path, content });
+		if (sibling) {
+			sibling.content = content;
+			continue;
+		}
+		const rendered: RenderedAdapterFile = { tool, artifactId: artifact.id, path: artifact.path, content };
+		mcpFiles.set(artifact.path, rendered);
+		files.push(rendered);
 	}
 	if (tools.includes("codex")) {
 		const configArtifact = ADAPTER_ARTIFACTS["codex-project-config"];
@@ -190,4 +199,16 @@ export function generateAdapters(
 		if (entry.backup) rmSync(entry.backup, { force: true });
 		if (!options.quiet) console.log(`  ${chalk.gray(verb)} ${entry.file.path}`);
 	}
+	if (tools.includes("vscode")) retireLegacyVscodeMcpFile(root, options.quiet === true);
+}
+
+/** ITEM-128: takes Letra's own entry out of the old `.vscode/mcp.json`, which the Copilot harness no longer reads. */
+export function retireLegacyVscodeMcpFile(root: string, quiet: boolean): void {
+	const legacy = join(root, ".vscode", "mcp.json");
+	if (!existsSync(legacy)) return;
+	const outcome = retireLegacyVscodeMcp(readFileSync(legacy, "utf-8"));
+	if (outcome.action === "keep") return;
+	if (outcome.action === "delete") rmSync(legacy, { force: true });
+	else writeFileSync(legacy, outcome.content);
+	if (!quiet) console.log(`  ${chalk.gray("Updated")} .vscode/mcp.json (a entrada do Letra saiu: o Copilot lê .mcp.json)`);
 }

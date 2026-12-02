@@ -370,6 +370,8 @@ export interface GateDecisionInput extends OperationContext {
 /** A reviewer sends an item back with explicit, durable acceptance criteria. */
 export interface RequestReworkInput extends OperationContext {
   itemId: string;
+  /** ITEM-104: the executor that holds the claim; an agent must name it. */
+  executorId?: string;
   acceptanceCriteria: Array<{ id?: string; description: string }>;
 }
 
@@ -3186,6 +3188,41 @@ export async function runValidationOperation(
     operation: "validate",
   });
   if (stale) return stale;
+  // ITEM-103: a validation is recorded on the item, so only the claim holder
+  // (or the local human) may record it. An agent without the claim could
+  // otherwise satisfy the "automated" gate for work that is not its own.
+  const validatingItem =
+    before.item &&
+    loadWorkflow(workspaceRoot)?.items.find(
+      (candidate) => candidate.id === before.item?.id,
+    );
+  const validatedBy = validatingItem
+    ? resolveOperationActor(
+        workspaceRoot,
+        (context.actor ?? "").trim(),
+        validatingItem,
+        context.executorId,
+      )
+    : (context.actor ?? "").trim();
+  if (validatingItem && !isVerifiedLocalHuman(workspaceRoot, validatedBy)) {
+    const expired =
+      !validatingItem.claimExpiresAt ||
+      !Number.isFinite(Date.parse(validatingItem.claimExpiresAt)) ||
+      Date.now() >= Date.parse(validatingItem.claimExpiresAt);
+    const ownsClaim =
+      Boolean(validatingItem.claimedBy) &&
+      validatingItem.claimedBy === validatedBy &&
+      validatingItem.claimExecutorId === context.executorId;
+    if (!ownsClaim || expired)
+      return rejected(
+        workspaceRoot,
+        before,
+        ownsClaim && expired ? "CLAIM_EXPIRED" : "CLAIM_REQUIRED",
+        "A validação exige o claim vigente do item, com actor, executor e lease válido.",
+        context,
+        { itemId: validatingItem.id, operation: "validate" },
+      );
+  }
   const persistenceRevision = directionForOperation(
     workspaceRoot,
     context,
@@ -3207,6 +3244,8 @@ export async function runValidationOperation(
       outcome: validation.failed === 0 ? "accepted" : "rejected",
       validatedAt: now.toISOString(),
       expiresAt: new Date(now.getTime() + 30 * 60 * 1000).toISOString(),
+      validatedBy,
+      ...(context.executorId ? { executorId: context.executorId } : {}),
       summary: {
         passed: validation.passed,
         failed: validation.failed,
@@ -5618,8 +5657,13 @@ export async function requestReworkOperation(
     workspaceRoot,
     (input.actor ?? "").trim(),
     item,
+    input.executorId,
   );
+  // ITEM-104: the verified local human decides without a claim; an agent only
+  // with the live claim, whatever the copy of the flow says about it.
+  const isLocalHuman = isVerifiedLocalHuman(workspaceRoot, resolvedReworkActor);
   const isAllowedActor =
+    isLocalHuman ||
     !sourceStageDef.rework.allowed_actors?.length ||
     sourceStageDef.rework.allowed_actors.includes(resolvedReworkActor);
   if (!isAllowedActor) {
@@ -5632,19 +5676,24 @@ export async function requestReworkOperation(
       subject,
     );
   }
-  const reworkOperation = activeFlowForRework?.operations.rework;
-  if (
-    reworkOperation?.requiresClaim === true &&
-    item.claimedBy !== resolvedReworkActor
-  ) {
-    return rejected(
-      workspaceRoot,
-      before,
-      "CLAIM_REQUIRED",
-      "O actor precisa possuir o claim vigente antes de solicitar retrabalho.",
-      input,
-      subject,
-    );
+  if (!isLocalHuman) {
+    const lapsed =
+      !item.claimExpiresAt ||
+      !Number.isFinite(Date.parse(item.claimExpiresAt)) ||
+      Date.now() >= Date.parse(item.claimExpiresAt);
+    const ownsClaim =
+      Boolean(item.claimedBy) &&
+      item.claimedBy === resolvedReworkActor &&
+      item.claimExecutorId === input.executorId;
+    if (!ownsClaim || lapsed)
+      return rejected(
+        workspaceRoot,
+        before,
+        ownsClaim && lapsed ? "CLAIM_EXPIRED" : "CLAIM_REQUIRED",
+        "O retrabalho exige o claim vigente do item, com actor, executor e lease válido.",
+        input,
+        subject,
+      );
   }
   const mustCreateAcceptanceCriteria = sourceStageDef.rework.create_ac === true;
   if (mustCreateAcceptanceCriteria && input.acceptanceCriteria.length === 0)

@@ -1,3 +1,4 @@
+import { resolveLocalIdentity } from "../identity/service.js";
 import { publishSigned } from "../test/publish-signed.js";
 import { existsSync, mkdtempSync, mkdirSync, cpSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1125,13 +1126,16 @@ describe("domain operations", () => {
 		const workflowPath = join(root, ".letra", "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.items[0].stage = "review";
+		workflow.items[0].claimedBy = "reviewer";
+		workflow.items[0].claimExecutorId = "codex";
+		workflow.items[0].claimExpiresAt = new Date(Date.now() + 60_000).toISOString();
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
 		const flowPath = join(root, ".letra", "harness", "v0.2.0", "flows", "controlled-flow.yaml");
 		writeFileSync(flowPath, readFileSync(flowPath, "utf8").replace("create_ac: true", "create_ac: false"));
 		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
 		const original = readFileSync(specPath, "utf8");
 		const before = resolveAgentDirection(root, "ITEM-1");
-		const result = await requestReworkOperation(root, { itemId: "ITEM-1", actor: "reviewer", expectedRevision: before.revision, reason: "Configured correction.", acceptanceCriteria: [] });
+		const result = await requestReworkOperation(root, { itemId: "ITEM-1", actor: "reviewer", executorId: "codex", expectedRevision: before.revision, reason: "Configured correction.", acceptanceCriteria: [] });
 		expect(result).toMatchObject({ outcome: "accepted", reasonCode: "REWORK_REQUESTED", nextDirection: { item: { stage: "code" } } });
 		expect(readFileSync(specPath, "utf8")).toBe(original);
 	});
@@ -1142,10 +1146,13 @@ describe("domain operations", () => {
 		const workflowPath = join(root, ".letra", "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.items[0].stage = "review";
+		workflow.items[0].claimedBy = "reviewer";
+		workflow.items[0].claimExecutorId = "codex";
+		workflow.items[0].claimExpiresAt = new Date(Date.now() + 60_000).toISOString();
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
 		const before = resolveAgentDirection(root, "ITEM-1");
 		expect(before.item && "rework" in before.item).toBe(false);
-		const result = await requestReworkOperation(root, { itemId: "ITEM-1", actor: "reviewer", expectedRevision: before.revision, reason: "Cobrir o caso vazio.", acceptanceCriteria: [{ description: "Cobre o caso vazio" }] });
+		const result = await requestReworkOperation(root, { itemId: "ITEM-1", actor: "reviewer", executorId: "codex", expectedRevision: before.revision, reason: "Cobrir o caso vazio.", acceptanceCriteria: [{ description: "Cobre o caso vazio" }] });
 		expect(result.outcome).toBe("accepted");
 		const stored = JSON.parse(readFileSync(workflowPath, "utf8"));
 		expect(stored.items[0].reworkHistory).toEqual([
@@ -1996,6 +2003,7 @@ it("allows a backward correction via rework operation without the destination ex
 		const result = await requestReworkOperation(root, {
 			itemId: "ITEM-1",
 			actor: "reviewer",
+			executorId: "codex",
 			expectedRevision: before.revision,
 			reason: "Return for review corrections.",
 			acceptanceCriteria: [{ description: "Correção de erro detectado na revisão." }],
@@ -2024,6 +2032,7 @@ it("allows a backward correction via rework operation without the destination ex
 		const result = await requestReworkOperation(root, {
 			itemId: "ITEM-1",
 			actor: "reviewer",
+			executorId: "codex",
 			expectedRevision: before.revision,
 			reason: "Cobrir erro de execução antes de liberar a revisão.",
 			acceptanceCriteria: [{ description: "O dispatcher deve liberar claim após falha de processo." }],
@@ -2059,7 +2068,7 @@ it("allows a backward correction via rework operation without the destination ex
 		});
 		expect(direct).toMatchObject({ outcome: "rejected", reasonCode: "REWORK_OPERATION_REQUIRED" });
 		const rework = await requestReworkOperation(root, {
-			itemId: "ITEM-1", actor: "reviewer", expectedRevision: before.revision,
+			itemId: "ITEM-1", actor: "reviewer", executorId: "codex", expectedRevision: before.revision,
 			reason: "Registrar correção encontrada no review.",
 			acceptanceCriteria: [{ description: "O retorno de revisão preserva somente o handoff do implementer." }],
 		});
@@ -2281,6 +2290,7 @@ it("allows a backward correction via rework operation without the destination ex
 			itemId: "ITEM-1",
 			expectedRevision: before.revision,
 			reason: "Verify workspace before completion.",
+			actor: resolveLocalIdentity(root).id,
 		});
 
 		expect(result).toMatchObject({
@@ -2392,6 +2402,7 @@ it("allows a backward correction via rework operation without the destination ex
 			expectedRevision: completed.afterRevision,
 			reason: "Validate before review.",
 			actor: "agent:test",
+			executorId: "test",
 		});
 		expect(validation).toMatchObject({ outcome: "accepted", reasonCode: "VALIDATION_COMPLETED" });
 		const transition = await requestTransitionOperation(root, {
@@ -2417,7 +2428,7 @@ it("allows a backward correction via rework operation without the destination ex
 		const run = { id: "run-validation", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-validation", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
 		createExecutionRun(root, run);
 		const direction = resolveDirection(root, { runId: run.id });
-		const validation = await runValidationOperation(root, { itemId: run.itemId, runId: run.id, expectedRevision: direction.revision, reason: "Validate the explicitly selected Run.", actor: "implementer" });
+		const validation = await runValidationOperation(root, { itemId: run.itemId, runId: run.id, expectedRevision: direction.revision, reason: "Validate the explicitly selected Run.", actor: "implementer", executorId: "codex" });
 		expect(validation).toMatchObject({ outcome: "accepted", reasonCode: "VALIDATION_COMPLETED" });
 	});
 

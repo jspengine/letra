@@ -12,6 +12,7 @@
  * with `human`, and the actor rules (ITEM-51, D3.1) are untouched.
  */
 import { type AgentEnv, detectAgentRuntime } from "./agent-runtime.js";
+import { executorForClientName } from "./executor-ids.js";
 
 export type SessionExecutorSource = "override" | "session" | "process" | "runtime";
 
@@ -49,6 +50,9 @@ function sessionToken(value: string): string | undefined {
 }
 
 function runtimeName(clientName: string | undefined): string | undefined {
+	// ITEM-105: a client the registry knows (VS Code Copilot reports "Visual Studio Code") gets its executor id.
+	const known = executorForClientName(clientName);
+	if (known) return known;
 	const name = clientName?.trim().toLowerCase().match(/^[a-z0-9][a-z0-9-]*/)?.[0];
 	return name || undefined;
 }

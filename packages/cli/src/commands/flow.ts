@@ -22,6 +22,7 @@ import {
 	workflowLocationsCommand,
 	workflowListCommands,
 	workflowPublishCommand,
+	workflowPublishPreviewCommand,
 	workflowRollbackCommand,
 	workflowShowCommand,
 	workflowUpdateDraftCommand,
@@ -227,29 +228,60 @@ export default function flowCommand() {
 		workflow
 			.command("publish <id>")
 			.option("--actor <actor>", "Identity actor", undefined)
-			.requiredOption("--revision <revision>", "Expected revision number")
-			.requiredOption("--reason <reason>", "Publication reason")
+			.option("--revision <revision>", "Expected revision number")
+			.option("--reason <reason>", "Publication reason")
+			.option("--preview", "Show what would be signed, without writing or signing (any actor)")
 			.description("Publish current draft as new version")
-			.action(async (id: string, options: { actor: string; revision: string; reason: string }) => {
-				const actor = resolveCliActor(resolve(process.cwd()), options.actor);
-				await workflowPublishCommand(resolve(process.cwd()), id, actor, Number(options.revision), options.reason);
+			.action(async (id: string, options: { actor: string; revision?: string; reason?: string; preview?: boolean }) => {
+				const root = resolve(process.cwd());
+				if (options.preview) {
+					workflowPublishPreviewCommand(root, id, options.reason, options.revision ? Number(options.revision) : undefined);
+					return;
+				}
+				if (!options.revision || !options.reason) {
+					console.log(chalk.red("Erro: --revision e --reason são obrigatórios (use --preview para ver o que será assinado)."));
+					process.exitCode = 1;
+					return;
+				}
+				const actor = resolveCliActor(root, options.actor);
+				await workflowPublishCommand(root, id, actor, Number(options.revision), options.reason);
 			});
 
 		workflow
 			.command("publish-initial")
 			.option("--actor <actor>", "Identity actor", undefined)
+			.option("--preview", "Show what would be signed, without writing or signing (any actor)")
 			.description("Publish version 1 of the workspace template when no workflow is versioned yet (ITEM-35)")
-			.action(async (options: { actor?: string }) => {
+			.action(async (options: { actor?: string; preview?: boolean }) => {
 				const root = resolve(process.cwd());
-				const { prepareInitialWorkflowVersion, publishInitialWorkflowVersion } = await import("../workflow-versions/bootstrap.js");
+				const { prepareInitialWorkflowVersion, publishInitialWorkflowVersion, PUBLISH_INITIAL_VERSION_COMMAND } = await import("../workflow-versions/bootstrap.js");
 				const { signWithHumanPresence } = await import("../identity/presence.js");
+				const { printPublicationPreview, publicationRefusal, reportPublicationRefusal } = await import("../workflow-versions/publication-guidance.js");
 				try {
+					const prepared = prepareInitialWorkflowVersion(root);
+					if (options.preview) {
+						if (prepared.status !== "ready") {
+							console.log(chalk.yellow(`Nada a publicar (${prepared.reason}).`));
+							return;
+						}
+						printPublicationPreview({ content: prepared.content, contentHash: prepared.details.contentHash, reason: prepared.reason, publishCommand: PUBLISH_INITIAL_VERSION_COMMAND });
+						return;
+					}
 					const actor = resolveCliActor(root, options.actor);
 					// Publishing is signed (ITEM-69 AC11): the person confirms at the terminal.
-					const prepared = prepareInitialWorkflowVersion(root);
-					const proof = prepared.status === "ready" && actor.startsWith("human:")
-						? (await signWithHumanPresence(root, actor, "workflow.publish", prepared.details, { summary: "Publicar a versão 1 do workflow a partir do template.", expected: "publicar" })).proof
-						: undefined;
+					if (prepared.status === "ready" && !actor.startsWith("human:")) {
+						reportPublicationRefusal(publicationRefusal("AGENT_RUNTIME", PUBLISH_INITIAL_VERSION_COMMAND, `${PUBLISH_INITIAL_VERSION_COMMAND} --preview`));
+						return;
+					}
+					let proof: Awaited<ReturnType<typeof signWithHumanPresence>>["proof"];
+					if (prepared.status === "ready") {
+						const signed = await signWithHumanPresence(root, actor, "workflow.publish", prepared.details, { summary: "Publicar a versão 1 do workflow a partir do template.", expected: "publicar" });
+						if (!signed.proof) {
+							reportPublicationRefusal(publicationRefusal(signed.refusal ?? "NO_INTERACTIVE_TERMINAL", PUBLISH_INITIAL_VERSION_COMMAND, `${PUBLISH_INITIAL_VERSION_COMMAND} --preview`));
+							return;
+						}
+						proof = signed.proof;
+					}
 					const result = publishInitialWorkflowVersion(root, actor, proof);
 					if (result.status === "published") {
 						console.log(chalk.green(`✓ Versão ${result.version.number} publicada a partir do template (${result.version.workflowId})`));

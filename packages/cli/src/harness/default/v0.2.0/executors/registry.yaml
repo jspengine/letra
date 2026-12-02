@@ -49,19 +49,34 @@ executors:
     maxExecutionTime: 1800
     priority: 3
 
+  - id: vscode-copilot
+    label: VS Code Copilot
+    capabilities:
+      - code
+      - review
+      - design
+    notification:
+      - polling
+    heartbeat: false
+    maxExecutionTime: 1800
+    priority: 2
+
 stageExecutorPreferences:
   design:
     - codex
     - opencode
     - claude-code
+    - vscode-copilot
   code:
     - codex
     - opencode
     - cursor
+    - vscode-copilot
     - claude-code
   review:
     - codex
     - cursor
+    - vscode-copilot
     - opencode
   security:
     - codex
