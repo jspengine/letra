@@ -59,7 +59,7 @@ export async function publishInitialVersionForInit(workspaceDir: string): Promis
 			: null;
 	} catch (error) {
 		const cause = error instanceof Error ? error.message : String(error);
-		return chalk.yellow(`  Workflow sem versão publicada (${cause}); agentes não terão Run até um humano rodar: ${PUBLISH_INITIAL_VERSION_COMMAND}`);
+		return chalk.yellow(`  Workflow sem versão publicada (${cause}); agentes não terão Run até um humano rodar, no terminal dele e fora do agente: ${PUBLISH_INITIAL_VERSION_COMMAND} (antes, para ver o que assina: ${PUBLISH_INITIAL_VERSION_COMMAND} --preview)`);
 	}
 }
 
@@ -423,7 +423,8 @@ async function initExternal(
 		console.log("");
 		console.log("  Next steps:");
 		if (!published) {
-			console.log(`    ${chalk.cyan(PUBLISH_INITIAL_VERSION_COMMAND)}   Publicar o workflow (um humano, no terminal dele)`);
+			console.log(`    ${chalk.cyan(`${PUBLISH_INITIAL_VERSION_COMMAND} --preview`)}   Ver o que será assinado (qualquer um, sem escrever)`);
+			console.log(`    ${chalk.cyan(PUBLISH_INITIAL_VERSION_COMMAND)}   Publicar o workflow: rode no seu terminal, fora do agente`);
 		}
 		console.log(`    ${chalk.cyan("letra status")}               View workspace info`);
 		console.log(`    ${chalk.cyan("letra flow backlog")}         Manage backlog items`);
