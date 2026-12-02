@@ -72,7 +72,7 @@ describe("renderAdapterFiles MCP configs", () => {
 		expect(paths).toEqual(
 			expect.arrayContaining([
 				".github/copilot-instructions.md",
-				".vscode/mcp.json",
+				".mcp.json",
 				".cursorrules",
 				".cursor/mcp.json",
 				".kiro/steering/letra.md",
@@ -81,7 +81,7 @@ describe("renderAdapterFiles MCP configs", () => {
 		);
 		const steering = files.find((file) => file.path === ".kiro/steering/letra.md")!;
 		expect(steering.content).toContain("# Letra Agent Bootstrap");
-		expect(JSON.parse(files.find((file) => file.path === ".vscode/mcp.json")!.content).servers.letra.type).toBe("stdio");
+		expect(JSON.parse(files.find((file) => file.path === ".mcp.json")!.content).mcpServers.letra.type).toBe("stdio");
 	});
 
 	it("emits only the MCP config of the selected adapters", () => {
@@ -89,6 +89,7 @@ describe("renderAdapterFiles MCP configs", () => {
 		const claude = renderAdapterFiles(root, ["claude-code"], { source: "sync", quiet: true }).map((file) => file.path);
 		expect(claude).toContain(".mcp.json");
 		for (const other of [".vscode/mcp.json", ".cursor/mcp.json", ".kiro/settings/mcp.json"]) expect(claude).not.toContain(other);
+		expect(JSON.parse(renderAdapterFiles(root, ["claude-code"], { source: "sync", quiet: true }).find((file) => file.path === ".mcp.json")!.content).mcpServers.letra).toEqual({ command: "letra", args: ["mcp", "serve", "--stdio"] });
 		const opencode = renderAdapterFiles(root, ["opencode"], { source: "sync", quiet: true }).map((file) => file.path);
 		expect(opencode.some((path) => path.endsWith("mcp.json"))).toBe(false);
 	});

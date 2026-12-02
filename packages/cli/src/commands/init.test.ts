@@ -66,7 +66,9 @@ describe("init command", () => {
 		writeFileSync(join(tmpDir, "package.json"), JSON.stringify({ name: "test" }));
 		await init(tmpDir, { local: true, tool: "vscode" });
 		expect(existsSync(join(tmpDir, ".github", "copilot-instructions.md"))).toBe(true);
-		expect(existsSync(join(tmpDir, ".vscode", "mcp.json"))).toBe(true);
+		// ITEM-128: the Copilot harness reads the project MCP config at the root.
+		expect(existsSync(join(tmpDir, ".mcp.json"))).toBe(true);
+		expect(existsSync(join(tmpDir, ".vscode", "mcp.json"))).toBe(false);
 		// ITEM-100: configuring the editor is not Letra's job.
 		expect(existsSync(join(tmpDir, ".vscode", "settings.json"))).toBe(false);
 	});
