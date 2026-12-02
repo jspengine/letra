@@ -20,7 +20,14 @@ import {
 /** The CLI as `letra` builds it, for the commands that are factories; the inline ones are checked in index.ts. */
 function cli(): Command {
 	const program = new Command();
-	for (const command of [flowCommand(), directionCommand(), resumeCommand(), doctorCommand(), operationCommand()]) program.addCommand(command);
+	for (const command of [
+		flowCommand(),
+		directionCommand(),
+		resumeCommand(),
+		doctorCommand(),
+		operationCommand(),
+	])
+		program.addCommand(command);
 	return program;
 }
 
@@ -41,7 +48,9 @@ function parse(line: string): { path: string[]; options: string[] } {
 function resolve(program: Command, path: string[]): Command | undefined {
 	let current: Command | undefined = program;
 	for (const name of path) {
-		const next: Command | undefined = current?.commands.find((command) => command.name() === name);
+		const next: Command | undefined = current?.commands.find(
+			(command) => command.name() === name,
+		);
 		if (!next) break;
 		current = next;
 	}
@@ -52,10 +61,13 @@ describe("the letra-onboard skill body (ITEM-106)", () => {
 	const body = onboardSkillBody();
 
 	it("AC1: covers the six phases, each with the Letra commands it uses", () => {
-		for (const phase of ["Fase 1", "Fase 2", "Fase 3", "Fase 4", "Fase 5", "Fase 6"]) expect(body).toContain(phase);
+		for (const phase of ["Fase 1", "Fase 2", "Fase 3", "Fase 4", "Fase 5", "Fase 6"])
+			expect(body).toContain(phase);
 		const sections = body.split(/^## /m).filter((section) => section.startsWith("Fase"));
 		expect(sections).toHaveLength(6);
-		for (const section of sections.filter((s) => !s.startsWith("Fase 3") && !s.startsWith("Fase 2"))) {
+		for (const section of sections.filter(
+			(s) => !s.startsWith("Fase 3") && !s.startsWith("Fase 2"),
+		)) {
 			expect(letraCommandsIn(section).length, section.split("\n")[0]).toBeGreaterThan(0);
 		}
 		expect(body).toContain("context.md");
@@ -77,16 +89,29 @@ describe("the letra-onboard skill body (ITEM-106)", () => {
 			}
 			const command = resolve(program, path);
 			expect(command && command !== program, `unknown command: ${line}`).toBe(true);
-			const known = new Set((command?.options ?? []).flatMap((option) => [option.long, option.short]));
-			for (const option of options) expect(known.has(option), `${line}: ${option} is not an option of ${path.join(" ")}`).toBe(true);
+			const known = new Set(
+				(command?.options ?? []).flatMap((option) => [option.long, option.short]),
+			);
+			for (const option of options)
+				expect(
+					known.has(option),
+					`${line}: ${option} is not an option of ${path.join(" ")}`,
+				).toBe(true);
 		}
 	});
 
 	it("AC3: at most 150 lines, and nothing copied from the AGENTS.md bootstrap", () => {
 		expect(body.split("\n").length).toBeLessThanOrEqual(150);
-		const bootstrap = readFileSync(join(__dirname, "..", "..", "..", "..", "AGENTS.md"), "utf8");
-		const paragraphs = body.split(/\n\s*\n/).map((paragraph) => paragraph.trim()).filter((paragraph) => paragraph.length > 60);
-		for (const paragraph of paragraphs) expect(bootstrap, paragraph.slice(0, 50)).not.toContain(paragraph);
+		const bootstrap = readFileSync(
+			join(__dirname, "..", "..", "..", "..", "AGENTS.md"),
+			"utf8",
+		);
+		const paragraphs = body
+			.split(/\n\s*\n/)
+			.map((paragraph) => paragraph.trim())
+			.filter((paragraph) => paragraph.length > 60);
+		for (const paragraph of paragraphs)
+			expect(bootstrap, paragraph.slice(0, 50)).not.toContain(paragraph);
 	});
 
 	it("AC5: the publication is handed to the human, never run by the agent", () => {
@@ -94,12 +119,24 @@ describe("the letra-onboard skill body (ITEM-106)", () => {
 		expect(body).toContain("rode no seu terminal, fora do agente");
 		expect(body).toMatch(/Nunca publique|publicar é só do humano/i);
 		// The only publish commands the body gives are previews or the ones it hands over.
-		for (const command of letraCommandsIn(body).filter((line) => /workflow publish/.test(line))) expect(command, command).toContain("--preview");
-		expect(body).not.toMatch(/(execute|rode|use) `letra flow workflow publish(-initial)?( <id>)?`/i);
+		for (const command of letraCommandsIn(body).filter((line) => /workflow publish/.test(line)))
+			expect(command, command).toContain("--preview");
+		expect(body).not.toMatch(
+			/(execute|rode|use) `letra flow workflow publish(-initial)?( <id>)?`/i,
+		);
 	});
 
 	it("AC6: names no feature exclusive to one tool", () => {
-		for (const exclusive of [/\.cursor\//i, /\.claude\//i, /\.github\//i, /copilot/i, /slash command/i, /@workspace/i, /\bhooks?\b/i, /subagent/i]) {
+		for (const exclusive of [
+			/\.cursor\//i,
+			/\.claude\//i,
+			/\.github\//i,
+			/copilot/i,
+			/slash command/i,
+			/@workspace/i,
+			/\bhooks?\b/i,
+			/subagent/i,
+		]) {
 			expect(body, String(exclusive)).not.toMatch(exclusive);
 		}
 	});
