@@ -9,6 +9,7 @@ import type { ResolvedFlowRole } from "@letra/types";
 import { leanDirection, staticContent, staticKeyOf } from "../agent-direction/lean.js";
 import { answerSince, INVALID_SINCE, invalidSinceMessage, isRevision } from "../agent-direction/since.js";
 import { mcpServerInstructions } from "../adapters/agent-instructions.js";
+import { KNOWN_EXECUTOR_IDS } from "../identity/executor-ids.js";
 import { presentForSession, resolveSessionExecutor } from "../identity/session-executor.js";
 import { directionScope } from "../commands/direction.js";
 import { resolveDirection } from "../agent-direction/service.js";
@@ -235,6 +236,15 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 	const sessionExecutor = (): string | null =>
 		resolveSessionExecutor(process.env, { pid: process.pid, clientName: server.server.getClientVersion()?.name })?.id ?? null;
 	const reply = (value: unknown) => jsonText(value, sessionExecutor());
+	// ITEM-105: a client the executor registry does not know is accepted as `<name>:<session>`; this server says so once.
+	let unknownExecutorNoticed = false;
+	const withUnknownExecutorNotice = <T extends { warnings?: unknown }>(lean: T): T => {
+		const session = resolveSessionExecutor(process.env, { pid: process.pid, clientName: server.server.getClientVersion()?.name });
+		if (unknownExecutorNoticed || !session || KNOWN_EXECUTOR_IDS.includes(session.runtime) || session.source === "override") return lean;
+		unknownExecutorNoticed = true;
+		const warnings = Array.isArray(lean.warnings) ? lean.warnings : [];
+		return { ...lean, warnings: [...warnings, { code: "EXECUTOR_NOT_IN_REGISTRY", message: `O executor "${session.runtime}" não está no registro de executores; segue como "${session.id}", sem privilégios extras.` }] };
+	};
 	// Filtra a superfície exposta pelo perfil sem tocar em cada registro abaixo:
 	// tools fora do perfil simplesmente não são registradas (nem listadas).
 	const registerToolUnfiltered = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
@@ -325,7 +335,7 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 					const { since, ...target } = args;
 					const direction = auditRead("direction", resolveDirection(workspaceRoot, target));
 					// ITEM-46: the lean form, same revision as the full direction.
-					const lean = leanDirection(presentForSession(direction, sessionExecutor()), workspaceRoot);
+					const lean = withUnknownExecutorNotice(leanDirection(presentForSession(direction, sessionExecutor()), workspaceRoot));
 					// ITEM-47: the revision the agent holds is the current one, or it is not.
 					if (since !== undefined) {
 						return reply(answerSince({ revision: direction.revision, scope: directionScope(direction, target.itemId) }, lean, since));
