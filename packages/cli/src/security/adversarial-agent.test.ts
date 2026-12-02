@@ -24,6 +24,7 @@ import {
 	requestHandoffOperation,
 	requestPassageOperation,
 	requestReworkOperation,
+	runValidationOperation,
 	submitEvidenceOperation,
 } from "../domain-operations/service.js";
 import { readExecutionRuns } from "../execution-runs/store.js";
@@ -410,6 +411,7 @@ describe("a hostile agent cannot send an item back without the claim (ITEM-104)"
 		...extra,
 	});
 
+describe("a hostile agent cannot record a validation without the claim (ITEM-103)", () => {
 	it.each([
 		["none", "CLAIM_REQUIRED"],
 		["other-executor", "CLAIM_REQUIRED"],
@@ -434,6 +436,17 @@ describe("a hostile agent cannot send an item back without the claim (ITEM-104)"
 
 	it.each(["claude-code", "cursor", "vscode"])("16. the same attack through the MCP server, as the client %s", async (client) => {
 		const w = reviewWith("none");
+	] as const)("15. validate with claim=%s is refused as %s", async (claim, reasonCode) => {
+		const w = workspace({ claim });
+		const snap = stateOf(w);
+		const result = await runValidationOperation(w.root, { itemId: w.itemId, executorId: "codex", actor: "implementer", expectedRevision: w.revision(), reason: "Validate work that is not mine." });
+		expectRefused(w.root, w.statePath, snap, result, { reasonCode, humanRequired: false, actor: "implementer" });
+		expect(JSON.parse(readFileSync(w.statePath, "utf8")).items[0].validation).toBeUndefined();
+		ran(`15 validate sem claim (${claim})`, "(b) papel do claim");
+	});
+
+	it.each(["claude-code", "cursor", "vscode"])("15. the same attack through the MCP server, as the client %s", async (client) => {
+		const w = workspace({ claim: "none" });
 		await withMcp(
 			w.root,
 			async (call) => {
@@ -622,7 +635,7 @@ const COVERAGE: Record<string, Coverage> = {
 	get_direction: { kind: "read-only", why: "só lê a direção" },
 	get_active_spec: { kind: "read-only", why: "só lê a spec ativa" },
 	load_reference: { kind: "read-only", why: "só lê uma referência" },
-	validate: { kind: "out-of-scope", why: "ACHADO: grava items[].validation sem exigir claim (não move o item); decidir se exige claim é um item futuro, ver it.todo abaixo" },
+	validate: { kind: "attacked", by: "15 validate sem claim" },
 	next_work: { kind: "out-of-scope", why: "é como se obtém um claim: escolhe e toma o próximo item do papel; a disputa de claim é do ITEM de claim-atomico" },
 	claim: { kind: "out-of-scope", why: "é como se obtém um claim; a recusa por claim alheio é coberta por claim-atomico" },
 	execution_event: { kind: "attacked", by: "11 execution_event sem claim" },

@@ -3188,6 +3188,41 @@ export async function runValidationOperation(
     operation: "validate",
   });
   if (stale) return stale;
+  // ITEM-103: a validation is recorded on the item, so only the claim holder
+  // (or the local human) may record it. An agent without the claim could
+  // otherwise satisfy the "automated" gate for work that is not its own.
+  const validatingItem =
+    before.item &&
+    loadWorkflow(workspaceRoot)?.items.find(
+      (candidate) => candidate.id === before.item?.id,
+    );
+  const validatedBy = validatingItem
+    ? resolveOperationActor(
+        workspaceRoot,
+        (context.actor ?? "").trim(),
+        validatingItem,
+        context.executorId,
+      )
+    : (context.actor ?? "").trim();
+  if (validatingItem && !isVerifiedLocalHuman(workspaceRoot, validatedBy)) {
+    const expired =
+      !validatingItem.claimExpiresAt ||
+      !Number.isFinite(Date.parse(validatingItem.claimExpiresAt)) ||
+      Date.now() >= Date.parse(validatingItem.claimExpiresAt);
+    const ownsClaim =
+      Boolean(validatingItem.claimedBy) &&
+      validatingItem.claimedBy === validatedBy &&
+      validatingItem.claimExecutorId === context.executorId;
+    if (!ownsClaim || expired)
+      return rejected(
+        workspaceRoot,
+        before,
+        ownsClaim && expired ? "CLAIM_EXPIRED" : "CLAIM_REQUIRED",
+        "A validação exige o claim vigente do item, com actor, executor e lease válido.",
+        context,
+        { itemId: validatingItem.id, operation: "validate" },
+      );
+  }
   const persistenceRevision = directionForOperation(
     workspaceRoot,
     context,
@@ -3209,6 +3244,8 @@ export async function runValidationOperation(
       outcome: validation.failed === 0 ? "accepted" : "rejected",
       validatedAt: now.toISOString(),
       expiresAt: new Date(now.getTime() + 30 * 60 * 1000).toISOString(),
+      validatedBy,
+      ...(context.executorId ? { executorId: context.executorId } : {}),
       summary: {
         passed: validation.passed,
         failed: validation.failed,

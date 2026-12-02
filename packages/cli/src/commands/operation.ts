@@ -215,9 +215,13 @@ export default function operationCommand(): Command {
 		.requiredOption("--reason <reason>", "Reason for the operation")
 		.option("--item <item-id>", "Item alvo quando não há Run selecionada")
 		.option("--run <run-id>", "Seleciona o Run cuja direção foi consultada")
-		.action(async (options: { expectedRevision: string; reason: string; item?: string; run?: string }) => {
+		.option("--executor <executor-id>", "Executor que detém o claim")
+		.option("--actor <actor>", "Identidade do actor (padrão: a do runtime atual)")
+		.action(async (options: { expectedRevision: string; reason: string; item?: string; run?: string; executor?: string; actor?: string }) => {
 			const { runValidationOperation } = await import("../domain-operations/service.js");
-			printJson(await runValidationOperation(resolve(process.cwd()), { ...options, itemId: options.item, runId: options.run }));
+			const root = resolve(process.cwd());
+			const { expectedRevision, reason } = options;
+			printJson(await runValidationOperation(root, { expectedRevision, reason, itemId: options.item, runId: options.run, executorId: options.executor, actor: resolveCliActor(root, options.actor) }));
 		});
 	command.command("activity [item-id]").action((itemId?: string) => printJson(activityOperation(resolve(process.cwd()), itemId)));
 	command

@@ -176,6 +176,9 @@ export interface ValidationEvidence {
 	outcome: "accepted" | "rejected";
 	validatedAt: string;
 	expiresAt: string;
+	/** ITEM-103: who validated (the claim holder, or the human) and with which executor. */
+	validatedBy?: string;
+	executorId?: string;
 	summary: {
 		passed: number;
 		failed: number;

@@ -1,3 +1,4 @@
+import { resolveLocalIdentity } from "../identity/service.js";
 import { publishSigned } from "../test/publish-signed.js";
 import { existsSync, mkdtempSync, mkdirSync, cpSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -2289,6 +2290,7 @@ it("allows a backward correction via rework operation without the destination ex
 			itemId: "ITEM-1",
 			expectedRevision: before.revision,
 			reason: "Verify workspace before completion.",
+			actor: resolveLocalIdentity(root).id,
 		});
 
 		expect(result).toMatchObject({
@@ -2400,6 +2402,7 @@ it("allows a backward correction via rework operation without the destination ex
 			expectedRevision: completed.afterRevision,
 			reason: "Validate before review.",
 			actor: "agent:test",
+			executorId: "test",
 		});
 		expect(validation).toMatchObject({ outcome: "accepted", reasonCode: "VALIDATION_COMPLETED" });
 		const transition = await requestTransitionOperation(root, {
@@ -2425,7 +2428,7 @@ it("allows a backward correction via rework operation without the destination ex
 		const run = { id: "run-validation", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-validation", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
 		createExecutionRun(root, run);
 		const direction = resolveDirection(root, { runId: run.id });
-		const validation = await runValidationOperation(root, { itemId: run.itemId, runId: run.id, expectedRevision: direction.revision, reason: "Validate the explicitly selected Run.", actor: "implementer" });
+		const validation = await runValidationOperation(root, { itemId: run.itemId, runId: run.id, expectedRevision: direction.revision, reason: "Validate the explicitly selected Run.", actor: "implementer", executorId: "codex" });
 		expect(validation).toMatchObject({ outcome: "accepted", reasonCode: "VALIDATION_COMPLETED" });
 	});
 
