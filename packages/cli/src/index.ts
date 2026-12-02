@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command } from "commander";
+import { ADAPTER_REGISTRY } from "./adapters/registry.js";
 import { installWorkspaceBusyHandler } from "./workspace-busy.js";
 import decisionCommand from "./commands/decision.js";
 import flowCommand from "./commands/flow.js";
@@ -55,6 +56,12 @@ program
 	)
 	.option("--local", "Keep Letra data in .letra/ inside the project instead of ~/.letra")
 	.option("--no-tui", "Disable TUI wizard, use text prompts")
+	.option(
+		"--tool <ids>",
+		`AI tools to set up, comma-separated (${Object.keys(ADAPTER_REGISTRY).join(", ")}). Default: the agent running the command, then the tools already in the project, then none`,
+	)
+	.option("--no-adapters", "Do not generate instruction files for any AI tool")
+	.option("--type <type>", "Project type: web-app, cli, library or mobile (default: web-app)")
 	.description(
 		"Initialize Letra: data in ~/.letra/workspaces/<name>, only .letra-link (git-ignored) in the project",
 	)
@@ -65,6 +72,10 @@ program
 			serve: options.serve,
 			workspace: options.workspace,
 			local: options.local,
+			tool: options.tool,
+			type: options.type,
+			// commander turns --no-adapters into `adapters: false` (and `true` by default).
+			adapters: options.adapters,
 			noTui: options.tui === false ? false : undefined,
 		}),
 	);

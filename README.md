@@ -337,6 +337,19 @@ letra init
 
 To keep the data inside the project instead, in a `.letra/` folder, run `letra init --local`.
 
+#### Choosing your AI tools
+
+`letra init` generates the instruction files only for the tools you use:
+
+```bash
+letra init --tool claude-code                 # one tool
+letra init --tool claude-code,opencode        # several
+letra init --no-adapters                      # the workspace only, no tool files
+letra init --type library                     # web-app (default), cli, library or mobile
+```
+
+The valid ids are `cursor`, `claude-code`, `windsurf`, `vscode`, `opencode`, `codex`, `hermes` and `kiro`. Without `--tool`, `letra init` uses, in this order: the agent it is running in (for example, Claude Code), the tools already present in the project, or none. In a terminal, the wizard lets you mark several tools; `--type` only tunes the spec lint thresholds in `config.json`.
+
 `letra init` publishes version 1 of the workflow. Publishing a workflow version is signed: you confirm it at an interactive terminal. Inside an agent, a pipe or a script nothing is published, and `letra flow workflow publish-initial` does it later.
 
 ### Who may act: the workflow's policy

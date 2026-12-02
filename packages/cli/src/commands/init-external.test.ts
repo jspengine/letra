@@ -113,15 +113,18 @@ describe("init keeps Letra data outside the project by default (ITEM-12)", () =>
 	it("AC4: applies the chosen agent tools in the external mode", async () => {
 		const { init } = await loadInit();
 		const dir = project("with-agents");
-		await init(dir, { yes: true });
+		await init(dir, { yes: true, tool: "claude-code" });
 		const workflow = JSON.parse(
 			readFileSync(
 				join(homeDir, ".letra", "workspaces", "with-agents", "workflow.json"),
 				"utf8",
 			),
 		);
-		expect(workflow.tools).toContain("claude-code");
+		expect(workflow.tools).toEqual(["claude-code"]);
 		expect(existsSync(join(dir, "CLAUDE.md"))).toBe(true);
+		// ITEM-100: nothing for the tools that were not chosen.
+		expect(existsSync(join(dir, ".cursorrules"))).toBe(false);
+		expect(existsSync(join(dir, ".windsurfrules"))).toBe(false);
 	});
 
 	it("AC5: adds .letra-link to an existing .gitignore once, keeping its lines and line ending", async () => {
