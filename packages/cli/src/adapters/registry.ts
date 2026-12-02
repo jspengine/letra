@@ -26,8 +26,9 @@ export interface SupportedAdapterTool extends AdapterContract {
 export const ADAPTER_ARTIFACTS = {
 	"cursor-rules": {
 		id: "cursor-rules",
-		path: ".cursorrules",
-		format: "at",
+		// ITEM-127: a project rule with frontmatter; the old `.cursorrules` is no longer generated.
+		path: ".cursor/rules/letra.mdc",
+		format: "text",
 		kind: "instructions",
 		consumers: ["cursor"],
 		ownership: "letra-owned",
@@ -122,6 +123,14 @@ export const ADAPTER_ARTIFACTS = {
 		consumers: ["vscode"],
 		ownership: "managed-section",
 	},
+	"cursor-hooks": {
+		id: "cursor-hooks",
+		path: ".cursor/hooks.json",
+		format: "json",
+		kind: "config",
+		consumers: ["cursor"],
+		ownership: "managed-section",
+	},
 	"cursor-mcp-config": {
 		id: "cursor-mcp-config",
 		path: ".cursor/mcp.json",
@@ -170,9 +179,10 @@ export const ADAPTER_REGISTRY = {
 	cursor: {
 		id: "cursor",
 		displayName: "Cursor",
-		capabilities: mcpCapabilities,
-		artifactIds: ["cursor-rules", "cursor-mcp-config"],
-		detectionPaths: [".cursorrules"],
+		capabilities: { ...mcpCapabilities, hooks: true },
+		artifactIds: ["cursor-rules", "cursor-mcp-config", "cursor-hooks"],
+		// `.cursorrules` is only a sign that the project uses Cursor; Letra no longer writes it.
+		detectionPaths: [".cursorrules", ".cursor/rules/letra.mdc"],
 		fallbackTransport: "cli-json",
 	},
 	"claude-code": {

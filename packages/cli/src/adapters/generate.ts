@@ -21,6 +21,7 @@ import {
 	instructionArtifactsForAdapters,
 	supportedAdapterTools,
 } from "./registry.js";
+import { mergeCursorHooks } from "./cursor-hooks.js";
 import { mergeMcpJsonConfig, retireLegacyVscodeMcp } from "./mcp-json-config.js";
 import type { AdapterSource, GenerateOptions } from "./types.js";
 import { loadAgents } from "../agents/service.js";
@@ -51,6 +52,9 @@ export interface RenderedAdapterFile {
 	path: string;
 	content: string;
 }
+
+/** Cursor ignores a rule file without frontmatter; this one applies to every request. */
+const CURSOR_RULE_FRONTMATTER = ["---", "description: Orientação do Letra para o agente neste projeto", "alwaysApply: true", "---", ""].join("\n");
 
 function stableAdapterBootstrap(): string {
 	return stableBootstrapText();
@@ -83,8 +87,22 @@ export function renderAdapterFiles(
 			tool: artifact.tool,
 			artifactId: artifact.id,
 			path: artifact.path,
-			content: header + content,
+			content: (artifact.id === "cursor-rules" ? CURSOR_RULE_FRONTMATTER : "") + header + content,
 		});
+	}
+	if (tools.includes("cursor")) {
+		const hooksArtifact = ADAPTER_ARTIFACTS["cursor-hooks"];
+		const hooksPath = join(root, hooksArtifact.path);
+		try {
+			files.push({
+				tool: "cursor",
+				artifactId: hooksArtifact.id,
+				path: hooksArtifact.path,
+				content: mergeCursorHooks(existsSync(hooksPath) ? readFileSync(hooksPath, "utf-8") : "", hooksArtifact.path),
+			});
+		} catch (error) {
+			if (!options.quiet) console.warn(`  ${chalk.yellow("Skipped")} ${hooksArtifact.path}: ${(error as Error).message}`);
+		}
 	}
 	const mcpFiles = new Map<string, RenderedAdapterFile>();
 	for (const [artifactId, dialect] of Object.entries(MCP_JSON_CONFIG_ARTIFACTS)) {

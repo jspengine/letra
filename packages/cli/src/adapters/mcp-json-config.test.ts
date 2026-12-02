@@ -73,7 +73,7 @@ describe("renderAdapterFiles MCP configs", () => {
 			expect.arrayContaining([
 				".github/copilot-instructions.md",
 				".mcp.json",
-				".cursorrules",
+				".cursor/rules/letra.mdc",
 				".cursor/mcp.json",
 				".kiro/steering/letra.md",
 				".kiro/settings/mcp.json",
@@ -100,7 +100,7 @@ describe("renderAdapterFiles MCP configs", () => {
 		const custom = `${JSON.stringify({ mcpServers: { letra: { command: "cmd", args: ["/c", "letra"] } } })}\n`;
 		writeFileSync(join(root, ".cursor", "mcp.json"), custom);
 		const paths = renderAdapterFiles(root, ["cursor"], { source: "sync", quiet: true }).map((file) => file.path);
-		expect(paths).toEqual([".cursorrules"]);
+		expect(paths).toEqual([".cursor/rules/letra.mdc", ".cursor/hooks.json"]);
 		expect(readFileSync(join(root, ".cursor", "mcp.json"), "utf-8")).toBe(custom);
 	});
 });

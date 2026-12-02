@@ -160,3 +160,21 @@ export function guardHookOutput(refusal: GuardRefusal): string {
 		},
 	});
 }
+
+/** The Cursor `beforeShellExecution` payload (only what the guard reads). */
+export interface CursorShellInput {
+	command?: string;
+	cwd?: string;
+}
+
+/** Reads a Cursor shell-hook payload the way the guard reads a Claude Code one: as a Bash call. */
+export function guardInputFromCursor(input: CursorShellInput): GuardInput {
+	return { tool_name: "Bash", tool_input: { command: input.command ?? "" }, ...(input.cwd ? { cwd: input.cwd } : {}) };
+}
+
+/** The answer Cursor understands: allow, or deny with the refusal for the person and for the agent. */
+export function cursorHookOutput(refusal: GuardRefusal | null): string {
+	if (!refusal) return JSON.stringify({ permission: "allow" });
+	const text = JSON.stringify(refusal);
+	return JSON.stringify({ permission: "deny", user_message: refusal.reason, agent_message: text });
+}

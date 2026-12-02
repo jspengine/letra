@@ -49,7 +49,7 @@ describe("harness-stale detector", () => {
 
 	it("should detect stale adapters (no L1 refs)", async () => {
 		writeWorkflow(["cursor", "opencode", "vscode"]);
-		writeAdapter(".cursorrules", false);
+		writeAdapter(".cursor/rules/letra.mdc", false);
 		writeAdapter("AGENTS.md", false);
 		writeAdapter(".github/copilot-instructions.md", false);
 
@@ -62,7 +62,7 @@ describe("harness-stale detector", () => {
 
 	it("should not detect when adapters have L1 refs", async () => {
 		writeWorkflow(["cursor", "opencode", "codex"]);
-		writeAdapter(".cursorrules", true);
+		writeAdapter(".cursor/rules/letra.mdc", true);
 		writeAdapter("AGENTS.md", true);
 
 		const results = await harnessStaleDetector.run(tmpDir);
@@ -79,7 +79,7 @@ describe("harness-stale detector", () => {
 
 	it("should partially detect when only some adapters are stale", async () => {
 		writeWorkflow(["cursor", "opencode", "vscode"]);
-		writeAdapter(".cursorrules", false);
+		writeAdapter(".cursor/rules/letra.mdc", false);
 		writeAdapter("AGENTS.md", true);
 		writeAdapter(".github/copilot-instructions.md", false);
 
@@ -100,7 +100,7 @@ describe("harness-stale detector", () => {
 
 	it("autoFix regenerates the bootstrap and clears the alert", async () => {
 		writeWorkflow(["cursor", "opencode"]);
-		writeAdapter(".cursorrules", false);
+		writeAdapter(".cursor/rules/letra.mdc", false);
 		writeAdapter("AGENTS.md", false);
 
 		const results = await harnessStaleDetector.run(tmpDir);
@@ -117,7 +117,7 @@ describe("harness-stale detector", () => {
 			expect(file.after).toContain("letra direction --json");
 		}
 
-		const cursorContent = readFileSync(join(tmpDir, ".cursorrules"), "utf-8");
+		const cursorContent = readFileSync(join(tmpDir, ".cursor/rules/letra.mdc"), "utf-8");
 		expect(cursorContent).toContain("# Letra Agent Bootstrap");
 
 		const agentsContent = readFileSync(join(tmpDir, "AGENTS.md"), "utf-8");
@@ -130,7 +130,7 @@ describe("harness-stale detector", () => {
 
 	it("autoFix should not modify adapters that were already fresh", async () => {
 		writeWorkflow(["cursor", "opencode"]);
-		writeAdapter(".cursorrules", false);
+		writeAdapter(".cursor/rules/letra.mdc", false);
 		writeAdapter("AGENTS.md", true);
 
 		const results = await harnessStaleDetector.run(tmpDir);
@@ -138,7 +138,7 @@ describe("harness-stale detector", () => {
 
 		const fixFn = results[0].autoFix!;
 		const applied = await fixFn();
-		const cursorFile = applied.files.find((f) => f.path === ".cursorrules");
+		const cursorFile = applied.files.find((f) => f.path === ".cursor/rules/letra.mdc");
 		const agentsFile = applied.files.find((f) => f.path === "AGENTS.md");
 		expect(cursorFile).toBeDefined();
 		expect(cursorFile?.before).not.toBe(cursorFile?.after);
