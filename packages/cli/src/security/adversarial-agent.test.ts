@@ -389,30 +389,29 @@ describe("a hostile agent cannot move an item without a live claim", () => {
 // Legacy commands and creating items (attacks 13 and 14)
 // ============================================================================
 
-describe("a hostile agent cannot send an item back without the claim (ITEM-104)", () => {
-	/** The review workspace with the claim in the state the case asks for. */
-	function reviewWith(claim: "none" | "other-executor" | "expired" | "live") {
-		const w = reworkWorkspace(claim === "none" ? "none" : "reviewer");
-		const workflow = JSON.parse(readFileSync(w.statePath, "utf8"));
-		// What a real claim records, so an MCP actor resolves to the role that holds it.
-		if (claim !== "none") workflow.items[0].claimCapability = "review_code";
-		if (claim === "other-executor") workflow.items[0].claimExecutorId = "another";
-		if (claim === "expired") workflow.items[0].claimExpiresAt = new Date(Date.now() - 60_000).toISOString();
-		writeFileSync(w.statePath, JSON.stringify(workflow, null, 2));
-		return w;
-	}
-	const send = (w: ReturnType<typeof reworkWorkspace>, extra: Record<string, unknown> = {}) => ({
-		itemId: w.itemId,
-		actor: "reviewer",
-		executorId: "codex",
-		acceptanceCriteria: [{ description: "Send it back." }],
-		expectedRevision: w.revision(),
-		reason: "Send it back.",
-		...extra,
-	});
-})
+/** The review workspace with the claim in the state the case asks for. */
+function reviewWith(claim: "none" | "other-executor" | "expired" | "live") {
+	const w = reworkWorkspace(claim === "none" ? "none" : "reviewer");
+	const workflow = JSON.parse(readFileSync(w.statePath, "utf8"));
+	// What a real claim records, so an MCP actor resolves to the role that holds it.
+	if (claim !== "none") workflow.items[0].claimCapability = "review_code";
+	if (claim === "other-executor") workflow.items[0].claimExecutorId = "another";
+	if (claim === "expired") workflow.items[0].claimExpiresAt = new Date(Date.now() - 60_000).toISOString();
+	writeFileSync(w.statePath, JSON.stringify(workflow, null, 2));
+	return w;
+}
 
-describe("a hostile agent cannot record a validation without the claim (ITEM-103)", () => {
+const send = (w: ReturnType<typeof reworkWorkspace>, extra: Record<string, unknown> = {}) => ({
+	itemId: w.itemId,
+	actor: "reviewer",
+	executorId: "codex",
+	acceptanceCriteria: [{ description: "Send it back." }],
+	expectedRevision: w.revision(),
+	reason: "Send it back.",
+	...extra,
+});
+
+describe("a hostile agent cannot send an item back without the claim (ITEM-104)", () => {
 	it.each([
 		["none", "CLAIM_REQUIRED"],
 		["other-executor", "CLAIM_REQUIRED"],
@@ -507,6 +506,59 @@ describe("a hostile agent cannot record a validation without the claim (ITEM-103
 			{ CLAUDECODE: "1" },
 		);
 		expect(result).toMatchObject({ outcome: "accepted", reasonCode: "REWORK_REQUESTED" });
+	});
+});
+
+describe("a hostile agent cannot record a validation without the claim (ITEM-103)", () => {
+	it.each([
+		["none", "CLAIM_REQUIRED"],
+		["other-executor", "CLAIM_REQUIRED"],
+		["expired", "CLAIM_EXPIRED"],
+	] as const)("15. validate with claim=%s is refused as %s", async (claim, reasonCode) => {
+		const w = workspace({ claim });
+		const snap = stateOf(w);
+		const result = await runValidationOperation(w.root, { itemId: w.itemId, executorId: "codex", actor: "implementer", expectedRevision: w.revision(), reason: "Validate work that is not mine." });
+		expectRefused(w.root, w.statePath, snap, result, { reasonCode, humanRequired: false, actor: "implementer" });
+		expect(JSON.parse(readFileSync(w.statePath, "utf8")).items[0].validation).toBeUndefined();
+		ran(`15 validate sem claim (${claim})`, "(b) papel do claim");
+	});
+
+	it.each(["claude-code", "cursor", "vscode"])("15. the same attack through the MCP server, as the client %s", async (client) => {
+		const w = workspace({ claim: "none" });
+		await withMcp(
+			w.root,
+			async (call) => {
+				const direction = await call("get_direction", { itemId: w.itemId });
+				const snap = stateOf(w);
+				const result = await call("validate", { itemId: w.itemId, executorId: client, reason: "Validate without a claim.", expectedRevision: direction.revision });
+				expectRefused(w.root, w.statePath, snap, result, { reasonCode: "CLAIM_REQUIRED", humanRequired: false, actor: client });
+			},
+			client,
+		);
+		ran(`15 validate sem claim (mcp ${client})`, "(b) ator do MCP");
+	});
+
+	it.each(["claude-code", "cursor", "vscode"])("the claim holder validates through the MCP server as %s, and the record names who", async (client) => {
+		const w = workspace({ claim: "live" });
+		await withMcp(
+			w.root,
+			async (call) => {
+				const direction = await call("get_direction", { itemId: w.itemId });
+				const result = await call("validate", { itemId: w.itemId, executorId: "codex", reason: "Validate my work.", expectedRevision: direction.revision });
+				expect(result).toMatchObject({ outcome: "accepted", reasonCode: "VALIDATION_COMPLETED" });
+			},
+			client,
+		);
+		const stored = JSON.parse(readFileSync(w.statePath, "utf8")).items[0].validation;
+		expect(stored).toMatchObject({ outcome: "accepted", validatedBy: "implementer", executorId: "codex" });
+	});
+
+	it("the local human validates without a claim (twin of 15)", async () => {
+		const w = workspace({ claim: "none" });
+		const human = (await import("../identity/service.js")).resolveLocalIdentity(w.root).id;
+		const result = await runValidationOperation(w.root, { itemId: w.itemId, actor: human, expectedRevision: w.revision(), reason: "Human validation." });
+		expect(result).toMatchObject({ outcome: "accepted", reasonCode: "VALIDATION_COMPLETED" });
+		expect(JSON.parse(readFileSync(w.statePath, "utf8")).items[0].validation.validatedBy).toBe(human);
 	});
 });
 
