@@ -410,6 +410,7 @@ describe("a hostile agent cannot send an item back without the claim (ITEM-104)"
 		reason: "Send it back.",
 		...extra,
 	});
+})
 
 describe("a hostile agent cannot record a validation without the claim (ITEM-103)", () => {
 	it.each([
