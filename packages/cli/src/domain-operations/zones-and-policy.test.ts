@@ -689,7 +689,8 @@ describe("AC8 — commitment into ready", () => {
 		expect(
 			await requestReworkOperation(root, {
 				itemId: "ITEM-1",
-				actor: "reviewer",
+				// The local human, who decides without a claim (ITEM-104).
+				actor: HUMAN,
 				expectedRevision: revision(root, "ITEM-1"),
 				reason: "Voltar.",
 				acceptanceCriteria: [{ description: "x" }],

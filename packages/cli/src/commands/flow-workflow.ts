@@ -19,6 +19,7 @@ import {
 } from "../workflow-versions/service.js";
 import { loadHarness, resolveHarnessRoot } from "../harness/loader.js";
 import { signWithHumanPresence } from "../identity/presence.js";
+import { printPublicationPreview, publicationRefusal, quoteArg, reportPublicationRefusal } from "../workflow-versions/publication-guidance.js";
 
 function section(title: string): void {
 	console.log(`\n${chalk.bold(title)}`);
@@ -132,10 +133,19 @@ export function workflowValidateCommand(root: string, workflowId: string): void 
 export async function workflowPublishCommand(root: string, workflowId: string, actor: string, expectedRevision: number, reason: string): Promise<void> {
 	try {
 		const draft = getWorkflowDraft(root, workflowId);
-		const proof = actor.startsWith("human:")
-			? (await signWithHumanPresence(root, actor, "workflow.publish", workflowPublicationDetails(draft.content, reason), { summary: `Publicar o rascunho do workflow ${workflowId} como nova versão.`, expected: workflowId })).proof
-			: undefined;
-		const published = publishWorkflowDraft(root, workflowId, { expectedRevision, actor, reason, proof });
+		const publishCommand = `letra flow workflow publish ${workflowId} --revision ${expectedRevision} --reason ${quoteArg(reason)}`;
+		const previewCommand = `${publishCommand} --preview`;
+		// ITEM-102: an agent cannot sign; it is told what to hand to the human.
+		if (!actor.startsWith("human:")) {
+			reportPublicationRefusal(publicationRefusal("AGENT_RUNTIME", publishCommand, previewCommand));
+			return;
+		}
+		const signed = await signWithHumanPresence(root, actor, "workflow.publish", workflowPublicationDetails(draft.content, reason), { summary: `Publicar o rascunho do workflow ${workflowId} como nova versão.`, expected: workflowId });
+		if (!signed.proof) {
+			reportPublicationRefusal(publicationRefusal(signed.refusal ?? "NO_INTERACTIVE_TERMINAL", publishCommand, previewCommand));
+			return;
+		}
+		const published = publishWorkflowDraft(root, workflowId, { expectedRevision, actor, reason, proof: signed.proof });
 		section("Workflow published");
 		console.log(`  Version:  ${published.number}`);
 		console.log(`  ID:       ${published.id}`);
@@ -148,12 +158,41 @@ export async function workflowPublishCommand(root: string, workflowId: string, a
 }
 
 /**
+ * ITEM-102: shows what publishing would sign, without writing or signing
+ * anything. Any actor may run it, so the agent can show the person first.
+ */
+export function workflowPublishPreviewCommand(root: string, workflowId: string, reason?: string, revision?: number): void {
+	try {
+		const draft = getWorkflowDraft(root, workflowId);
+		const shownReason = reason ?? "<motivo da publicação>";
+		const { contentHash } = workflowPublicationDetails(draft.content, shownReason);
+		printPublicationPreview({
+			content: draft.content,
+			contentHash,
+			reason: shownReason,
+			publishCommand: `letra flow workflow publish ${workflowId} --revision ${revision ?? draft.revision} --reason ${quoteArg(reason ?? "<motivo>")}`,
+		});
+	} catch (error) {
+		console.log(chalk.red(`Erro: ${(error as Error).message}`));
+		process.exitCode = 1;
+	}
+}
+
+/**
  * Faz rollback para uma versão anterior (publica nova versão derivada).
  */
 export async function workflowRollbackCommand(root: string, workflowId: string, actor: string, versionNumber: number, reason: string): Promise<void> {
 	try {
-		const { proof } = await signWithHumanPresence(root, actor, "workflow.rollback", { workflowId, versionNumber, reason }, { summary: `Restaurar a versão ${versionNumber} do workflow ${workflowId}.`, expected: String(versionNumber) });
-		if (!proof) throw new Error("SIGNED_OPERATION_REQUIRED");
+		const rollbackCommand = `letra flow workflow rollback ${workflowId} --version ${versionNumber} --reason ${quoteArg(reason)}`;
+		if (!actor.startsWith("human:")) {
+			reportPublicationRefusal(publicationRefusal("AGENT_RUNTIME", rollbackCommand));
+			return;
+		}
+		const { proof, refusal } = await signWithHumanPresence(root, actor, "workflow.rollback", { workflowId, versionNumber, reason }, { summary: `Restaurar a versão ${versionNumber} do workflow ${workflowId}.`, expected: String(versionNumber) });
+		if (!proof) {
+			reportPublicationRefusal(publicationRefusal(refusal ?? "NO_INTERACTIVE_TERMINAL", rollbackCommand));
+			return;
+		}
 		const restored = rollbackWorkflowVersion(root, workflowId, { versionNumber, actor, reason, proof });
 		section("Workflow rolled back");
 		console.log(`  New version:   ${restored.number}`);
@@ -161,6 +200,7 @@ export async function workflowRollbackCommand(root: string, workflowId: string, 
 		console.log(`  Actor:         ${actor}`);
 	} catch (error) {
 		console.log(chalk.red(`Erro: ${(error as Error).message}`));
+		process.exitCode = 1;
 	}
 }
 

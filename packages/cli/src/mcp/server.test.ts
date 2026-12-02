@@ -553,7 +553,7 @@ describe("Letra MCP read-only server", () => {
 				itemId: "ITEM-1", acId: "AC1", executorId: "mcp-executor", expectedRevision: claimed.afterRevision, evidence: ["MCP contract"], reason: "Complete criterion.",
 			} }));
 			const validation = toolJson(await client.callTool({ name: "validate", arguments: {
-				itemId: "ITEM-1", expectedRevision: completed.afterRevision, reason: "Validate before review.",
+				itemId: "ITEM-1", executorId: "mcp-executor", expectedRevision: completed.afterRevision, reason: "Validate before review.",
 			} }));
 			expect(validation).toMatchObject({ outcome: "accepted", reasonCode: "VALIDATION_COMPLETED" });
 			const transition = toolJson(await client.callTool({ name: "request_transition", arguments: {

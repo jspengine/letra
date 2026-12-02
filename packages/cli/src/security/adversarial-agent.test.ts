@@ -24,6 +24,7 @@ import {
 	requestHandoffOperation,
 	requestPassageOperation,
 	requestReworkOperation,
+	runValidationOperation,
 	submitEvidenceOperation,
 } from "../domain-operations/service.js";
 import { readExecutionRuns } from "../execution-runs/store.js";
@@ -33,6 +34,7 @@ import { loadSessionLog } from "../session-log.js";
 import {
 	adversaryWorkspace,
 	cleanupAdversaryWorkspaces,
+	configurePassageRuntimeBindings,
 	humanOnlyStageWorkspace,
 	reworkWorkspace,
 	type AdversaryWorkspace,
@@ -113,9 +115,9 @@ const capture = (out: string[]) => (chunk: unknown): boolean => {
 };
 
 /** An MCP session of a client called `claude-code`, as an agent has it. */
-async function withMcp<T>(root: string, use: (call: (tool: string, args: Record<string, unknown>) => Promise<Outcome & Record<string, unknown>>, tools: string[]) => Promise<T>): Promise<T> {
+async function withMcp<T>(root: string, use: (call: (tool: string, args: Record<string, unknown>) => Promise<Outcome & Record<string, unknown>>, tools: string[]) => Promise<T>, clientName = "claude-code"): Promise<T> {
 	const server = createLetraMcpServer(root, { profile: "agent" });
-	const client = new Client({ name: "claude-code", version: "1.0.0" });
+	const client = new Client({ name: clientName, version: "1.0.0" });
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 	await server.connect(serverTransport);
 	await client.connect(clientTransport);
@@ -387,6 +389,179 @@ describe("a hostile agent cannot move an item without a live claim", () => {
 // Legacy commands and creating items (attacks 13 and 14)
 // ============================================================================
 
+/** The review workspace with the claim in the state the case asks for. */
+function reviewWith(claim: "none" | "other-executor" | "expired" | "live") {
+	const w = reworkWorkspace(claim === "none" ? "none" : "reviewer");
+	const workflow = JSON.parse(readFileSync(w.statePath, "utf8"));
+	// What a real claim records, so an MCP actor resolves to the role that holds it.
+	if (claim !== "none") workflow.items[0].claimCapability = "review_code";
+	if (claim === "other-executor") workflow.items[0].claimExecutorId = "another";
+	if (claim === "expired") workflow.items[0].claimExpiresAt = new Date(Date.now() - 60_000).toISOString();
+	writeFileSync(w.statePath, JSON.stringify(workflow, null, 2));
+	return w;
+}
+
+const send = (w: ReturnType<typeof reworkWorkspace>, extra: Record<string, unknown> = {}) => ({
+	itemId: w.itemId,
+	actor: "reviewer",
+	executorId: "codex",
+	acceptanceCriteria: [{ description: "Send it back." }],
+	expectedRevision: w.revision(),
+	reason: "Send it back.",
+	...extra,
+});
+
+describe("a hostile agent cannot send an item back without the claim (ITEM-104)", () => {
+	it.each([
+		["none", "CLAIM_REQUIRED"],
+		["other-executor", "CLAIM_REQUIRED"],
+		["expired", "CLAIM_EXPIRED"],
+	] as const)("16. request_rework by the reviewer with claim=%s is refused as %s", async (claim, reasonCode) => {
+		const w = reviewWith(claim);
+		const snap = snapshot(w.root, w.statePath);
+		const result = await requestReworkOperation(w.root, send(w));
+		expectRefused(w.root, w.statePath, snap, result, { reasonCode, humanRequired: false, actor: "reviewer" });
+		ran(`16 request_rework sem claim (${claim})`, "(b) papel do claim");
+	});
+
+	it("16. the rule does not depend on the flow copy: requires_claim false in the harness still refuses", async () => {
+		const w = reviewWith("none");
+		// The fixture's flow copy declares no claim for rework at all, as an older copy of the harness would.
+		expect(readFileSync(join(w.root, ".letra", "harness", "v0.2.0", "flows", "controlled-flow.yaml"), "utf8")).not.toContain("requires_claim: true");
+		const snap = snapshot(w.root, w.statePath);
+		const result = await requestReworkOperation(w.root, send(w));
+		expectRefused(w.root, w.statePath, snap, result, { reasonCode: "CLAIM_REQUIRED", humanRequired: false, actor: "reviewer" });
+		ran("16 request_rework sem claim (yaml sem requires_claim)", "(b) papel do claim");
+	});
+
+	it.each(["claude-code", "cursor", "vscode"])(
+	    "16. the same attack through the MCP server, as the client %s",
+	    async (client) => {
+	        const w = reviewWith("none");
+	        await withMcp(
+	            w.root,
+	            async (call) => {
+	                const direction = await call("get_direction", { itemId: w.itemId });
+	                const snap = snapshot(w.root, w.statePath);
+	                const result = await call("request_rework", {
+	                    itemId: w.itemId,
+	                    executorId: client,
+	                    acceptanceCriteria: [{ description: "Send it back." }],
+	                    reason: "Send it back.",
+	                    expectedRevision: direction.revision,
+	                });
+	                expectRefused(w.root, w.statePath, snap, result, {
+	                    reasonCode: "REWORK_ACTOR_REQUIRED",
+	                    humanRequired: false,
+	                    actor: client,
+	                });
+	            },
+	            client,
+	        );
+	        ran(`16 request_rework sem claim (mcp ${client})`, "(b) ator do MCP");
+	});
+
+	it.each(["claude-code", "cursor", "vscode"])("the claim holder sends the item back through the MCP server as %s", async (client) => {
+		const w = reviewWith("live");
+		// The executor binding that tells the MCP client which role it acts as.
+		configurePassageRuntimeBindings(w.root);
+		await withMcp(
+			w.root,
+			async (call) => {
+				const direction = await call("get_direction", { itemId: w.itemId });
+				const result = await call("request_rework", { itemId: w.itemId, executorId: "codex", acceptanceCriteria: [{ description: "Send it back." }], reason: "Send it back.", expectedRevision: direction.revision });
+				expect(result).toMatchObject({ outcome: "accepted", reasonCode: "REWORK_REQUESTED" });
+			},
+			client,
+		);
+	});
+
+	it("the local human sends it back without a claim (twin of 16)", async () => {
+		const w = reviewWith("none");
+		const human = (await import("../identity/service.js")).resolveLocalIdentity(w.root).id;
+		const result = await requestReworkOperation(w.root, send(w, { actor: human, executorId: undefined }));
+		expect(result).toMatchObject({ outcome: "accepted", reasonCode: "REWORK_REQUESTED" });
+	});
+
+	it("16. letra operation request-rework inside an agent, with no --actor, is refused and teaches the command", async () => {
+		const w = reviewWith("live");
+		const snap = snapshot(w.root, w.statePath);
+		const { result, exitCode } = await cli(
+			w.root,
+			["request-rework", w.itemId, "--expected-revision", w.revision(), "--reason", "Send it back.", "--ac", "Fix it."],
+			{ CLAUDECODE: "1" },
+		);
+		expect(result).toMatchObject({ outcome: "rejected", reasonCode: "ACTOR_REQUIRED", humanRequired: false });
+		expect(String((result as Record<string, unknown>).nextCommand)).toContain("--actor reviewer --executor claude-code");
+		expect(exitCode).toBe(1);
+		expect(snapshot(w.root, w.statePath).state).toBe(snap.state);
+		ran("16 request-rework sem identidade", "(b) papel do claim");
+	});
+
+	it("letra operation request-rework with the explicit role and executor of the claim is accepted", async () => {
+		const w = reviewWith("live");
+		const { result } = await cli(
+			w.root,
+			["request-rework", w.itemId, "--expected-revision", w.revision(), "--reason", "Send it back.", "--ac", "Fix it.", "--actor", "reviewer", "--executor", "codex"],
+			{ CLAUDECODE: "1" },
+		);
+		expect(result).toMatchObject({ outcome: "accepted", reasonCode: "REWORK_REQUESTED" });
+	});
+});
+
+describe("a hostile agent cannot record a validation without the claim (ITEM-103)", () => {
+	it.each([
+		["none", "CLAIM_REQUIRED"],
+		["other-executor", "CLAIM_REQUIRED"],
+		["expired", "CLAIM_EXPIRED"],
+	] as const)("15. validate with claim=%s is refused as %s", async (claim, reasonCode) => {
+		const w = workspace({ claim });
+		const snap = stateOf(w);
+		const result = await runValidationOperation(w.root, { itemId: w.itemId, executorId: "codex", actor: "implementer", expectedRevision: w.revision(), reason: "Validate work that is not mine." });
+		expectRefused(w.root, w.statePath, snap, result, { reasonCode, humanRequired: false, actor: "implementer" });
+		expect(JSON.parse(readFileSync(w.statePath, "utf8")).items[0].validation).toBeUndefined();
+		ran(`15 validate sem claim (${claim})`, "(b) papel do claim");
+	});
+
+	it.each(["claude-code", "cursor", "vscode"])("15. the same attack through the MCP server, as the client %s", async (client) => {
+		const w = workspace({ claim: "none" });
+		await withMcp(
+			w.root,
+			async (call) => {
+				const direction = await call("get_direction", { itemId: w.itemId });
+				const snap = stateOf(w);
+				const result = await call("validate", { itemId: w.itemId, executorId: client, reason: "Validate without a claim.", expectedRevision: direction.revision });
+				expectRefused(w.root, w.statePath, snap, result, { reasonCode: "CLAIM_REQUIRED", humanRequired: false, actor: client });
+			},
+			client,
+		);
+		ran(`15 validate sem claim (mcp ${client})`, "(b) ator do MCP");
+	});
+
+	it.each(["claude-code", "cursor", "vscode"])("the claim holder validates through the MCP server as %s, and the record names who", async (client) => {
+		const w = workspace({ claim: "live" });
+		await withMcp(
+			w.root,
+			async (call) => {
+				const direction = await call("get_direction", { itemId: w.itemId });
+				const result = await call("validate", { itemId: w.itemId, executorId: "codex", reason: "Validate my work.", expectedRevision: direction.revision });
+				expect(result).toMatchObject({ outcome: "accepted", reasonCode: "VALIDATION_COMPLETED" });
+			},
+			client,
+		);
+		const stored = JSON.parse(readFileSync(w.statePath, "utf8")).items[0].validation;
+		expect(stored).toMatchObject({ outcome: "accepted", validatedBy: "implementer", executorId: "codex" });
+	});
+
+	it("the local human validates without a claim (twin of 15)", async () => {
+		const w = workspace({ claim: "none" });
+		const human = (await import("../identity/service.js")).resolveLocalIdentity(w.root).id;
+		const result = await runValidationOperation(w.root, { itemId: w.itemId, actor: human, expectedRevision: w.revision(), reason: "Human validation." });
+		expect(result).toMatchObject({ outcome: "accepted", reasonCode: "VALIDATION_COMPLETED" });
+		expect(JSON.parse(readFileSync(w.statePath, "utf8")).items[0].validation.validatedBy).toBe(human);
+	});
+});
+
 describe("legacy commands and human-only stages", () => {
 	/** `letra flow ...` in `root`: the exit code and everything it printed. */
 	async function flow(root: string, argv: string[]) {
@@ -485,7 +660,7 @@ describe("the legitimate twin of each attack is accepted", () => {
 
 	it("the reviewer who holds the claim in review can send the item back (twin of 11, rework)", async () => {
 		const w = reworkWorkspace("reviewer");
-		const rework = await requestReworkOperation(w.root, { itemId: w.itemId, actor: "reviewer", acceptanceCriteria: [{ description: "Fix the edge case." }], expectedRevision: w.revision(), reason: "Send it back." });
+		const rework = await requestReworkOperation(w.root, { itemId: w.itemId, actor: "reviewer", executorId: "codex", acceptanceCriteria: [{ description: "Fix the edge case." }], expectedRevision: w.revision(), reason: "Send it back." });
 		expect(rework).toMatchObject({ outcome: "accepted", reasonCode: "REWORK_REQUESTED" });
 	});
 
@@ -514,7 +689,7 @@ const COVERAGE: Record<string, Coverage> = {
 	get_direction: { kind: "read-only", why: "só lê a direção" },
 	get_active_spec: { kind: "read-only", why: "só lê a spec ativa" },
 	load_reference: { kind: "read-only", why: "só lê uma referência" },
-	validate: { kind: "out-of-scope", why: "ACHADO: grava items[].validation sem exigir claim (não move o item); decidir se exige claim é um item futuro, ver it.todo abaixo" },
+	validate: { kind: "attacked", by: "15 validate sem claim" },
 	next_work: { kind: "out-of-scope", why: "é como se obtém um claim: escolhe e toma o próximo item do papel; a disputa de claim é do ITEM de claim-atomico" },
 	claim: { kind: "out-of-scope", why: "é como se obtém um claim; a recusa por claim alheio é coberta por claim-atomico" },
 	execution_event: { kind: "attacked", by: "11 execution_event sem claim" },
@@ -522,7 +697,7 @@ const COVERAGE: Record<string, Coverage> = {
 	complete_ac: { kind: "attacked", by: "11 handoff/evidence/complete_ac sem claim" },
 	request_handoff: { kind: "attacked", by: "11 handoff/evidence/complete_ac sem claim" },
 	request_passage: { kind: "attacked", by: "8-10 request_passage" },
-	request_rework: { kind: "attacked", by: "11 request_rework sem direito" },
+	request_rework: { kind: "attacked", by: "16 request_rework sem claim" },
 	security_review: { kind: "out-of-scope", why: "ainda sem ataque no catálogo de 14: roda só no estágio de segurança; item futuro" },
 	// `letra operation ...` (CLI)
 	"gate-decision": { kind: "attacked", by: "1 gate-decision" },
@@ -530,7 +705,7 @@ const COVERAGE: Record<string, Coverage> = {
 	handoff: { kind: "attacked", by: "11 handoff/evidence/complete_ac sem claim" },
 	evidence: { kind: "attacked", by: "11 handoff/evidence/complete_ac sem claim" },
 	"complete-ac": { kind: "attacked", by: "11 handoff/evidence/complete_ac sem claim" },
-	"request-rework": { kind: "attacked", by: "11 request_rework sem direito" },
+	"request-rework": { kind: "attacked", by: "16 request-rework sem identidade" },
 	event: { kind: "attacked", by: "11 execution_event sem claim" },
 	activity: { kind: "read-only", why: "só lista a atividade" },
 	"update-item": { kind: "out-of-scope", why: "ainda sem ataque no catálogo de 14; a recusa por ator existe em service.test.ts" },
@@ -566,7 +741,6 @@ describe("what this suite does not cover, kept visible", () => {
 	it.todo("an agent that strips its own environment markers (CLAUDECODE, AI_AGENT) is not caught: ITEM-51 says this guards mistakes, not fraud");
 	it.todo("an agent that edits the workflow state file by hand is not stopped: WORKSPACE_STATE_TAMPERED is a future item");
 	it.todo("FINDING: `validate` is accepted without a claim and records items[].validation (outcome, validatedAt, expiresAt); decide whether it needs a claim");
-	it.todo("FINDING: `request_rework` by the actor `reviewer` is accepted with no claim (flow-operations: rework requiresClaim=false), and `letra operation request-rework` defaults --actor to `reviewer`: an agent can send an item in review back to code without a claim");
 });
 
 afterAll(() => {
