@@ -201,17 +201,21 @@ describe("AC4 — only the published version counts", () => {
 	it("letra doctor reports the divergence and still says the workspace is fine", () => {
 		const root = workspace();
 		expect(detectStageDivergence(root)).toBeNull();
-		expect(doctor(root).warnings).toEqual([]);
+		expect(divergenceWarnings(doctor(root))).toEqual([]);
 		mangleCopy(root);
 		const divergence = detectStageDivergence(root);
 		expect(divergence?.code).toBe(WORKFLOW_STAGES_DIVERGED);
 		expect(divergence?.onlyInPublished).toContain(RENAMED.work);
 		expect(divergence?.onlyInCopy).toContain("qualquer-coisa");
 		const report = doctor(root);
-		expect(report.warnings.map((warning) => warning.code)).toEqual([WORKFLOW_STAGES_DIVERGED]);
+		expect(divergenceWarnings(report)).toEqual([WORKFLOW_STAGES_DIVERGED]);
 		expect(report.ok).toBe(true);
 	});
 });
+
+// ITEM-101 adds GOVERNANCE_NOT_FILLED to the doctor warnings; this suite is about the divergence one.
+const divergenceWarnings = (report: ReturnType<typeof doctor>) =>
+	report.warnings.map((warning) => warning.code).filter((code) => code === WORKFLOW_STAGES_DIVERGED);
 
 describe("AC6 — the kind of a stage is its zone", () => {
 	const stages = [

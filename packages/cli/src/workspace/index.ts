@@ -27,12 +27,13 @@ export function getWorkspacePath(name: string): string {
 	return join(getWorkspacesDir(), name);
 }
 
+import { governanceSkeleton } from "./governance-skeleton.js";
+
 export const CANONICAL_WORKSPACE_DIRS = [
 	"harness",
 	"specs",
 	"decisions",
 	"memories",
-	"adapters",
 	"operations",
 	"session-log",
 	"reports",
@@ -123,11 +124,7 @@ export function ensureExternalWorkspaceLayout(
 			2,
 		),
 		"workspace.json": JSON.stringify(defaults?.workspace ?? {}, null, 2),
-		"context.md":
-			"# Context\n\nEste arquivo é memória humana curada. Estado vivo vem de `get_direction` ou `letra direction --json`.\n",
-		"constitution.md": "# Constitution\n",
-		"constraints.md": "# Constraints\n",
-		"glossary.md": "# Glossary\n",
+		...governanceSkeleton(),
 	};
 	for (const file of CANONICAL_WORKSPACE_FILES) {
 		const path = join(workspaceDir, file);

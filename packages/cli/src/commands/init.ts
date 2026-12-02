@@ -34,6 +34,8 @@ import { resolveCliActor } from "../identity/agent-runtime.js";
 import { PUBLISH_INITIAL_VERSION_COMMAND, prepareInitialWorkflowVersion, publishInitialWorkflowVersion } from "../workflow-versions/bootstrap.js";
 import { signWithHumanPresence } from "../identity/presence.js";
 import { installSkillCommandFor } from "../onboarding/install-skill.js";
+import { preferredExecutorForTools } from "../identity/executor-ids.js";
+import { governanceSkeleton, unfilledGovernanceFiles } from "../workspace/governance-skeleton.js";
 import { listWorkflowDefinitions } from "../workflow-versions/service.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
@@ -244,140 +246,11 @@ async function chooseSetup(root: string, options: InitOptions, flags: ValidInitF
 	return { projectType: chosenType, tools: await askTools(resolved.tools), toolSource: "flag" };
 }
 
-/** Governance files and templates, the same in both modes (ITEM-12 AC3). */
-function governanceTemplates(lang: string | null): Record<string, string> {
-	const stackLine = lang ? `- **Stack**: ${lang}` : "- Sem stack específica (projeto general)";
-	const codeRules =
-		lang === "Node.js"
-			? "- TypeScript estrito (strict: true)\n- Zero dependencies desnecessárias"
-			: "- Código limpo e documentado\n- Seguir convenções do ecossistema";
-	return {
-		"context.md": `# Context
-
-Este arquivo é memória humana curada: intenção, domínio, direção de produto, restrições reais e decisões duráveis.
-Estado vivo, item ativo, AC atual, claim, handoff e próxima ação vêm de \`get_direction\` ou \`letra direction --json\`.
-
-## Intent
-
-Por que este projeto existe e qual mudança humana ele quer produzir.
-
-## Product Thesis
-
-Qual aposta de produto guia as decisões.
-
-## Audience
-
-Quem usa este projeto e em quais situações.
-
-## Domain
-
-- ${stackLine}
-- Ferramenta: .letra/ memory format
-- Público: equipe de desenvolvimento
-
-## Core Concepts
-
-Termos essenciais que um agente precisa entender antes de interpretar specs.
-
-## Product Principles
-
-Princípios duráveis que ajudam a escolher entre soluções tecnicamente válidas.
-
-## Non-Goals
-
-O que explicitamente não faz parte da direção do projeto.
-
-## Important Tradeoffs
-
-Tradeoffs aceitos pelo time.
-
-## Durable Decisions
-
-Decisões humanas que continuam válidas entre sessões.
-
-## Constraints
-
-- Specs devem ser thin (máx 1 página por feature)
-- Sem lock-in de IDE
-- Drift detection deve funcionar para qualquer domínio (não só código)
-
-## Open Questions
-
-Perguntas humanas ainda abertas.
-`,
-		"constitution.md": `# Constitution
-
-## Arquitetura
-- Adapter layer desde o dia 1 — nunca travar em uma IDE
-- Formato .letra/ é a fonte da verdade, não o código
-- CLI deve ser extensível via plugins
-
-## Código
-${codeRules}
-
-## Specs
-- Thin specs: máximo 1 página por feature
-- Markdown checklist para acceptance criteria
-- Toda spec deve ter: Outcome, Constraints, Exclusions, Acceptance Criteria, Context
-
-## Segurança
-- Nunca incluir secrets, tokens ou chaves no repositório
-`,
-		"glossary.md": `# Glossary
-
-| Termo | Definição |
-|-------|-----------|
-| **Spec** | Especificação thin que define o que deve ser construído. |
-| **Drift** | Divergência entre o que a spec diz e o que o artefato realmente entrega. |
-| **Adapter** | Tradutor que converte .letra/ para o formato que uma IDE/agent entende. |
-| **Context** | Documento que captura intent, domínio, restrições reais e "porquês" do projeto. |
-| **Constitution** | Regras não-negociáveis de arquitetura, código e workflow. |
-| **Thin Spec** | Spec de no máximo 1 página, focada em outcome. |
-`,
-		"lessons-learned.md": `# Lessons Learned
-
-## O que funcionou
-- Pesquisar dores reais do SDD antes de definir arquitetura
-- Decidir por evidências (métricas, dados) e não por intuição
-
-## O que aprendemos
-- Drift detection não pode ser code-centric — público primário são não-devs
-- Obsidian nunca deve ser requisito — barreira de adoção
-- Specs thin focadas em outcome reduzem atrito
-
-## Padrões a evitar
-- Specs gigantes (Markdown Madness)
-- Lock-in de IDE
-- Spec que vira pseudo-código
-`,
-		"specs/_template.md": `# Spec Template
-
-> Updated: YYYY-MM-DD
-
-## Outcome
-O que o usuário consegue fazer quando isso estiver pronto.
-
-## Constraints
-Limitações técnicas e de negócio que não podem ser violadas.
-
-## Exclusions
-O que explicitamente NÃO está neste escopo.
-
-## Acceptance Criteria
-- [ ] **Critério 1**: Descrição binária (passa/falha).
-
-## Context
-Por que estamos construindo isso.
-`,
-	};
-}
-
-/** Writes the governance files, templates and heuristics config into a data dir. */
+/** Writes the governance skeletons and heuristics config into a data dir (ITEM-101). */
 function writeGovernanceTemplates(dataDir: string, lang: string | null, projectType: string): void {
 	mkdirSync(join(dataDir, "decisions"), { recursive: true });
-	mkdirSync(join(dataDir, "specs", "_template"), { recursive: true });
-	mkdirSync(join(dataDir, "adapters"), { recursive: true });
-	for (const [file, content] of Object.entries(governanceTemplates(lang))) {
+	mkdirSync(join(dataDir, "specs"), { recursive: true });
+	for (const [file, content] of Object.entries(governanceSkeleton(lang))) {
 		writeFileSync(join(dataDir, file), content, "utf-8");
 	}
 	writeFileSync(join(dataDir, "config.json"), adaptConfig(projectType));
@@ -403,6 +276,13 @@ function printSkillOffer(tools: readonly string[]): void {
 	const command = installSkillCommandFor(tools);
 	if (!command) return;
 	console.log(`    ${chalk.cyan(command)}   Instalar a skill de onboarding na sua ferramenta`);
+}
+
+/** ITEM-101: which governance files still have nothing in them, so the person knows what to fill. */
+function printGovernanceSummary(dataDir: string): void {
+	const missing = unfilledGovernanceFiles(dataDir);
+	if (missing.length === 0) return;
+	console.log(`  ${chalk.gray("Preencher:")}  ${missing.join(", ")} (ainda sem conteúdo)`);
 }
 
 /** The adapter files of the chosen tools that exist in the project, one line per tool. */
@@ -520,6 +400,9 @@ async function initExternal(
 		const workflow = externalWorkspaceWorkflow(name, root, info.harnessVersion);
 		// ITEM-100: the chosen tools decide which adapters are generated, and are what `letra sync` uses later.
 		workflow.tools = setup.tools;
+		// ITEM-105: the executor follows the tool the person chose; no fixed default.
+		const preferredExecutor = preferredExecutorForTools(setup.tools);
+		if (preferredExecutor) workflow.preferredExecutor = preferredExecutor;
 		if (lang) workflow.language = lang;
 		writeFileSync(join(workspaceDir, "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
 		// ITEM-19 AC3: instruction files already in the project (e.g. from a
@@ -548,6 +431,7 @@ async function initExternal(
 		console.log(`  ${chalk.gray("Link:")}      ${join(root, LINK_FILE)} (ignorado pelo Git)`);
 		console.log(`  ${chalk.gray("Harness:")}   ${info.harnessVersion}`);
 		printToolSummary(root, setup);
+		printGovernanceSummary(workspaceDir);
 		console.log("");
 		console.log("  Next steps:");
 		if (!published) {
@@ -591,6 +475,7 @@ async function initLocal(
 
 		spinner.succeed(chalk.green(".letra/ initialized successfully"));
 		printToolSummary(root, setup);
+		printGovernanceSummary(letraDir);
 		console.log("");
 		console.log("  Next steps:");
 		printSkillOffer(setup.tools);
@@ -614,6 +499,7 @@ async function initLocal(
 				],
 				items: [],
 				tools,
+				...(preferredExecutorForTools(tools) ? { preferredExecutor: preferredExecutorForTools(tools) } : {}),
 			};
 			writeWorkflow(root, { workflow, source: "init", skipSitrep: true, quiet: true });
 		}
