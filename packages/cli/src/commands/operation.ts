@@ -375,14 +375,30 @@ export default function operationCommand(): Command {
 		.requiredOption("--expected-revision <revision>", "Direction revision")
 		.requiredOption("--reason <reason>", "Motivo objetivo do retrabalho")
 		.addOption(new Option("--ac <description>", "Critério novo a ser implementado").argParser(collectEvidence).default([]).makeOptionMandatory())
-		.option("--actor <actor>", "Reviewer que solicita o retrabalho", "reviewer")
-		.action(async (itemId: string, options: { expectedRevision: string; reason: string; ac: string[]; actor: string }) => {
+		.option("--actor <actor>", "Identidade do actor, por exemplo reviewer (obrigatória dentro de um agente)")
+		.option("--executor <executor-id>", "Executor que detém o claim")
+		.action(async (itemId: string, options: { expectedRevision: string; reason: string; ac: string[]; actor?: string; executor?: string }) => {
 			const { requestReworkOperation } = await import("../domain-operations/service.js");
-			printJson(await requestReworkOperation(resolve(process.cwd()), {
+			const root = resolve(process.cwd());
+			const actor = resolveCliActor(root, options.actor);
+			// ITEM-104: no identity is presumed for an agent; it names the role it holds.
+			if (actor.startsWith("agent:") && !options.actor) {
+				printJson({
+					outcome: "rejected",
+					reasonCode: "ACTOR_REQUIRED",
+					reason: "Dentro de um agente, o retrabalho exige a identidade explícita do papel que detém o claim (--actor) e o executor (--executor).",
+					humanRequired: false,
+					nextCommand: `letra operation request-rework ${itemId} --actor reviewer --executor ${actor.slice("agent:".length)} --expected-revision ${options.expectedRevision} --reason ${JSON.stringify(options.reason)} --ac ${JSON.stringify(options.ac[0] ?? "<critério>")}`,
+				});
+				process.exitCode = 1;
+				return;
+			}
+			printJson(await requestReworkOperation(root, {
 				itemId,
 				expectedRevision: options.expectedRevision,
 				reason: options.reason,
-				actor: options.actor,
+				actor,
+				executorId: options.executor,
 				acceptanceCriteria: options.ac.map((description) => ({ description })),
 			}));
 		});

@@ -370,6 +370,8 @@ export interface GateDecisionInput extends OperationContext {
 /** A reviewer sends an item back with explicit, durable acceptance criteria. */
 export interface RequestReworkInput extends OperationContext {
   itemId: string;
+  /** ITEM-104: the executor that holds the claim; an agent must name it. */
+  executorId?: string;
   acceptanceCriteria: Array<{ id?: string; description: string }>;
 }
 
@@ -5618,8 +5620,13 @@ export async function requestReworkOperation(
     workspaceRoot,
     (input.actor ?? "").trim(),
     item,
+    input.executorId,
   );
+  // ITEM-104: the verified local human decides without a claim; an agent only
+  // with the live claim, whatever the copy of the flow says about it.
+  const isLocalHuman = isVerifiedLocalHuman(workspaceRoot, resolvedReworkActor);
   const isAllowedActor =
+    isLocalHuman ||
     !sourceStageDef.rework.allowed_actors?.length ||
     sourceStageDef.rework.allowed_actors.includes(resolvedReworkActor);
   if (!isAllowedActor) {
@@ -5632,19 +5639,24 @@ export async function requestReworkOperation(
       subject,
     );
   }
-  const reworkOperation = activeFlowForRework?.operations.rework;
-  if (
-    reworkOperation?.requiresClaim === true &&
-    item.claimedBy !== resolvedReworkActor
-  ) {
-    return rejected(
-      workspaceRoot,
-      before,
-      "CLAIM_REQUIRED",
-      "O actor precisa possuir o claim vigente antes de solicitar retrabalho.",
-      input,
-      subject,
-    );
+  if (!isLocalHuman) {
+    const lapsed =
+      !item.claimExpiresAt ||
+      !Number.isFinite(Date.parse(item.claimExpiresAt)) ||
+      Date.now() >= Date.parse(item.claimExpiresAt);
+    const ownsClaim =
+      Boolean(item.claimedBy) &&
+      item.claimedBy === resolvedReworkActor &&
+      item.claimExecutorId === input.executorId;
+    if (!ownsClaim || lapsed)
+      return rejected(
+        workspaceRoot,
+        before,
+        ownsClaim && lapsed ? "CLAIM_EXPIRED" : "CLAIM_REQUIRED",
+        "O retrabalho exige o claim vigente do item, com actor, executor e lease válido.",
+        input,
+        subject,
+      );
   }
   const mustCreateAcceptanceCriteria = sourceStageDef.rework.create_ac === true;
   if (mustCreateAcceptanceCriteria && input.acceptanceCriteria.length === 0)
