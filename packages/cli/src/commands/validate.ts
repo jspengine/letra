@@ -207,7 +207,6 @@ export async function validate(
 
 		const cursorRulesFile = join(root, ".cursorrules");
 		const copilotFile = join(root, ".github", "copilot-instructions.md");
-		const vscodeSettingsFile = join(root, ".vscode", "settings.json");
 
 		if (fmt !== "junit") {
 			out(fmt, "info", null, "", "\nLetra Validation\n", "");
@@ -311,13 +310,6 @@ export async function validate(
 									copilotContent.includes(".letra/context.md") &&
 									copilotContent.includes(".letra/constitution.md")
 								) {
-									status = "PASS";
-								}
-							}
-						} else if (label.includes("Settings do Editor")) {
-							if (existsSync(vscodeSettingsFile)) {
-								const settingsContent = readFileSync(vscodeSettingsFile, "utf-8");
-								if (settingsContent.includes("editor.formatOnSave")) {
 									status = "PASS";
 								}
 							}

@@ -36,14 +36,14 @@ describe("init command", () => {
 	}
 
 	it("should generate Cursor adapter", async () => {
-		await init(tmpDir, { local: true });
+		await init(tmpDir, { local: true, tool: "cursor" });
 		expect(existsSync(join(tmpDir, ".cursorrules"))).toBe(true);
 
 		expectBootstrap(readFileSync(join(tmpDir, ".cursorrules"), "utf-8"));
 	});
 
 	it("should generate Claude Code adapter", async () => {
-		await init(tmpDir, { local: true });
+		await init(tmpDir, { local: true, tool: "claude-code" });
 		expect(existsSync(join(tmpDir, "CLAUDE.md"))).toBe(true);
 		// ITEM-27: CLAUDE.md imports AGENTS.md, which carries the bootstrap; Claude Code also gets its MCP config.
 		expect(readFileSync(join(tmpDir, "CLAUDE.md"), "utf-8")).toContain("@AGENTS.md");
@@ -52,22 +52,19 @@ describe("init command", () => {
 	});
 
 	it("should generate Windsurf adapter", async () => {
-		await init(tmpDir, { local: true });
+		await init(tmpDir, { local: true, tool: "windsurf" });
 		expect(existsSync(join(tmpDir, ".windsurfrules"))).toBe(true);
 
 		expectBootstrap(readFileSync(join(tmpDir, ".windsurfrules"), "utf-8"));
 	});
 
-	it("should generate VSCode adapter files for Node.js projects", async () => {
+	it("should generate only the VSCode adapter files, and no editor settings, for Node.js projects", async () => {
 		mkdirSync(tmpDir, { recursive: true });
 		writeFileSync(join(tmpDir, "package.json"), JSON.stringify({ name: "test" }));
-		await init(tmpDir, { local: true });
+		await init(tmpDir, { local: true, tool: "vscode" });
 		expect(existsSync(join(tmpDir, ".github", "copilot-instructions.md"))).toBe(true);
-		expect(existsSync(join(tmpDir, ".vscode", "settings.json"))).toBe(true);
-	});
-
-	it("should not generate VSCode settings for non-Node projects", async () => {
-		await init(tmpDir, { local: true });
+		expect(existsSync(join(tmpDir, ".vscode", "mcp.json"))).toBe(true);
+		// ITEM-100: configuring the editor is not Letra's job.
 		expect(existsSync(join(tmpDir, ".vscode", "settings.json"))).toBe(false);
 	});
 });

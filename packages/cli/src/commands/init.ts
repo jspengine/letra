@@ -1,13 +1,26 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import chalk from "chalk";
 import ora from "ora";
 import { flowServeAction } from "./flow-serve.js";
 import { generateAdapters } from "../adapters/generate.js";
-import { supportedAdapterTools } from "../adapters/registry.js";
 import { detectLanguage } from "../adapters/language-registry.js";
+import {
+	ADAPTER_IDS,
+	PROJECT_TYPES,
+	SOURCE_NOTE,
+	type ProjectType,
+	type ToolSource,
+	allAdapterFiles,
+	checkInitFlags,
+	filesForTool,
+	parseToolList,
+	resolveInitTools,
+	toolLabel,
+	type ValidInitFlags,
+} from "./init-tools.js";
 import { writeWorkflow } from "./flow-init.js";
 import type { Workflow } from "./flow-init.js";
 import {
@@ -20,6 +33,7 @@ import { LETRA_FOLDER, LINK_FILE, clearWorkspaceCache, getLetraDir } from "./../
 import { resolveCliActor } from "../identity/agent-runtime.js";
 import { PUBLISH_INITIAL_VERSION_COMMAND, prepareInitialWorkflowVersion, publishInitialWorkflowVersion } from "../workflow-versions/bootstrap.js";
 import { signWithHumanPresence } from "../identity/presence.js";
+import { listWorkflowDefinitions } from "../workflow-versions/service.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -101,18 +115,6 @@ function adaptConfig(projectType: string): string {
 	return JSON.stringify({ heuristics: config }, null, 2);
 }
 
-const adapterTools = supportedAdapterTools();
-const TOOL_MAP: Record<string, string[]> = Object.fromEntries([
-	...adapterTools.flatMap(
-		(adapter) =>
-			[
-				[adapter.id, [adapter.id]],
-				[adapter.label.toLowerCase(), [adapter.id]],
-			] as Array<[string, string[]]>,
-	),
-	["todos", adapterTools.map((adapter) => adapter.id)],
-]);
-
 function normalizedPath(path: string): string {
 	return path.replace(/\\/g, "/");
 }
@@ -176,29 +178,69 @@ export interface InitOptions {
 	/** ITEM-12: keep the data in `.letra/` inside the project (the old default). */
 	local?: boolean;
 	noTui?: boolean;
+	/** ITEM-100: `--tool a,b`, the AI tools to set up. */
+	tool?: string;
+	/** ITEM-100: `--type`, one of web-app, cli, library, mobile. */
+	type?: string;
+	/** ITEM-100: commander's `--no-adapters` is `adapters: false`. */
+	adapters?: boolean;
 }
 
 interface InitSetup {
-	projectType: string;
-	tool: string;
+	projectType: ProjectType;
+	/** The AI tools whose instruction files are generated; empty means none. */
+	tools: string[];
+	toolSource: ToolSource;
 }
 
-/** The wizard both modes run: project type and agent tool (ITEM-12 AC4). */
-async function chooseSetup(options: InitOptions): Promise<InitSetup> {
-	if (options.yes || !process.stdin.isTTY) return { projectType: "web-app", tool: "todos" };
+/** Text prompt (`--no-tui`): ids separated by commas, empty keeps the default. */
+function askTools(defaults: string[]): Promise<string[]> {
+	const rl = createInterface({ input: process.stdin, output: process.stdout });
+	const shown = defaults.length > 0 ? defaults.join(",") : "nenhuma";
+	return new Promise((resolveTools) => {
+		rl.question(
+			`${chalk.cyan("Ferramentas de IA?")} ${chalk.gray(`(${ADAPTER_IDS.join(", ")}; separe por vírgula; padrão: ${shown})`)}\n> `,
+			(answer) => {
+				rl.close();
+				const trimmed = answer.trim();
+				if (!trimmed) return resolveTools(defaults);
+				const parsed = parseToolList(trimmed);
+				if (parsed.ok) return resolveTools(parsed.tools);
+				console.log(chalk.yellow(`${parsed.message} Usando: ${shown}.`));
+				resolveTools(defaults);
+			},
+		);
+	});
+}
+
+/**
+ * Project type and AI tools (ITEM-12 AC4, ITEM-100). What a flag already decided
+ * is not asked again; without a terminal, or with `--yes`, the defaults apply
+ * (the agent in use, the tools already in the project, otherwise none).
+ */
+async function chooseSetup(root: string, options: InitOptions, flags: ValidInitFlags): Promise<InitSetup> {
+	const resolved = resolveInitTools(root, flags);
+	const projectType: ProjectType = flags.projectType ?? "web-app";
+	const askType = flags.projectType === undefined;
+	const askToolChoice = !flags.noAdapters && !flags.tools;
+	const decided: InitSetup = { projectType, tools: resolved.tools, toolSource: resolved.source };
+	if (options.yes || !process.stdin.isTTY || (!askType && !askToolChoice)) return decided;
 	if (options.noTui !== false) {
 		try {
 			const { runInitWizard } = await import("../tui/init-wizard.js");
-			const result = await runInitWizard();
-			return { projectType: result.projectType, tool: result.tool };
+			const result = await runInitWizard({ askType, askTools: askToolChoice, projectType, tools: resolved.tools });
+			return {
+				projectType: result.projectType as ProjectType,
+				tools: askToolChoice ? result.tools : resolved.tools,
+				toolSource: askToolChoice ? "flag" : resolved.source,
+			};
 		} catch {
-			return { projectType: "web-app", tool: "todos" };
+			return decided;
 		}
 	}
-	const projectType = await ask("Project type?", ["web-app", "cli", "library", "mobile"]);
-	const toolNames = [...adapterTools.map((adapter) => adapter.label), "Todos"];
-	const tool = (await ask("AI coding agent?", toolNames)).toLowerCase();
-	return { projectType, tool };
+	const chosenType = askType ? ((await ask("Project type?", [...PROJECT_TYPES])) as ProjectType) : projectType;
+	if (!askToolChoice) return { ...decided, projectType: chosenType };
+	return { projectType: chosenType, tools: await askTools(resolved.tools), toolSource: "flag" };
 }
 
 /** Governance files and templates, the same in both modes (ITEM-12 AC3). */
@@ -355,8 +397,60 @@ export function ensureGitignoreEntry(projectRoot: string, entry: string): void {
 	writeFileSync(path, `${current}${separator}${entry}${eol}`, "utf-8");
 }
 
+/** The adapter files of the chosen tools that exist in the project, one line per tool. */
+function printToolSummary(root: string, setup: InitSetup): void {
+	if (setup.tools.length === 0) {
+		console.log(`  ${chalk.gray("AI tools:")}  nenhuma (${SOURCE_NOTE[setup.toolSource]})`);
+		console.log(
+			chalk.gray(
+				`  Para gerar as instruções de uma ferramenta depois: letra flow workflow adapters <workflow-id> --tools <ids> e letra sync (ids: ${ADAPTER_IDS.join(", ")})`,
+			),
+		);
+		return;
+	}
+	console.log(`  ${chalk.gray("AI tools:")}  ${setup.tools.join(", ")} (${SOURCE_NOTE[setup.toolSource]})`);
+	for (const tool of setup.tools) {
+		const files = filesForTool(tool).filter((file) => existsSync(join(root, file)));
+		console.log(`    ${chalk.cyan(toolLabel(tool))}: ${files.join(", ") || "(nenhum arquivo novo)"}`);
+	}
+}
+
+/**
+ * Undoes a failed external init: the workspace directory, the link if it was
+ * written, and the adapter files this run created in the project. What the
+ * project already had is left alone.
+ */
+function undoExternalInit(root: string, workspaceDir: string, created: string[], linkWritten: boolean): void {
+	try {
+		rmSync(workspaceDir, { recursive: true, force: true });
+	} catch {
+		// Best effort: the original error is what the person needs to see.
+	}
+	if (linkWritten) rmSync(join(root, LINK_FILE), { force: true });
+	for (const relative of created) {
+		const path = join(root, relative);
+		rmSync(path, { force: true });
+		for (let dir = dirname(path); dir !== root && dir.startsWith(root); dir = dirname(dir)) {
+			try {
+				rmdirSync(dir);
+			} catch {
+				break;
+			}
+		}
+	}
+	clearWorkspaceCache();
+}
+
 export async function init(targetPath?: string, options: InitOptions = {}) {
 	const root = resolve(process.cwd(), targetPath || ".");
+
+	// ITEM-100: flags are checked before anything is written.
+	const flags = checkInitFlags({ tool: options.tool, adapters: options.adapters, type: options.type });
+	if (!flags.ok) {
+		console.log(chalk.red(flags.message));
+		process.exitCode = 1;
+		return;
+	}
 
 	// ITEM-12 AC7: an initialized project is left as it is. Both markers are
 	// checked on the project itself: getLetraDir would follow the link.
@@ -378,7 +472,7 @@ export async function init(targetPath?: string, options: InitOptions = {}) {
 		return;
 	}
 
-	const setup = await chooseSetup(options);
+	const setup = await chooseSetup(root, options, flags);
 	if (options.local) {
 		await initLocal(root, targetPath, setup, options);
 		return;
@@ -403,6 +497,11 @@ async function initExternal(
 		return;
 	}
 	const spinner = ora("Creating workspace...").start();
+	// ITEM-81/100: remember what the project had, so a failure can undo only what this run made.
+	const candidates = allAdapterFiles();
+	const presentBefore = new Set(candidates.filter((file) => existsSync(join(root, file))));
+	const createdByThisRun = () => candidates.filter((file) => existsSync(join(root, file)) && !presentBefore.has(file));
+	let linkWritten = false;
 	try {
 		mkdirSync(root, { recursive: true });
 		const { info } = initWorkspace(name);
@@ -411,38 +510,48 @@ async function initExternal(
 		// ITEM-12 AC3: the same governance files and templates as the local mode.
 		writeGovernanceTemplates(workspaceDir, lang, setup.projectType);
 		const workflow = externalWorkspaceWorkflow(name, root, info.harnessVersion);
-		// ITEM-12 AC4: the wizard's tool decides which adapters are generated.
-		workflow.tools = TOOL_MAP[setup.tool] || TOOL_MAP.todos;
+		// ITEM-100: the chosen tools decide which adapters are generated, and are what `letra sync` uses later.
+		workflow.tools = setup.tools;
 		if (lang) workflow.language = lang;
 		writeFileSync(join(workspaceDir, "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
-		writeFileSync(join(root, LINK_FILE), `${workspaceDir}\n`, "utf-8");
-		ensureGitignoreEntry(root, LINK_FILE);
-		clearWorkspaceCache();
 		// ITEM-19 AC3: instruction files already in the project (e.g. from a
-		// previous workspace) become the new workspace's bootstrap.
+		// previous workspace) become the new workspace's bootstrap. The link is
+		// not written yet (ITEM-81): the workspace directory is enough to resolve it.
 		const { regenerateWorkspaceAdapters } = await import("./sync.js");
-		const regenerated = regenerateWorkspaceAdapters(root);
+		const regenerated = regenerateWorkspaceAdapters(workspaceDir);
+		if (!regenerated.ok) throw new Error(regenerated.error ?? "Falha ao gerar as instruções das ferramentas.");
 		for (const path of regenerated.conflicts) {
 			console.log(chalk.yellow(`  Arquivo de autoria humana preservado: ${path}`));
 		}
+		ensureGitignoreEntry(root, LINK_FILE);
 		// ITEM-35: without a published version no Run is created on claim.
 		// The publication asks the person to confirm; keep the spinner off the prompt.
 		spinner.stop();
 		const initialVersion = await publishInitialVersionForInit(workspaceDir);
+		// ITEM-81: the link comes last, so a failure never leaves a project that looks initialized.
+		writeFileSync(join(root, LINK_FILE), `${workspaceDir}\n`, "utf-8");
+		linkWritten = true;
+		clearWorkspaceCache();
+		const published = listWorkflowDefinitions(workspaceDir).some((definition) => definition.activeVersionId);
 		spinner.succeed(chalk.green(`Workspace "${name}" created`));
 		if (initialVersion) console.log(initialVersion);
 		console.log(`  ${chalk.gray("Data dir:")}  ${workspaceDir}`);
 		console.log(`  ${chalk.gray("Project:")}   ${root}`);
 		console.log(`  ${chalk.gray("Link:")}      ${join(root, LINK_FILE)} (ignorado pelo Git)`);
 		console.log(`  ${chalk.gray("Harness:")}   ${info.harnessVersion}`);
+		printToolSummary(root, setup);
 		console.log("");
 		console.log("  Next steps:");
+		if (!published) {
+			console.log(`    ${chalk.cyan(PUBLISH_INITIAL_VERSION_COMMAND)}   Publicar o workflow (um humano, no terminal dele)`);
+		}
 		console.log(`    ${chalk.cyan("letra status")}               View workspace info`);
 		console.log(`    ${chalk.cyan("letra flow backlog")}         Manage backlog items`);
 		console.log(chalk.gray("  Para guardar os dados dentro do projeto, use: letra init --local"));
 	} catch (error) {
 		spinner.fail(chalk.red("Failed to create workspace"));
 		if (error instanceof Error) console.error(chalk.red(`  ${error.message}`));
+		undoExternalInit(root, workspaceDir, createdByThisRun(), linkWritten);
 		process.exitCode = 1;
 		return;
 	}
@@ -467,27 +576,11 @@ async function initLocal(
 		writeGovernanceTemplates(letraDir, lang, setup.projectType);
 		console.log(`    ${chalk.gray("Created")} .letra/config.json`);
 
-		const tools = TOOL_MAP[setup.tool] || TOOL_MAP.todos;
-		generateAdapters(root, tools, { source: "init" });
-
-		if ((setup.tool === "todos" || setup.tool === "vscode") && lang === "Node.js") {
-			const vscodeDir = join(root, ".vscode");
-			if (!existsSync(vscodeDir)) mkdirSync(vscodeDir, { recursive: true });
-			const vscodeSettingsPath = join(vscodeDir, "settings.json");
-			const vscodeSettingsContent = `{
-  "editor.formatOnSave": true,
-  "editor.defaultFormatter": "esbenp.prettier-vscode",
-  "editor.codeActionsOnSave": {
-    "source.fixAll.eslint": "explicit"
-  },
-  "files.autoSave": "onFocusChange"
-}
-`;
-			writeFileSync(vscodeSettingsPath, vscodeSettingsContent);
-			console.log(`    ${chalk.gray("Created")} .vscode/settings.json`);
-		}
+		const tools = setup.tools;
+		if (tools.length > 0) generateAdapters(root, tools, { source: "init" });
 
 		spinner.succeed(chalk.green(".letra/ initialized successfully"));
+		printToolSummary(root, setup);
 		console.log("");
 		console.log("  Next steps:");
 		console.log(`    ${chalk.cyan("letra spec new <name>")}  Create your first spec`);
@@ -521,6 +614,9 @@ async function initLocal(
 		}
 	} catch (error) {
 		spinner.fail(chalk.red("Failed to initialize Letra"));
-		process.exit(1);
+		if (error instanceof Error) console.error(chalk.red(`  ${error.message}`));
+		// The project was not initialized before this run (init checks it first), so `.letra/` is ours to remove.
+		rmSync(letraDir, { recursive: true, force: true });
+		process.exitCode = 1;
 	}
 }
