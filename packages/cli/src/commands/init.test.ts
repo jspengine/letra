@@ -24,7 +24,10 @@ describe("init command", () => {
 		expect(existsSync(join(tmpDir, ".letra", "context.md"))).toBe(true);
 		expect(existsSync(join(tmpDir, ".letra", "constitution.md"))).toBe(true);
 		expect(existsSync(join(tmpDir, ".letra", "glossary.md"))).toBe(true);
-		expect(existsSync(join(tmpDir, ".letra", "specs", "_template.md"))).toBe(true);
+		expect(existsSync(join(tmpDir, ".letra", "constraints.md"))).toBe(true);
+		// ITEM-101: nothing nobody reads.
+		expect(existsSync(join(tmpDir, ".letra", "specs", "_template.md"))).toBe(false);
+		expect(existsSync(join(tmpDir, ".letra", "lessons-learned.md"))).toBe(false);
 	});
 
 	// Adapters written by init are the stable bootstrap (f62e36d90): they send
