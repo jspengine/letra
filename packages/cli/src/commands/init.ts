@@ -22,7 +22,6 @@ import {
 } from "./init-tools.js";
 import type { Workflow } from "./flow-init.js";
 import {
-	ensureDefaultHarness,
 	getWorkspacePath,
 	initWorkspace,
 	slugifyWorkspaceName,
@@ -355,7 +354,6 @@ async function initExternal(
 	try {
 		mkdirSync(root, { recursive: true });
 		const { info } = initWorkspace(name);
-		ensureDefaultHarness(info.harnessVersion);
 		const lang = detectLanguage(root);
 		// ITEM-12 AC3: the same governance files and templates as the local mode.
 		writeGovernanceTemplates(workspaceDir, lang, setup.projectType);

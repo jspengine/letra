@@ -14,7 +14,6 @@ import { resolveDirection, resolveOperationDirection } from "../agent-direction/
 import { withDirectionScope } from "../commands/direction.js";
 import { claimCanonically } from "../test/canonical-claim.js";
 import { createWorkflowDefinition } from "../workflow-versions/service.js";
-import { ensureSharedHarness } from "../workspace/resolution.js";
 import {
 	activateWorkOperation,
 	claimOperation,
@@ -37,7 +36,6 @@ const STALE = "sha256:stale-revision";
 let root: string;
 
 beforeAll(async () => {
-	ensureSharedHarness("v0.2.0");
 	root = mkdtempSync(join(tmpdir(), "letra-revision-contract-"));
 	mkdirSync(join(fixtureDir(root), "specs", "contract"), { recursive: true });
 	mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });

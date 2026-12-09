@@ -23,32 +23,32 @@ import type {
 	StagePhases,
 } from "./types";
 import { resolveDataDir } from "./../workspace/resolver.js";
-import { getLetraDir as getHomeLetraDir } from "../workspace/index.js";
-import { getHarnessPath, getLegacyHarnessPath, isHarnessDir } from "../workspace/resolution.js";
-export { ensureSharedHarness } from "../workspace/resolution.js";
+import { getHarnessDir } from "../workspace/index.js";
+import { getDefaultHarnessSource, isHarnessDir } from "../workspace/resolution.js";
 
 export const DEFAULT_HARNESS_VERSION = "v0.2.0";
 
 /**
- * Resolve the harness directory for a workspace. The first candidate is the
- * workspace-local harness; when none of the candidates exists, it is returned
- * anyway so callers keep their "no harness" fallback behavior.
- *
- * Available global locations:
- *   - getLegacyHarnessPath(version) → ~/.letra/harness/{version}  (installed by `letra init --workspace`)
- *   - getHarnessPath(version)       → ~/.letra/shared-harness/{version}  (bootstrapped by `flow serve`)
+ * Resolve the harness directory for a workspace: the workspace's own `harness/<version>`
+ * when it has one, otherwise the default harness the CLI ships (read-only). Nothing is
+ * looked up in, or copied to, the home. With no workspace and no shipped harness the
+ * workspace candidate (or the shipped path) is returned anyway so callers keep their
+ * "no harness" fallback behavior.
  */
-export function resolveHarnessRoot(cwd: string, version = DEFAULT_HARNESS_VERSION): string {
-	// With no workspace there is no local harness: only the global fallbacks apply.
+/** The workspace's own harness directory when it exists; never the shipped default. */
+export function workspaceHarnessRoot(cwd: string, version = DEFAULT_HARNESS_VERSION): string | null {
 	const dataDir = resolveDataDir(cwd);
-	const local = join(dataDir ?? getHomeLetraDir(), "harness", version);
-	if (dataDir && existsSync(local)) return local;
-	// Externalized shared harness is the source of truth outside the workspace;
-	// the legacy location is kept only for workspaces created before it.
-	// Global directories must hold a usable harness: an empty one (left by a
-	// failed bootstrap) must not shadow a complete fallback.
-	const globals = [getHarnessPath(version), getLegacyHarnessPath(version)];
-	return globals.find((candidate) => isHarnessDir(candidate)) ?? local;
+	const local = dataDir ? join(getHarnessDir(dataDir), version) : null;
+	return local && existsSync(local) ? local : null;
+}
+
+export function resolveHarnessRoot(cwd: string, version = DEFAULT_HARNESS_VERSION): string {
+	const dataDir = resolveDataDir(cwd);
+	const local = dataDir ? join(getHarnessDir(dataDir), version) : null;
+	if (local && existsSync(local)) return local;
+	const packaged = getDefaultHarnessSource(version);
+	if (isHarnessDir(packaged)) return packaged;
+	return local ?? packaged;
 }
 
 function unwrapStages(value: unknown): any[] {

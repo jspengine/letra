@@ -58,3 +58,12 @@ export function useWorkspaceFixture(root: string): WorkspaceFixture {
 export function fixtureDir(root: string): string {
 	return useWorkspaceFixture(root).dir;
 }
+
+/**
+ * A workspace of its own with an empty harness: no roles, gates or flows. Since 130.3 a
+ * workspace without a harness reads the default one the package ships; a test that builds
+ * its own workflow and means "no harness rules" says so with this.
+ */
+export function useBlankHarness(root: string, version = "v0.2.0"): void {
+	mkdirSync(join(fixtureDir(root), "harness", version), { recursive: true });
+}

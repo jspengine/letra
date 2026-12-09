@@ -16,7 +16,6 @@ import {
 } from "../domain-operations/service.js";
 import { publishSigned } from "../test/publish-signed.js";
 import { createWorkflowDefinition } from "../workflow-versions/service.js";
-import { ensureSharedHarness } from "../workspace/resolution.js";
 import { clearWorkspaceCache, getLetraDir } from "../workspace/resolver.js";
 import type { RequestContext } from "./request-context.js";
 import type { RouteHandler } from "./router.js";
@@ -40,7 +39,6 @@ const receivers: ReturnType<typeof createServer>[] = [];
 beforeAll(() => {
 	home.dir = mkdtempSync(join(tmpdir(), "letra-board-config-home-"));
 	roots.push(home.dir);
-	ensureSharedHarness("v0.2.0");
 });
 
 afterEach(() => {

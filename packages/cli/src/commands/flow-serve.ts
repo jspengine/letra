@@ -1,14 +1,11 @@
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { detectProjectName, loadWorkflow, updateWorkflowConfig, writeWorkflow } from "./flow-init.js";
 import type { WebhookConfig, Workflow } from "./flow-init.js";
 import {
 	loadHarness,
 	resolveHarnessRoot,
-	ensureSharedHarness,
-	DEFAULT_HARNESS_VERSION,
 } from "../harness/loader";
 import { DiagnosticEngine } from "../diagnostics/engine.js";
 import { getLetraDir, resolveWorkspaceRoot } from "../workspace/resolver.js";
@@ -117,19 +114,6 @@ export interface FlowServerOptions {
 	autopilot?: boolean;
 	dispatcherIntervalMs?: number;
 	executorFactory?: (root: string, capabilities: string[]) => AgenticExecutor[];
-}
-
-/**
- * Resolve the harness directory for `root`, preferring the workspace-local
- * harness and falling back to the externalized shared harness (bootstrapping
- * it from the CLI defaults on first use). Used by flow-serve only — keeps
- * `letra flow init --quick` on its inline 5-stage default when no local
- * harness exists (see resolveHarnessRoot, which is local-only).
- */
-function resolveHarnessWithShared(root: string): string {
-	const local = resolveHarnessRoot(root, DEFAULT_HARNESS_VERSION);
-	if (existsSync(local)) return local;
-	return ensureSharedHarness(DEFAULT_HARNESS_VERSION);
 }
 
 function esc(s: string): string {
@@ -272,7 +256,7 @@ export class FlowServer {
 				resolveActiveFlow: resolveActiveFlowFor,
 				detectWorkspaceName: detectProjectName,
 				loadHarness: (workspaceRoot) =>
-					loadHarness(resolveHarnessWithShared(workspaceRoot)),
+					loadHarness(resolveHarnessRoot(workspaceRoot)),
 				createFromTemplate: createWorkflowFromTemplateService,
 				// Publish/rollback is a human-confirmed action. Do not derive this
 				// identity from request bodies or a permissive default.
@@ -298,7 +282,7 @@ export class FlowServer {
 				restoreSetup: restoreWorkspaceSetup,
 				saveSetupManifest: saveWorkspaceSetupManifest,
 				rollbackSetup: rollbackWorkspaceSetup,
-				loadHarness: (root) => loadHarness(resolveHarnessWithShared(root)),
+				loadHarness: (root) => loadHarness(resolveHarnessRoot(root)),
 			}),
 		);
 		this.router.register(

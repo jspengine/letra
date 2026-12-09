@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Orchestrator } from "./orchestrator.js";
 import { loadWorkflow } from "../commands/flow-init.js";
-import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
+import { fixtureDir, useBlankHarness, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 
@@ -519,6 +519,7 @@ describe("Orchestrator", () => {
 		it("fails when no other executor available", async () => {
 			const root = tempRoot();
 			createWorkflow(root);
+			useBlankHarness(root);
 
 			const orchestrator = new Orchestrator({ root });
 			const past = new Date(Date.now() - 2 * 60 * 60 * 1000);

@@ -29,7 +29,7 @@ import {
 	submitEvidenceOperation,
 	type OperationResult,
 } from "./service.js";
-import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
+import { fixtureDir, useBlankHarness, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -41,6 +41,7 @@ const NOW = "2026-11-30T00:00:00.000Z";
 /** Direct-layout bench workspace: one implementer item in `code`. */
 function benchRoot(): string {
 	const root = createBenchFixture();
+	useBlankHarness(root);
 	roots.push(root);
 	return root;
 }

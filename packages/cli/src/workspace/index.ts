@@ -8,7 +8,6 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 
 export function getLetraDir(): string {
@@ -19,14 +18,16 @@ export function getWorkspacesDir(): string {
 	return join(getLetraDir(), "workspaces");
 }
 
-export function getHarnessDir(): string {
-	return join(getLetraDir(), "harness");
+/** The harness of a workspace: `<workspace>/harness`. There is no harness outside a workspace. */
+export function getHarnessDir(workspaceDir: string): string {
+	return join(workspaceDir, "harness");
 }
 
 export function getWorkspacePath(name: string): string {
 	return join(getWorkspacesDir(), name);
 }
 
+import { getDefaultHarnessSource, isHarnessDir } from "./resolution.js";
 import { governanceSkeleton } from "./governance-skeleton.js";
 
 export const CANONICAL_WORKSPACE_DIRS = [
@@ -49,9 +50,9 @@ export const CANONICAL_WORKSPACE_FILES = [
 	"glossary.md",
 ] as const;
 
+/** The only folder `~/.letra` ever holds directly is `workspaces/`. */
 export function ensureLetraDirs(): void {
 	mkdirSync(getWorkspacesDir(), { recursive: true });
-	mkdirSync(getHarnessDir(), { recursive: true });
 }
 
 export interface WorkspaceInfo {
@@ -126,23 +127,16 @@ export function ensureExternalWorkspaceLayout(
 	}
 }
 
-function harnessDefaultDir(version: string): string {
-	const candidates = [
-		join(fileURLToPath(new URL(".", import.meta.url)), "..", "harness", "default", version),
-		join(fileURLToPath(new URL(".", import.meta.url)), "harness", "default", version),
-	];
-	for (const p of candidates) {
-		if (existsSync(p)) return p;
-	}
-	return candidates[0];
-}
+/**
+ * Copies the default harness the CLI ships into `<workspace>/harness/<version>`, where the
+ * workspace can customize it. Never writes outside the workspace.
+ */
+export function ensureDefaultHarness(workspaceDir: string, version = "v0.2.0"): string {
+	const dest = join(getHarnessDir(workspaceDir), version);
+	if (isHarnessDir(dest)) return dest;
 
-export function ensureDefaultHarness(version = "v0.2.0"): string {
-	const dest = join(getHarnessDir(), version);
-	if (existsSync(dest)) return dest;
-
-	const src = harnessDefaultDir(version);
-	if (!existsSync(src)) {
+	const src = getDefaultHarnessSource(version);
+	if (!isHarnessDir(src)) {
 		throw new Error(`Default harness not found at ${src}`);
 	}
 
@@ -162,8 +156,6 @@ export function initWorkspace(name: string): { workspaceDir: string; info: Works
 	const templateId = "flow-main";
 	const harnessVersion = "v0.2.0";
 
-	ensureDefaultHarness(harnessVersion);
-
 	const info: WorkspaceInfo = {
 		id: workspaceId,
 		name,
@@ -176,6 +168,7 @@ export function initWorkspace(name: string): { workspaceDir: string; info: Works
 	ensureExternalWorkspaceLayout(workspaceDir, {
 		workspace: info as unknown as Record<string, unknown>,
 	});
+	ensureDefaultHarness(workspaceDir, harnessVersion);
 
 	return { workspaceDir, info };
 }
@@ -193,8 +186,4 @@ export function listWorkspaces(): WorkspaceInfo[] {
 		.filter((e) => e.isDirectory())
 		.map((e) => loadWorkspaceInfo(e.name))
 		.filter((w): w is WorkspaceInfo => w !== null);
-}
-
-export function resolveHarnessRootGlobal(version = "v0.2.0"): string {
-	return join(getHarnessDir(), version);
 }
