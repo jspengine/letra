@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { acFalsePosDetector } from "./ac-false-pos.js";
-import { init } from "../../commands/init.js";
+import { fixtureDir, useWorkspaceFixture } from "../../test/workspace-fixture.js";
 
 describe("ac-false-pos detector", () => {
 	let tmpDir: string;
@@ -20,11 +20,11 @@ describe("ac-false-pos detector", () => {
 	});
 
 	async function initProject() {
-		await init(tmpDir, { local: true });
+		useWorkspaceFixture(tmpDir);
 	}
 
 	async function createSpec(name: string, accs: string[]) {
-		const specDir = join(tmpDir, ".letra", "specs", name);
+		const specDir = join(fixtureDir(tmpDir), "specs", name);
 		mkdirSync(specDir, { recursive: true });
 		const spec = `# Spec: ${name}
 

@@ -26,8 +26,7 @@ export function readWorkspaceId(workspaceDir: string): string | null {
 
 /**
  * --workspace and LETRA_WORKSPACE are explicit. The workspace.json of the folder is a
- * suggestion. The older markers (workflow.json, .letra-link, manifest, .letra/) also
- * come from the folder, so they count as suggested until 130.3 removes them.
+ * suggestion.
  * `selected` (select_workspace) is set by the MCP server, which owns that state.
  */
 export function choiceOf(resolution: WorkspaceResolution): WorkspaceChoice {
@@ -58,7 +57,7 @@ export function withWorkspace<T>(value: T, context: WorkspaceContext | Unresolve
 	// `{ unchanged: true, revision }` is the one-line answer of `--since` (ITEM-47, under 200 characters):
 	// it says nothing new, so the workspace the caller already knows is not repeated.
 	if ((value as { unchanged?: unknown }).unchanged === true) return value as never;
-	// An answer may already carry a `workspace` diagnostic (WORKSPACE_LINK_INVALID): keep its fields.
+	// An answer may already carry a `workspace` diagnostic (a diagnostic): keep its fields.
 	const existing = (value as { workspace?: unknown }).workspace;
 	const kept = existing !== null && typeof existing === "object" && !Array.isArray(existing) ? existing : {};
 	return { ...(value as object), workspace: { ...kept, ...context } } as never;

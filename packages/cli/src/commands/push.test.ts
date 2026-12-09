@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { push } from "./push.js";
-import { LINK_FILE } from "../workspace/resolver.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 function makeDir(prefix: string): string {
@@ -18,12 +18,11 @@ afterEach(() => {
 });
 
 describe("push preserves external workspace governance", () => {
-	it("keeps specs and adapter instructions out of a linked project checkout", async () => {
+	it("keeps specs and adapter instructions out of a registered project checkout", async () => {
 		const project = makeDir("letra-push-project");
-		const dataDir = makeDir("letra-push-data");
+		const dataDir = useWorkspaceFixture(project).dir;
 		mkdirSync(join(dataDir, "specs", "only-in-workspace"), { recursive: true });
 		writeFileSync(join(dataDir, "specs", "only-in-workspace", "spec.md"), "# Workspace spec\n");
-		writeFileSync(join(project, LINK_FILE), `${dataDir}\n`);
 		writeFileSync(join(dataDir, "workflow.json"), JSON.stringify({
 			version: "1.0",
 			name: "Push test",

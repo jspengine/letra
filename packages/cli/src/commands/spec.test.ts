@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { specNew } from "./spec.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 describe("spec command", () => {
 	let tmpDir: string;
@@ -11,7 +12,7 @@ describe("spec command", () => {
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-spec-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		originalCwd = process.cwd();
-		mkdirSync(join(tmpDir, ".letra", "specs"), { recursive: true });
+		mkdirSync(join(fixtureDir(tmpDir), "specs"), { recursive: true });
 		process.chdir(tmpDir);
 	});
 
@@ -26,7 +27,7 @@ describe("spec command", () => {
 		const specName = "test-spec";
 		await specNew(specName);
 
-		const specDir = join(tmpDir, ".letra", "specs", specName);
+		const specDir = join(fixtureDir(tmpDir), "specs", specName);
 		expect(existsSync(specDir)).toBe(true);
 		expect(existsSync(join(specDir, "spec.md"))).toBe(true);
 		expect(existsSync(join(specDir, "acceptance.md"))).toBe(true);
@@ -47,7 +48,7 @@ describe("spec command", () => {
 		await specNew("api-spec", { template: "web-api" });
 
 		const content = readFileSync(
-			join(tmpDir, ".letra", "specs", "api-spec", "spec.md"),
+			join(fixtureDir(tmpDir), "specs", "api-spec", "spec.md"),
 			"utf-8",
 		);
 		expect(content).toContain("RESTful");
@@ -58,7 +59,7 @@ describe("spec command", () => {
 		await specNew("cli-spec", { template: "cli-tool" });
 
 		const content = readFileSync(
-			join(tmpDir, ".letra", "specs", "cli-spec", "spec.md"),
+			join(fixtureDir(tmpDir), "specs", "cli-spec", "spec.md"),
 			"utf-8",
 		);
 		expect(content).toContain("Exit codes");
@@ -69,7 +70,7 @@ describe("spec command", () => {
 		await specNew("mobile-spec", { template: "mobile-feature" });
 
 		const content = readFileSync(
-			join(tmpDir, ".letra", "specs", "mobile-spec", "spec.md"),
+			join(fixtureDir(tmpDir), "specs", "mobile-spec", "spec.md"),
 			"utf-8",
 		);
 		expect(content).toContain("iOS 16+");
@@ -81,14 +82,14 @@ describe("spec command", () => {
 		await specNew(specName, { template: "web-api" });
 
 		const specContent = readFileSync(
-			join(tmpDir, ".letra", "specs", specName, "spec.md"),
+			join(fixtureDir(tmpDir), "specs", specName, "spec.md"),
 			"utf-8",
 		);
 		expect(specContent).toContain("# Spec: my-auth");
 		expect(specContent).not.toContain("{{name}}");
 
 		const acceptanceContent = readFileSync(
-			join(tmpDir, ".letra", "specs", specName, "acceptance.md"),
+			join(fixtureDir(tmpDir), "specs", specName, "acceptance.md"),
 			"utf-8",
 		);
 		expect(acceptanceContent).toContain("my-auth");

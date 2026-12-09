@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { generateAdapters, renderAdapterFiles } from "./generate.js";
 import { retireLegacyVscodeMcp } from "./mcp-json-config.js";
 import { regenerateLocationAdapters } from "./regenerate.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // ITEM-128 (spec adaptador-copilot): the Copilot harness reads the project MCP config at `.mcp.json`.
 
@@ -15,7 +16,7 @@ describe("the Copilot adapter writes the MCP config where the Copilot harness re
 	let root: string;
 	beforeEach(() => {
 		root = mkdtempSync(join(tmpdir(), "letra-copilot-adapter-"));
-		mkdirSync(join(root, ".letra"), { recursive: true });
+		useWorkspaceFixture(root);
 	});
 	afterEach(() => rmSync(root, { recursive: true, force: true }));
 

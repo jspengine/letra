@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, rmSync, statSync, utimesSync, writeFileSync } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { init } from "./init.js";
 import {
 	checkBinaryCriteria,
 	checkEmptySections,
@@ -10,6 +9,7 @@ import {
 	checkSpecContent,
 	validate,
 } from "./validate.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 describe("validate - checkSpecContent", () => {
 	let tmpDir: string;
@@ -17,8 +17,8 @@ describe("validate - checkSpecContent", () => {
 
 	beforeEach(async () => {
 		tmpDir = join(tmpdir(), `letra-validate-test-${Date.now()}`);
-		await init(tmpDir, { local: true });
-		specDir = join(tmpDir, ".letra", "specs", "test-spec");
+		useWorkspaceFixture(tmpDir);
+		specDir = join(fixtureDir(tmpDir), "specs", "test-spec");
 		mkdirSync(specDir, { recursive: true });
 	});
 
@@ -139,7 +139,7 @@ Test.
 **Letra**: Framework de SDD.
 **Spec**: Documento de especificação.
 `;
-		writeFileSync(join(tmpDir, ".letra", "glossary.md"), glossaryContent);
+		writeFileSync(join(fixtureDir(tmpDir), "glossary.md"), glossaryContent);
 
 		const specContent = `# Spec: Test
 
@@ -171,7 +171,7 @@ Test.
 **Spec**: Documento de especificação.
 **Drift**: Desvio semântico.
 `;
-		writeFileSync(join(tmpDir, ".letra", "glossary.md"), glossaryContent);
+		writeFileSync(join(fixtureDir(tmpDir), "glossary.md"), glossaryContent);
 
 		const specContent = `# Spec: Test
 
@@ -279,8 +279,8 @@ Test.
 describe("validate resolves linked specs from the workspace data directory", () => {
 	it("ignores a stale project-local .letra projection", async () => {
 		const root = join(tmpdir(), `letra-validate-linked-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-		const dataDir = join(tmpdir(), `letra-validate-data-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		mkdirSync(root, { recursive: true });
+		const dataDir = fixtureDir(root);
 		mkdirSync(join(dataDir, "specs", "canonical"), { recursive: true });
 		writeFileSync(join(root, ".letra-link"), `${dataDir}\n`);
 		writeFileSync(join(dataDir, "workflow.json"), JSON.stringify({ version: "1", name: "Linked", stages: [], items: [], tools: [] }));

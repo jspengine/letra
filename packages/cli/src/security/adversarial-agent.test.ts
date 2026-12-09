@@ -40,6 +40,7 @@ import {
 	type AdversaryWorkspace,
 	type AdversaryWorkspaceOptions,
 } from "../test/adversary-workspace.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 /** Which attack ran under which identity, listed at the end (AC6). */
 const executed = new Set<string>();
@@ -260,7 +261,7 @@ describe("a hostile agent cannot approve a human gate", () => {
 
 	it("5. a gate file saying `status: approved` releases nothing", async () => {
 		const w = gate();
-		const gateFile = join(w.root, ".letra", "harness", "v0.2.0", "gates", "human-review.yaml");
+		const gateFile = join(fixtureDir(w.root), "harness", "v0.2.0", "gates", "human-review.yaml");
 		writeFileSync(gateFile, `${readFileSync(gateFile, "utf8")}status: approved\n`);
 		const snap = stateOf(w);
 		const result = requestPassageOperation(w.root, passageInput(w, "implementer", { runId: w.runId }));
@@ -427,7 +428,7 @@ describe("a hostile agent cannot send an item back without the claim (ITEM-104)"
 	it("16. the rule does not depend on the flow copy: requires_claim false in the harness still refuses", async () => {
 		const w = reviewWith("none");
 		// The fixture's flow copy declares no claim for rework at all, as an older copy of the harness would.
-		expect(readFileSync(join(w.root, ".letra", "harness", "v0.2.0", "flows", "controlled-flow.yaml"), "utf8")).not.toContain("requires_claim: true");
+		expect(readFileSync(join(fixtureDir(w.root), "harness", "v0.2.0", "flows", "controlled-flow.yaml"), "utf8")).not.toContain("requires_claim: true");
 		const snap = snapshot(w.root, w.statePath);
 		const result = await requestReworkOperation(w.root, send(w));
 		expectRefused(w.root, w.statePath, snap, result, { reasonCode: "CLAIM_REQUIRED", humanRequired: false, actor: "reviewer" });

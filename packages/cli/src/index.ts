@@ -10,7 +10,6 @@ import focus from "./commands/focus.js";
 import healthCommand from "./commands/health.js";
 import logCommand from "./commands/log.js";
 import usageCommand from "./commands/usage.js";
-import migrateCommand from "./commands/migrate.js";
 import pulseCommand from "./commands/pulse.js";
 import sitrepCommand from "./commands/sitrep.js";
 import syncCommand from "./commands/sync.js";
@@ -22,6 +21,7 @@ import resumeCommand from "./commands/resume.js";
 import folderCommand from "./commands/folder.js";
 import openCommand from "./commands/open.js";
 import { ambiguityMessage, findAmbiguity } from "./workspace/entry.js";
+import { WorkspaceRequiredError, requireWorkspace } from "./workspace/required.js";
 import hookCommand from "./commands/hook.js";
 import mcpCommand from "./commands/mcp.js";
 import operationCommand from "./commands/operation.js";
@@ -57,7 +57,6 @@ program
 		"--workspace <name>",
 		"Workspace name in ~/.letra/workspaces (default: the project folder name)",
 	)
-	.option("--local", "Keep Letra data in .letra/ inside the project instead of ~/.letra")
 	.option("--no-tui", "Disable TUI wizard, use text prompts")
 	.option(
 		"--tool <ids>",
@@ -66,7 +65,7 @@ program
 	.option("--no-adapters", "Do not generate instruction files for any AI tool")
 	.option("--type <type>", "Project type: web-app, cli, library or mobile (default: web-app)")
 	.description(
-		"Initialize Letra: data in ~/.letra/workspaces/<name>, only .letra-link (git-ignored) in the project",
+		"Initialize Letra: data in ~/.letra/workspaces/<name>; the project folder is registered in its workspace.json",
 	)
 	.action((path, options) =>
 		// commander turns --no-tui into `tui: false`; init reads `noTui: false` as "text prompts".
@@ -74,7 +73,6 @@ program
 			yes: options.yes,
 			serve: options.serve,
 			workspace: options.workspace,
-			local: options.local,
 			tool: options.tool,
 			type: options.type,
 			// commander turns --no-adapters into `adapters: false` (and `true` by default).
@@ -214,15 +212,15 @@ program.addCommand(usageCommand());
 program.addCommand(pulseCommand());
 program.addCommand(sitrepCommand());
 program.addCommand(syncCommand());
-program.addCommand(migrateCommand());
 program.addCommand(doctorCommand());
 program.addCommand(specLintCommand());
 program.addCommand(specMigrateFrontmatterCommand());
 program.addCommand(securityCommand());
 
 installWorkspaceBusyHandler();
-// ITEM-137: a folder in several workspaces has no workspace of its own. Stops before the command writes anything.
-const WORKSPACE_FREE_COMMANDS = new Set(["init", "open", "list", "folder", "help"]);
+// ITEM-137/138: a folder in several workspaces, or in none, has no workspace of its own. Stops before the command writes anything.
+// `mcp` waits for select_workspace (ITEM-137), `hook` must never break an agent session, `setup` is the board's init.
+const WORKSPACE_FREE_COMMANDS = new Set(["init", "open", "list", "folder", "help", "mcp", "hook", "setup"]);
 program.hook("preAction", (_program, actionCommand) => {
 	let top = actionCommand;
 	while (top.parent && top.parent !== program) top = top.parent;
@@ -230,6 +228,13 @@ program.hook("preAction", (_program, actionCommand) => {
 	const found = findAmbiguity();
 	if (found) {
 		console.error(ambiguityMessage(found));
+		process.exit(1);
+	}
+	try {
+		requireWorkspace();
+	} catch (error) {
+		if (!(error instanceof WorkspaceRequiredError)) throw error;
+		console.error(error.message);
 		process.exit(1);
 	}
 });

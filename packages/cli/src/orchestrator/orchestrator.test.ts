@@ -12,18 +12,20 @@ import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Orchestrator } from "./orchestrator.js";
 import { loadWorkflow } from "../commands/flow-init.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 
 function tempRoot(): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-orchestrator-"));
+	useWorkspaceFixture(root);
 	roots.push(root);
-	mkdirSync(join(root, ".letra"), { recursive: true });
+	useWorkspaceFixture(root);
 	return root;
 }
 
 function writeHarnessFile(root: string, path: string, content: string) {
-	const fullPath = join(root, ".letra", "harness", path);
+	const fullPath = join(fixtureDir(root), "harness", path);
 	const dir = fullPath.substring(
 		0,
 		fullPath.lastIndexOf("\\") !== -1 ? fullPath.lastIndexOf("\\") : fullPath.lastIndexOf("/"),
@@ -61,7 +63,7 @@ function createWorkflow(root: string) {
 		],
 		tools: [],
 	};
-	writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify(workflow, null, 2));
+	writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(workflow, null, 2));
 	return workflow;
 }
 
@@ -103,7 +105,7 @@ describe("Orchestrator", () => {
 				timestamp: new Date().toISOString(),
 				expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
 			};
-			writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify(workflow, null, 2));
+			writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(workflow, null, 2));
 
 			const orchestrator = new Orchestrator({ root });
 			const pending = orchestrator.detectPendingHandoff("reviewer");
@@ -126,7 +128,7 @@ describe("Orchestrator", () => {
 				timestamp: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
 				expiresAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
 			};
-			writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify(workflow, null, 2));
+			writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(workflow, null, 2));
 
 			const orchestrator = new Orchestrator({ root });
 			const pending = orchestrator.detectPendingHandoff("reviewer");
@@ -174,7 +176,7 @@ describe("Orchestrator", () => {
 				timestamp: new Date().toISOString(),
 				expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
 			};
-			writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify(workflow, null, 2));
+			writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(workflow, null, 2));
 
 			const orchestrator = new Orchestrator({ root });
 			const result = await orchestrator.autoClaim("ITEM-1", "cursor", "reviewer");
@@ -190,7 +192,7 @@ describe("Orchestrator", () => {
 			const orchestrator = new Orchestrator({ root });
 			await orchestrator.autoClaim("ITEM-1", "opencode", "implementer");
 
-			const lockPath = join(root, ".letra", "locks", "ITEM-1.lock");
+			const lockPath = join(fixtureDir(root), "locks", "ITEM-1.lock");
 			const lock = JSON.parse(readFileSync(lockPath, "utf-8"));
 			lock.claimedAt = Date.now() - 2 * 60 * 60 * 1000;
 			writeFileSync(lockPath, JSON.stringify(lock, null, 2));
@@ -331,7 +333,7 @@ describe("Orchestrator", () => {
 			const first = await orchestrator.autoClaim("ITEM-1", "opencode", "implementer");
 			expect(first.success).toBe(true);
 
-			const lockPath = join(root, ".letra", "locks", "ITEM-1.lock");
+			const lockPath = join(fixtureDir(root), "locks", "ITEM-1.lock");
 			const lock = JSON.parse(readFileSync(lockPath, "utf-8"));
 			lock.claimedAt = Date.now() - 61 * 1000;
 			writeFileSync(lockPath, JSON.stringify(lock, null, 2));
@@ -357,7 +359,7 @@ describe("Orchestrator", () => {
 
 			await orchestrator.autoClaim("ITEM-1", "opencode", "implementer");
 
-			const lockPath = join(root, ".letra", "locks", "ITEM-1.lock");
+			const lockPath = join(fixtureDir(root), "locks", "ITEM-1.lock");
 			const lock = JSON.parse(readFileSync(lockPath, "utf-8"));
 			lock.claimedAt = Date.now() - 30 * 1000;
 			writeFileSync(lockPath, JSON.stringify(lock, null, 2));
@@ -386,7 +388,7 @@ describe("Orchestrator", () => {
 			});
 
 			expect(result.success).toBe(true);
-			const handoffFile = join(root, ".letra", "handoffs", "ITEM-1.json");
+			const handoffFile = join(fixtureDir(root), "handoffs", "ITEM-1.json");
 			expect(existsSync(handoffFile)).toBe(true);
 			const data = JSON.parse(readFileSync(handoffFile, "utf-8"));
 			expect(data.to).toBe("reviewer");
@@ -397,7 +399,7 @@ describe("Orchestrator", () => {
 			const root = tempRoot();
 			const workflow = createWorkflow(root);
 			(workflow.stages[1] as any).gate = "spec-approved";
-			writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify(workflow, null, 2));
+			writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(workflow, null, 2));
 			writeHarnessFile(
 				root,
 				"v0.2.0/gates/spec-approved.yaml",
@@ -418,7 +420,7 @@ describe("Orchestrator", () => {
 
 			expect(result.success).toBe(false);
 			expect(result.reason).toContain("gate-decision");
-			expect(existsSync(join(root, ".letra", "handoffs", "ITEM-1.json"))).toBe(false);
+			expect(existsSync(join(fixtureDir(root), "handoffs", "ITEM-1.json"))).toBe(false);
 		});
 
 		it("removes handoff file on autoClaim", async () => {
@@ -437,7 +439,7 @@ describe("Orchestrator", () => {
 				expiresAt: new Date(now.getTime() + 30 * 60 * 1000).toISOString(),
 			});
 
-			const handoffFile = join(root, ".letra", "handoffs", "ITEM-1.json");
+			const handoffFile = join(fixtureDir(root), "handoffs", "ITEM-1.json");
 			expect(existsSync(handoffFile)).toBe(true);
 
 			await orchestrator.autoClaim("ITEM-1", "cursor", "reviewer");
@@ -589,7 +591,7 @@ describe("Orchestrator", () => {
 			const orchestrator = new Orchestrator({ root });
 			await orchestrator.autoClaim("ITEM-1", "opencode", "implementer");
 
-			const lockPath = join(root, ".letra", "locks", "ITEM-1.lock");
+			const lockPath = join(fixtureDir(root), "locks", "ITEM-1.lock");
 			expect(existsSync(lockPath)).toBe(true);
 
 			const lock = JSON.parse(readFileSync(lockPath, "utf-8"));
@@ -617,7 +619,7 @@ describe("Orchestrator", () => {
 			const orchestrator = new Orchestrator({ root });
 			await orchestrator.autoClaim("ITEM-1", "opencode", "implementer");
 
-			const lockPath = join(root, ".letra", "locks", "ITEM-1.lock");
+			const lockPath = join(fixtureDir(root), "locks", "ITEM-1.lock");
 			const lock = JSON.parse(readFileSync(lockPath, "utf-8"));
 			lock.claimedAt = Date.now() - 2 * 60 * 60 * 1000;
 			writeFileSync(lockPath, JSON.stringify(lock, null, 2));
@@ -762,7 +764,7 @@ describe("Orchestrator", () => {
 
 			await orch1.autoClaim("ITEM-1", "opencode", "implementer");
 
-			const lockPath = join(root, ".letra", "locks", "ITEM-1.lock");
+			const lockPath = join(fixtureDir(root), "locks", "ITEM-1.lock");
 			const lock = JSON.parse(readFileSync(lockPath, "utf-8"));
 			lock.claimedAt = Date.now() - 61 * 1000;
 			writeFileSync(lockPath, JSON.stringify(lock, null, 2));
@@ -978,7 +980,7 @@ describe("Orchestrator", () => {
 				],
 				tools: [],
 			};
-			writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify(workflow, null, 2));
+			writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(workflow, null, 2));
 
 			const orch = new Orchestrator({ root });
 			orch.registerExecutor({
@@ -1039,7 +1041,7 @@ describe("Orchestrator", () => {
 			wf.items[0].stage = "code";
 			wf.items[0].claimedBy = undefined;
 			wf.items[0].claimedAt = undefined;
-			writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify(wf, null, 2));
+			writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(wf, null, 2));
 
 			// code -> review
 			await orch.emitHandoff({
@@ -1059,7 +1061,7 @@ describe("Orchestrator", () => {
 			wf.items[0].stage = "review";
 			wf.items[0].claimedBy = undefined;
 			wf.items[0].claimedAt = undefined;
-			writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify(wf, null, 2));
+			writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(wf, null, 2));
 
 			// review -> security
 			await orch.emitHandoff({
@@ -1079,7 +1081,7 @@ describe("Orchestrator", () => {
 			wf.items[0].stage = "security";
 			wf.items[0].claimedBy = undefined;
 			wf.items[0].claimedAt = undefined;
-			writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify(wf, null, 2));
+			writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(wf, null, 2));
 
 			// security -> done
 			await orch.emitHandoff({
@@ -1096,7 +1098,7 @@ describe("Orchestrator", () => {
 			wf.items[0].stage = "done";
 			wf.items[0].claimedBy = undefined;
 			wf.items[0].handoff = undefined;
-			writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify(wf, null, 2));
+			writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(wf, null, 2));
 
 			wf = loadWorkflow(root)!;
 			expect(wf.items[0].stage).toBe("done");
@@ -1161,7 +1163,7 @@ describe("Orchestrator", () => {
 			expect(wf.items[0].claimedBy).toBe("opencode");
 
 			// clear the lock so cursor can claim
-			const lockPath = join(root, ".letra", "locks", "ITEM-1.lock");
+			const lockPath = join(fixtureDir(root), "locks", "ITEM-1.lock");
 			unlinkSync(lockPath);
 
 			// opencode hands off to reviewer (cursor)

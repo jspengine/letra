@@ -24,6 +24,7 @@ import {
 import { readExecutionRuns } from "../execution-runs/store.js";
 import { createLetraMcpServer } from "../mcp/server.js";
 import { getLetraDir, resolveWorkspaceRoot } from "../workspace/resolver.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 import { createBenchFixture, FIXTURE_ITEM_ID, FIXTURE_REFUSAL_ITEM_ID } from "./fixture.js";
 
 /**
@@ -187,7 +188,9 @@ async function measureDirections(
 					measures["direction.cli.since_unchanged"] = measureText(
 						directionSinceJson(root, withDirectionScope(resolveFallbackDirection(root, args), args.itemId), current),
 					);
-					const sinceResult = await client.callTool({ name: "get_direction", arguments: { ...args, since: current } });
+					// MCP binds the workspace directory, so its revision is read from its own answer.
+					const mcpRevision = (JSON.parse(mcpText(result)) as { revision?: string }).revision ?? current;
+					const sinceResult = await client.callTool({ name: "get_direction", arguments: { ...args, since: mcpRevision } });
 					measures["direction.mcp.since_unchanged"] = measureText(mcpText(sinceResult));
 				}
 		}
@@ -309,12 +312,13 @@ async function measureOperations(
 }
 
 function copyWorkspaceForMeasurement(source: string): string {
+	// The copy is a workspace of the (isolated) home, registered for a temporary folder.
 	const copy = mkdtempSync(join(tmpdir(), "letra-bench-ws-"));
-	cpSync(source, copy, {
+	cpSync(source, useWorkspaceFixture(copy).dir, {
 		recursive: true,
 		filter: (path) => {
 			const first = relative(source, path).split(sep)[0];
-			return !first || !EXCLUDED_WORKSPACE_DIRS.has(first);
+			return !first || (first !== "workspace.json" && !EXCLUDED_WORKSPACE_DIRS.has(first));
 		},
 	});
 	repointRunsToCopy(copy);
@@ -327,7 +331,7 @@ function copyWorkspaceForMeasurement(source: string): string {
  * Runs are reassigned to the copy so they can be measured.
  */
 function repointRunsToCopy(copy: string): void {
-	const runsPath = join(copy, "runtime", "runs.json");
+	const runsPath = join(getLetraDir(copy), "runtime", "runs.json");
 	if (!existsSync(runsPath)) return;
 	const store = JSON.parse(readFileSync(runsPath, "utf8")) as {
 		runs?: Array<{ workspaceId?: string }>;

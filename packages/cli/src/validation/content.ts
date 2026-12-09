@@ -38,7 +38,7 @@ export function checkSpecContent(
 	description: string,
 	config?: Config,
 ) {
-	const cfg = config ?? loadConfig(join(specDir, "..", "..", ".."));
+	const cfg = config ?? loadConfig(join(specDir, "..", ".."));
 	const specFile = join(specDir, "spec.md");
 	const glossaryFile = join(specDir, "..", "..", "glossary.md");
 

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flowExport } from "./flow-export-import.js";
 import { type Workflow, saveWorkflow } from "./flow-init.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 function createTestWorkflow(): Workflow {
 	return {
@@ -34,6 +35,7 @@ describe("flow-export-import", () => {
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-flow-export-import-test-${Date.now()}`);
+		useWorkspaceFixture(tmpDir);
 		mkdirSync(tmpDir, { recursive: true });
 		consoleSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 	});

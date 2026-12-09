@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { resolveLocalIdentity } from "./service.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 
@@ -15,10 +16,10 @@ describe("local identity registry", () => {
 		const root = join(tmpdir(), `letra-identity-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		roots.push(root);
 		mkdirSync(root, { recursive: true });
-		writeFileSync(join(root, "workflow.json"), "{}", "utf8");
+		writeFileSync(join(fixtureDir(root), "workflow.json"), "{}", "utf8");
 
 		const first = resolveLocalIdentity(root);
-		const path = join(root, "identity", "local.json");
+		const path = join(fixtureDir(root), "identity", "local.json");
 		expect(existsSync(path)).toBe(true);
 		expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(first);
 		expect(first).toMatchObject({

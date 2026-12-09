@@ -20,6 +20,7 @@ import { ensureSharedHarness } from "../workspace/resolution.js";
 import { clearWorkspaceCache, getLetraDir } from "../workspace/resolver.js";
 import type { RequestContext } from "./request-context.js";
 import type { RouteHandler } from "./router.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // ITEM-79 (spec board-sem-escrita-de-retrato): no board write undoes an item
 // change made by another request or process between the route's read of the
@@ -66,12 +67,14 @@ interface Fixture {
 /** Data directory with a published version: ITEM-1 in `code` (one AC), ITEM-2 waiting at a human gate. */
 function fixture(): Fixture {
 	const root = mkdtempSync(join(tmpdir(), "letra-board-config-"));
+	useWorkspaceFixture(root);
 	roots.push(root);
 	const project = mkdtempSync(join(tmpdir(), "letra-board-config-project-"));
+	useWorkspaceFixture(project);
 	roots.push(project);
-	mkdirSync(join(root, "identity"), { recursive: true });
+	mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
 	writeFileSync(
-		join(root, "identity", "local.json"),
+		join(fixtureDir(root), "identity", "local.json"),
 		JSON.stringify({
 			id: HUMAN,
 			osUser: "owner",
@@ -80,9 +83,9 @@ function fixture(): Fixture {
 		}),
 	);
 	for (const spec of ["s1", "other"]) {
-		mkdirSync(join(root, "specs", spec), { recursive: true });
+		mkdirSync(join(fixtureDir(root), "specs", spec), { recursive: true });
 		writeFileSync(
-			join(root, "specs", spec, "spec.md"),
+			join(fixtureDir(root), "specs", spec, "spec.md"),
 			"# Spec\n\n## Acceptance Criteria\n- [ ] **AC1**: concurrency\n",
 		);
 	}
@@ -115,7 +118,7 @@ function fixture(): Fixture {
 		],
 		tools: [],
 	};
-	writeFileSync(join(root, "workflow.json"), JSON.stringify(workflow, null, 2));
+	writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(workflow, null, 2));
 	const { definition, draft } = createWorkflowDefinition(root, {
 		name: "Board flow",
 		actor: HUMAN,

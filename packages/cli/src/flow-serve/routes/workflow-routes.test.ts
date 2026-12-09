@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { UpdateWorkflowConfigOptions, Workflow } from "../../commands/flow-init.js";
 import { createRequestContext } from "../request-context.js";
 import { createWorkflowRoutes, type WorkflowRouteDependencies } from "./workflow-routes.js";
+import { fixtureDir, useWorkspaceFixture } from "../../test/workspace-fixture.js";
 
 function workflow(): Workflow {
 	return {
@@ -95,9 +96,9 @@ describe("workflow routes", () => {
 
 	it("exposes the canonical draft, validation, publication and rollback lifecycle", async () => {
 		tmpRoot = join(tmpdir(), `letra-workflow-versions-route-${Date.now()}`);
-		mkdirSync(join(tmpRoot, ".letra"), { recursive: true });
-		mkdirSync(join(tmpRoot, ".letra", "identity"), { recursive: true });
-		writeFileSync(join(tmpRoot, ".letra", "identity", "local.json"), JSON.stringify({ id: "human:test-session", osUser: "test-session", hostname: "test-host", createdAt: new Date().toISOString() }));
+		useWorkspaceFixture(tmpRoot);
+		mkdirSync(join(fixtureDir(tmpRoot), "identity"), { recursive: true });
+		writeFileSync(join(fixtureDir(tmpRoot), "identity", "local.json"), JSON.stringify({ id: "human:test-session", osUser: "test-session", hostname: "test-host", createdAt: new Date().toISOString() }));
 		const dependencies = deps();
 		const route = createWorkflowRoutes(dependencies);
 		const call = async (method: string, path: string, body?: unknown) => {
@@ -127,7 +128,7 @@ describe("workflow routes", () => {
 
 	it("rejects workflow mutations when no server-side human actor is resolved", async () => {
 		tmpRoot = join(tmpdir(), `letra-workflow-human-actor-route-${Date.now()}`);
-		mkdirSync(join(tmpRoot, ".letra"), { recursive: true });
+		useWorkspaceFixture(tmpRoot);
 		const dependencies = deps();
 		const route = createWorkflowRoutes(dependencies);
 		const call = async (method: string, path: string, body?: unknown) => {
@@ -218,7 +219,7 @@ describe("workflow routes", () => {
 		expect(res.end).toHaveBeenCalledWith(expect.stringContaining('"stage":"backlog"'));
 	});
 
-	it("adds multiple project folders as locations and writes links to the same data directory", async () => {
+	it("adds multiple project folders as locations without writing links", async () => {
 		tmpRoot = join(tmpdir(), `letra-workflow-locations-${Date.now()}`);
 		const dataDir = join(tmpRoot, "data-dir");
 		const projectA = join(tmpRoot, "project-a");
@@ -249,8 +250,9 @@ describe("workflow routes", () => {
 
 		await expect(createWorkflowRoutes(dependencies)(context)).resolves.toBe(true);
 
-		expect(readFileSync(join(projectA, ".letra-link"), "utf-8").trim()).toBe(dataDir);
-		expect(readFileSync(join(projectB, ".letra-link"), "utf-8").trim()).toBe(dataDir);
+		// 130.3: no link file is written in the projects.
+		expect(existsSync(join(projectA, ".letra-link"))).toBe(false);
+		expect(existsSync(join(projectB, ".letra-link"))).toBe(false);
 		expect(existsSync(join(projectA, "README.md"))).toBe(true);
 		expect(wf.locations).toEqual([
 			expect.objectContaining({
@@ -273,7 +275,7 @@ describe("workflow routes", () => {
 		expect(dependencies.updateWorkflowConfig).toHaveBeenCalled();
 	});
 
-	it("repairs a missing location link and removes only the workspace link when deleting a location", async () => {
+	it("repairing a location writes no link, and deleting one leaves the project files", async () => {
 		tmpRoot = join(tmpdir(), `letra-workflow-repair-${Date.now()}`);
 		const dataDir = join(tmpRoot, "data-dir");
 		const projectDir = join(tmpRoot, "project");
@@ -304,7 +306,7 @@ describe("workflow routes", () => {
 			),
 		).resolves.toBe(true);
 
-		expect(readFileSync(join(projectDir, ".letra-link"), "utf-8").trim()).toBe(dataDir);
+		expect(existsSync(join(projectDir, ".letra-link"))).toBe(false);
 		expect(payload(repairRes)).toEqual(
 			expect.objectContaining({
 				ok: true,
@@ -328,7 +330,7 @@ describe("workflow routes", () => {
 		expect(existsSync(join(projectDir, ".letra-link"))).toBe(false);
 		expect(existsSync(join(projectDir, "package.json"))).toBe(true);
 		expect(wf.locations).toEqual([]);
-		expect(payload(deleteRes)).toEqual({ ok: true, linkRemoved: true });
+		expect(payload(deleteRes)).toEqual({ ok: true });
 	});
 
 	describe("writes only through domain operations (ITEM-11)", () => {

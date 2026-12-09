@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { activateWorkOperation, claimOperation, submitEvidenceOperation, type OperationResult } from "./service.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 // Spec recusas-que-ensinam: every refusal names its real cause and the next
 // command; steps that belong to a human are flagged instead of handed to the agent.
@@ -25,9 +26,9 @@ interface FixtureOptions {
 function activationFixture({ harness = true, designRole = true, extraDesignRoles = [], itemStage = "backlog" }: FixtureOptions = {}): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-refusal-guidance-"));
 	roots.push(root);
-	mkdirSync(join(root, ".letra", "identity"), { recursive: true });
-	writeFileSync(join(root, ".letra", "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test-host", createdAt: new Date().toISOString() }));
-	writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify({
+	mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
+	writeFileSync(join(fixtureDir(root), "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test-host", createdAt: new Date().toISOString() }));
+	writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify({
 		version: "1.0", name: "Refusals", createdAt: "2026-11-24T00:00:00.000Z", updatedAt: "2026-11-24T00:00:00.000Z",
 		template: "controlled-flow", harnessVersion: "v0.2.0",
 		stages: [{ id: "backlog", name: "Backlog", order: 0, zone: "todo" }, { id: "design", name: "Design", order: 1, zone: "doing" }],
@@ -35,7 +36,7 @@ function activationFixture({ harness = true, designRole = true, extraDesignRoles
 		tools: [],
 	}, null, 2));
 	if (harness) {
-		const dir = join(root, ".letra", "harness", "v0.2.0");
+		const dir = join(fixtureDir(root), "harness", "v0.2.0");
 		mkdirSync(join(dir, "flows"), { recursive: true });
 		mkdirSync(join(dir, "roles"), { recursive: true });
 		mkdirSync(join(dir, "gates"), { recursive: true });
@@ -92,7 +93,7 @@ describe("AC1 — activation names the real cause", () => {
 });
 
 function setHandoff(root: string, handoff: Record<string, unknown>): void {
-	const path = join(root, ".letra", "workflow.json");
+	const path = join(fixtureDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(path, "utf8"));
 	workflow.items[0].handoff = handoff;
 	writeFileSync(path, JSON.stringify(workflow, null, 2));
@@ -156,7 +157,7 @@ describe("AC3 — claim names the accepted capability", () => {
 // ITEM-56 (spec handoff-vencido-ainda-vale): expiry ends the reservation, not
 // the handoff. Supersedes the ITEM-28 refusal for the recipient.
 describe("ITEM-56 — an expired handoff still holds", () => {
-	const readHandoff = (root: string) => JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0].handoff;
+	const readHandoff = (root: string) => JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).items[0].handoff;
 
 	it("AC1/AC4: the recipient takes it late, without rollback, and the lateness is recorded", async () => {
 		const root = activationFixture({ itemStage: "design" });

@@ -14,8 +14,7 @@ import type {
 } from "@letra/types";
 import { loadWorkflow, type Item, type Workflow } from "../commands/flow-init.js";
 import { resolveActiveFlow, resolveActiveFlowFor } from "../flow-definition/resolve.js";
-import { getLetraDir, resolveWorkspaceRoot } from "./../workspace/resolver.js";
-import { invalidWorkspaceDiagnostic } from "../workspace/integrity.js";
+import { getLetraDir, resolveDataDir, resolveWorkspaceRoot } from "./../workspace/resolver.js";
 import { isRunActiveForDirection, readExecutionRuns } from "../execution-runs/store.js";
 import { itemsInFinalStage } from "../execution-runs/final-stage.js";
 import { createWorkspaceBoundary } from "../security/workspace-boundary.js";
@@ -258,47 +257,6 @@ export function createAgentDirectionSnapshot(
 	input: CreateAgentDirectionSnapshotInput,
 ): AgentDirectionSnapshot {
 	const workspaceResolution = resolveWorkspaceRoot(input.workspaceRoot);
-	const invalidWorkspace = workspaceResolution.errorCode === "WORKSPACE_LINK_INVALID"
-		? invalidWorkspaceDiagnostic(input.workspaceRoot)
-		: null;
-	if (invalidWorkspace) {
-		const sanitized = {
-			schemaVersion: "1" as const,
-			source: {
-				harnessVersion: null,
-				flowId: null,
-				workspaceRoot: workspaceResolution.workspaceRoot.replace(/\\/g, "/"),
-				workspaceDir: workspaceResolution.workspaceDir.replace(/\\/g, "/"),
-				locationPath: workspaceResolution.locationPath.replace(/\\/g, "/"),
-				resolutionMode: workspaceResolution.type,
-				workflowVersionId: null,
-				workflowVersionNumber: null,
-			},
-			mode: "degraded" as const,
-			workspace: invalidWorkspace,
-			item: null,
-			roleIds: [],
-			allowedStageIds: [],
-			objective: null,
-			pendingAC: null,
-			commands: [],
-		operations: [],
-		gates: [],
-		references: [],
-			prohibitions: [],
-			requiredEvidence: [],
-			nextActions: [],
-			warnings: [{
-				code: "WORKSPACE_LINK_INVALID" as const,
-				message: `O .letra-link não aponta para um workspace canônico válido${workspaceResolution.errorMessage ? `: ${workspaceResolution.errorMessage}` : "."}`,
-			}],
-		};
-		return {
-			...sanitized,
-			revision: semanticRevision(sanitized),
-			generatedAt: input.now ?? new Date().toISOString(),
-		};
-	}
 	const item = input.workflow ? findCurrentItem(input.workflow, input.currentItemId) : null;
 	const stage = item
 		? (input.flow?.stages.find((candidate) => candidate.id === item.stage) ?? null)
@@ -314,14 +272,8 @@ export function createAgentDirectionSnapshot(
 		code: warning.code,
 		message: warning.message,
 	}));
-	if (workspaceResolution.errorCode === "WORKSPACE_LINK_INVALID") {
-		warnings.push({
-			code: "WORKSPACE_LINK_INVALID",
-			message: `O .letra-link não aponta para um workspace canônico válido${workspaceResolution.errorMessage ? `: ${workspaceResolution.errorMessage}` : "."}`,
-		});
-	}
 	const mode: AgentDirectionSnapshot["mode"] = !input.workflow
-		? workspaceResolution.errorCode ? "degraded" : "unconfigured"
+		? "unconfigured"
 		: !input.flow || (input.flow.source !== "workflow-template" && input.flow.source !== "workflow-version") || warnings.length > 0
 			? "degraded"
 			: "active";
@@ -346,8 +298,10 @@ export function createAgentDirectionSnapshot(
 	}] as const] : []).map(([id, gate]) => [id, gate])).values()];
 
 	// Constitution governance
-	const constitutionPath = join(getLetraDir(input.workspaceRoot), "constitution.md");
-	const constitutionAvailable = existsSync(constitutionPath);
+	// A folder with no workspace has no data directory: every reference is then unavailable.
+	const dataDir = resolveDataDir(input.workspaceRoot);
+	const constitutionPath = dataDir ? join(dataDir, "constitution.md") : null;
+	const constitutionAvailable = constitutionPath !== null && existsSync(constitutionPath);
 	const constitutionVersion =
 		input.constitutionVersion ??
 		(constitutionAvailable ? readConstitutionVersion(input.workspaceRoot) : null);
@@ -375,16 +329,16 @@ export function createAgentDirectionSnapshot(
 		...(item?.spec ? [{ path: `specs/${item.spec}/spec.md`, reason: "Acceptance criteria and task context" }] : []),
 		...(hint?.mustRead ?? []).map((reference) => ({ path: reference.path, reason: reference.reason })),
 		// ITEM-97 AC5: an empty constitution is not a mandatory read.
-		...(hasSubstantiveContent(join(getLetraDir(input.workspaceRoot), "constitution.md"))
+		...(constitutionPath !== null && hasSubstantiveContent(constitutionPath)
 			? [{ path: "constitution.md", reason: "Workspace governance" }]
 			: []),
 	];
 	// The boundary resolves the data dir with realpath, which throws when it
 	// does not exist yet (uninitialized workspace). That must leave every
 	// reference unavailable, not crash the direction.
-	const letraDir = getLetraDir(input.workspaceRoot);
+	const letraDir = dataDir ?? "";
 	let boundary: ReturnType<typeof createWorkspaceBoundary> | null = null;
-	try { boundary = createWorkspaceBoundary(letraDir); } catch { /* No data dir: references unavailable. */ }
+	try { boundary = dataDir ? createWorkspaceBoundary(letraDir) : null; } catch { /* No data dir: references unavailable. */ }
 	const references = [...new Map(referenceCandidates.map((reference) => {
 		const safeRelativePath = reference.path.replace(/\\/g, "/");
 		let absolutePath: string | null = null;
@@ -409,7 +363,7 @@ export function createAgentDirectionSnapshot(
 			flowId: input.flow?.id ?? null,
 			workspaceRoot: workspaceResolution.workspaceRoot.replace(/\\/g, "/"),
 			workspaceDir: workspaceResolution.workspaceDir.replace(/\\/g, "/"),
-			locationPath: workspaceResolution.locationPath.replace(/\\/g, "/"),
+			locationPath: workspaceResolution.workspaceDir.replace(/\\/g, "/"),
 			resolutionMode: workspaceResolution.type,
 			workflowVersionId: input.flow?.workflowVersionId ?? null,
 			workflowVersionNumber: input.flow?.workflowVersionNumber ?? null,

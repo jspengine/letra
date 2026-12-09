@@ -10,6 +10,7 @@
 import { resolve } from "node:path";
 import { resolveSessionExecutor } from "../identity/session-executor.js";
 import { findAmbiguity, workspaceContext } from "../workspace/entry.js";
+import { resolveWorkspaceRoot } from "../workspace/resolver.js";
 
 export const SESSION_START_FAILED = "SESSION_START_RESUME_UNAVAILABLE";
 
@@ -29,6 +30,9 @@ export function workspaceLine(cwd: string): string {
 		const names = ambiguous.options.map((option) => `${option.name} (${option.id})`).join(", ");
 		return `Workspace: indefinido, a pasta pertence a vários: ${names}. Próximo passo: letra open <nome> ou select_workspace.`;
 	}
+	if (resolveWorkspaceRoot(cwd).type === "none") {
+		return `Workspace: indefinido, nenhum workspace para ${resolve(cwd)}. Próximo passo: letra init ou letra open <nome>.`;
+	}
 	const workspace = workspaceContext(cwd);
 	return `Workspace: ${workspace.id ?? "sem id"} em ${workspace.path} · resolution: ${workspace.resolution}`;
 }
@@ -41,7 +45,13 @@ export async function sessionStartContext(cwd: string, now = Date.now()): Promis
 		return `${workspaceLine(cwd)}
 ${renderResume(buildResume(resolve(cwd), now, executor))}`;
 	} catch (error) {
-		return unavailableContext(error instanceof Error ? error.message : String(error));
+		const unavailable = unavailableContext(error instanceof Error ? error.message : String(error));
+		try {
+			return `${workspaceLine(cwd)}
+${unavailable}`;
+		} catch {
+			return unavailable;
+		}
 	}
 }
 

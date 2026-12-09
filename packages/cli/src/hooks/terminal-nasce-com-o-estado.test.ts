@@ -15,6 +15,7 @@ import { syncNow } from "../commands/sync.js";
 import { clearWorkspaceCache } from "../workspace/resolver.js";
 import { evaluateGuard, guardHookOutput, isProtectedByName, isProtectedPath, STATE_FILE_ACCESS_DENIED } from "./guard.js";
 import { SESSION_START_FAILED, sessionStartContext, sessionStartOutput, unavailableContext } from "./session-start.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cliEntry = resolve(here, "..", "index.ts");
@@ -32,6 +33,7 @@ afterEach(() => {
 
 function tempDir(prefix: string): string {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
+	useWorkspaceFixture(dir);
 	roots.push(dir);
 	return dir;
 }
@@ -42,10 +44,10 @@ function fixture(): string {
 	return root;
 }
 
-/** A project linked to an external data dir, as `letra init` creates it. */
+/** A project folder registered in a workspace, as `letra init` creates it. */
 function linkedWorkspace(tools: string[]): { project: string; data: string } {
-	const data = tempDir("letra-hooks-data-");
 	const project = tempDir("letra-hooks-project-");
+	const data = fixtureDir(project);
 	writeFileSync(
 		join(data, "workflow.json"),
 		JSON.stringify({
@@ -177,9 +179,9 @@ describe("AC4 — the guard refuses the state and identity files", () => {
 				timeout: 60000,
 				windowsHide: true,
 			});
-		const denied = JSON.parse(run("Read", { file_path: join(root, "workflow.json") }));
+		const denied = JSON.parse(run("Read", { file_path: join(fixtureDir(root), "workflow.json") }));
 		expect(denied.hookSpecificOutput.permissionDecision).toBe("deny");
-		expect(run("Read", { file_path: join(root, "specs", "bench-primary", "spec.md") })).toBe("");
+		expect(run("Read", { file_path: join(fixtureDir(root), "specs", "bench-primary", "spec.md") })).toBe("");
 	}, 120000);
 
 	it("recognizes the protected paths of a data dir and nothing else", () => {

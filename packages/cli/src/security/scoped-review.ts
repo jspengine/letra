@@ -517,14 +517,12 @@ export function securityWorkspaceFingerprint(root: string): string {
 
 /** Resolve the source tree for Security, never the externalized harness data directory. */
 export function resolveSecurityExecutionRoot(root: string): string {
-	const resolution = resolveWorkspaceRoot(root);
-	if (resolution.type === "linked" && resolution.locationPath !== resolution.workspaceDir) return resolve(resolution.locationPath);
 	try {
 		const workflowPath = join(getLetraDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8")) as { locations?: Array<{ path?: string }> };
 		if (workflow.locations?.length === 1 && workflow.locations[0]?.path) return resolve(workflow.locations[0].path);
 	} catch { /* a workspace without locations falls back to its resolved location */ }
-	return resolve(resolution.locationPath || root);
+	return resolve(root);
 }
 
 /** Validates that a persisted report still describes the current item scope. */

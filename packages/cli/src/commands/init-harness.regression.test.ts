@@ -9,6 +9,7 @@ import { closeSessionLogHandles } from "../session-log.js";
 import { clearWorkspaceCache } from "../workspace/resolver.js";
 import { backlogAdd } from "./flow-backlog.js";
 import { init } from "./init.js";
+import { getWorkspacePath } from "../workspace/index.js";
 
 // ITEM-16 (spec init-harness-regressao): a workspace created by `letra init
 // --workspace` resolves the template's harness. Reported as HARNESS_UNAVAILABLE
@@ -34,8 +35,9 @@ describe("AC1 — a new workspace resolves its harness", () => {
 		const project = mkdtempSync(join(tmpdir(), "letra-init-harness-"));
 		roots.push(project);
 		process.chdir(project);
-		await init(project, { workspace: `harness-${Date.now()}`, yes: true, noTui: true });
-		roots.push(readFileSync(join(project, ".letra-link"), "utf8").trim());
+		const name = `harness-${Date.now()}`;
+		await init(project, { workspace: name, yes: true, noTui: true });
+		roots.push(getWorkspacePath(name));
 
 		await backlogAdd(project, "Primeira tarefa");
 		const direction = resolveDirection(project, { itemId: "ITEM-1" });

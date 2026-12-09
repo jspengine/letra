@@ -6,10 +6,12 @@ import { loadWorkflow, saveWorkflow } from "../commands/flow-init.js";
 import { syncMirror, syncNow } from "../commands/sync.js";
 import { clearWorkspaceCache } from "../workspace/resolver.js";
 import { detectGeneratedArtifacts, regenerateLocationAdapters } from "./regenerate.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 function tempDir(prefix: string): string {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
+	useWorkspaceFixture(dir);
 	roots.push(dir);
 	return dir;
 }
@@ -75,23 +77,9 @@ describe("adapter regeneration (ITEM-19/27)", () => {
 		expect(regenerateLocationAdapters(location, { tools: ["claude-code"] }).files.every((file) => file.action === "unchanged")).toBe(true);
 	});
 
-	it("AC3: linking a project to a workspace regenerates its instruction files", () => {
-		const workspace = tempDir("letra-regen-workspace-");
-		writeFileSync(join(workspace, "workflow.json"), JSON.stringify({ version: "1.0", name: "Linked", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", stages: [{ id: "code", name: "Code", order: 0 }], items: [], tools: [] }));
-		const project = tempDir("letra-regen-project-");
-		writeFileSync(join(project, ".letra-link"), `${workspace}\n`);
-		writeFileSync(join(project, "AGENTS.md"), STALE_SESSION);
-
-		const result = syncMirror(project, { direction: "link-to-workspace" });
-
-		expect(result.ok).toBe(true);
-		expect(result.filesUpdated).toContain(join(project, "AGENTS.md"));
-		expectBootstrap(readFileSync(join(project, "AGENTS.md"), "utf8"));
-	});
-
 	it("AC2: letra sync regenerates the location without writing workflow state, and dry-run is faithful", async () => {
 		const root = tempDir("letra-regen-sync-");
-		const workflowPath = join(root, "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		writeFileSync(workflowPath, JSON.stringify({ version: "1.0", name: "Sync", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", stages: [{ id: "code", name: "Code", order: 0 }], items: [], tools: [] }));
 		mkdirSync(join(root, ".github"), { recursive: true });
 		writeFileSync(join(root, "AGENTS.md"), STALE_SESSION);
@@ -101,11 +89,13 @@ describe("adapter regeneration (ITEM-19/27)", () => {
 
 		const dryRun = await syncNow(root, { dryRun: true });
 		expect(dryRun.ok).toBe(true);
-		expect(dryRun.filesUpdated.sort()).toEqual([join(root, ".github", "copilot-instructions.md"), join(root, "AGENTS.md")].sort());
+		// The workspace directory gets its own orientation files too (ITEM-27); the location is what this checks.
+		const inRoot = (files: string[]) => files.filter((file) => file.startsWith(root)).sort();
+		expect(inRoot(dryRun.filesUpdated)).toEqual([join(root, ".github", "copilot-instructions.md"), join(root, "AGENTS.md")].sort());
 		expect(readFileSync(join(root, "AGENTS.md"), "utf8")).toBe(STALE_SESSION);
 
 		const synced = await syncNow(root);
-		expect(synced.filesUpdated.sort()).toEqual(dryRun.filesUpdated.sort());
+		expect(inRoot(synced.filesUpdated)).toEqual(inRoot(dryRun.filesUpdated));
 		expectBootstrap(readFileSync(join(root, "AGENTS.md"), "utf8"));
 		expectBootstrap(readFileSync(join(root, ".github", "copilot-instructions.md"), "utf8"));
 		expect(readFileSync(workflowPath, "utf8")).toBe(workflowBefore);
@@ -115,7 +105,7 @@ describe("adapter regeneration (ITEM-19/27)", () => {
 
 	it("ITEM-78 AC5: an old workflow with primaryItemId and a focus.md opens, the field is ignored, and sync removes focus.md", async () => {
 		const root = tempDir("letra-regen-focus-");
-		const workflowPath = join(root, "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		writeFileSync(
 			workflowPath,
 			JSON.stringify({
@@ -129,17 +119,17 @@ describe("adapter regeneration (ITEM-19/27)", () => {
 				primaryItemId: "ITEM-1",
 			}),
 		);
-		writeFileSync(join(root, "focus.md"), "# Focus: old-spec\n**Item**: ITEM-1\n");
+		writeFileSync(join(fixtureDir(root), "focus.md"), "# Focus: old-spec\n**Item**: ITEM-1\n");
 
 		const dryRun = await syncNow(root, { dryRun: true });
 		expect(dryRun.ok).toBe(true);
-		expect(dryRun.filesUpdated).toContain(join(root, "focus.md"));
-		expect(existsSync(join(root, "focus.md"))).toBe(true);
+		expect(dryRun.filesUpdated).toContain(join(fixtureDir(root), "focus.md"));
+		expect(existsSync(join(fixtureDir(root), "focus.md"))).toBe(true);
 
 		const synced = await syncNow(root);
 		expect(synced.ok).toBe(true);
-		expect(synced.filesUpdated).toContain(join(root, "focus.md"));
-		expect(existsSync(join(root, "focus.md"))).toBe(false);
+		expect(synced.filesUpdated).toContain(join(fixtureDir(root), "focus.md"));
+		expect(existsSync(join(fixtureDir(root), "focus.md"))).toBe(false);
 
 		const loaded = loadWorkflow(root);
 		expect(loaded?.items.map((item) => item.id)).toEqual(["ITEM-1"]);

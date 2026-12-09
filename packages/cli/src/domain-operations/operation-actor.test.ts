@@ -3,6 +3,7 @@
  * runtimeBindings the answer is the one it always was; with several candidate
  * roles the claim keeps `mcp:<client>` and the later operations accept it.
  */
+import { fixtureDir } from "../test/workspace-fixture.js";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -147,7 +148,7 @@ describe("resolveOperationActor over a real workspace", () => {
 		const root = createBenchFixture();
 		roots.push(root);
 		writeFileSync(
-			join(root, "agents.json"),
+			join(fixtureDir(root), "agents.json"),
 			JSON.stringify({
 				version: "1",
 				updatedAt: new Date().toISOString(),

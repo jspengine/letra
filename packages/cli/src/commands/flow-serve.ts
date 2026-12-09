@@ -166,12 +166,7 @@ export class FlowServer {
 		this.clientAssets = new ClientAssets(root);
 		this.port = port;
 		this.resolution = resolveWorkspaceRoot(root);
-		// Keep an invalid link anchored at the caller's existing location. This
-		// lets HTTP operation routes reach the shared fail-closed gateway instead
-		// of dereferencing a missing canonical target or falling back to .letra.
-		this.activeWorkspaceRoot = this.resolution.errorCode === "WORKSPACE_LINK_INVALID"
-					? this.resolution.locationPath
-					: this.resolution.workspaceRoot;
+		this.activeWorkspaceRoot = this.resolution.workspaceRoot;
 				// ITEM-62: resolved per request, so a workspace switch also switches identity.
 				this.humanSessions = new HumanSessionGateway(() => this.activeWorkspaceRoot);
 				this.loadWorkflow = (overrideRoot?: string) =>

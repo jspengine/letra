@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flowBoard, resolveBoardStages } from "./flow-board.js";
 import { type Workflow, saveWorkflow } from "./flow-init.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 function createTestWorkflow(extraItems = 0): Workflow {
 	const items = [
@@ -44,7 +45,7 @@ describe("flow-board", () => {
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-flow-board-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-		mkdirSync(join(tmpDir, ".letra"), { recursive: true });
+		useWorkspaceFixture(tmpDir);
 		vi.spyOn(console, "log").mockImplementation(() => {});
 	});
 

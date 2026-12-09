@@ -56,7 +56,6 @@ import { readSpecCatalog } from "../spec-catalog/service.js";
 import { getLetraDir, resolveWorkspaceRoot } from "./../workspace/resolver.js";
 import { signLocalOperation } from "../identity/signing.js";
 import { assertOperationLevel } from "../identity/guard.js";
-import { invalidWorkspaceDiagnostic } from "../workspace/integrity.js";
 import {
 	UNRESOLVED_WORKSPACE,
 	findAmbiguity,
@@ -137,8 +136,6 @@ function collectRoles(root: string): ResolvedFlowRole[] {
 }
 
 function healthPayload(root: string) {
-	const workspace = invalidWorkspaceDiagnostic(root);
-	if (workspace) return { reasonCode: workspace.code, workspace };
 	const record = loadHealthRecord(root);
 	return {
 		scannedAt: record.lastScanAt ?? null,
@@ -232,21 +229,14 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		resolved = true;
 		resolution = next;
 		workspaceDir = next.workspaceDir;
-		// An invalid link may point at a directory that no longer exists. Build the
-		// boundary from the caller's existing location in that case so MCP can
-		// return the structured diagnostic instead of throwing from realpathSync.
-		boundary = createWorkspaceBoundary(next.errorCode === "WORKSPACE_LINK_INVALID" ? next.locationPath : workspaceDir);
-		// Preserve the caller's project location while the link is invalid so the
-		// operation gateway can emit WORKSPACE_LINK_INVALID before touching any
-		// canonical or local projection. A valid link continues to use its
-		// canonical workspace root.
-		workspaceRoot = next.errorCode === "WORKSPACE_LINK_INVALID" ? next.locationPath : boundary.root;
+		boundary = createWorkspaceBoundary(workspaceDir);
+		workspaceRoot = boundary.root;
 		operationRoot = workspaceRoot;
 		workspaceInfo = workspaceContextOf(next);
 		auditedReads.clear();
 	};
 	const ambiguousAtStart = findAmbiguity(root);
-	if (ambiguousAtStart || (resolution.type === "local" && !existsSync(resolution.workspaceDir))) {
+	if (ambiguousAtStart || (resolution.type === "none")) {
 		resolved = false;
 		boundary = createWorkspaceBoundary(root);
 		workspaceRoot = boundary.root;
@@ -349,7 +339,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 	// alone ignores the active Run, so the resource and `get_context` carried a
 	// revision no operation would compare.
 	const auditRead = (resource: string, direction = resolveDirection(workspaceRoot)) => {
-		if (invalidWorkspaceDiagnostic(workspaceRoot)) return direction;
 		const key = `${resource}:${direction.revision}`;
 		if (auditedReads.has(key)) return direction;
 		const client = auditActor();
@@ -377,10 +366,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 			];
 		}
 		return direction;
-	};
-	const blockedRead = () => {
-		const workspace = invalidWorkspaceDiagnostic(workspaceRoot);
-		return workspace ? { reasonCode: workspace.code, workspace } : null;
 	};
 
 	server.registerTool(
@@ -431,8 +416,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 			annotations: readOnlyAnnotations,
 		},
 		async (args: { runId?: string; executorId?: string; itemId?: string; since?: string }) => {
-				const blocked = blockedRead();
-				if (blocked) return reply(blocked);
 				// ITEM-47: `since` is checked here, not by the schema, so the refusal is a
 				// plain answer and the schema adds only a few tokens to tools/list.
 				if (args.since !== undefined && !isRevision(args.since)) {
@@ -462,8 +445,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 			annotations: readOnlyAnnotations,
 		},
 		async (args: { runId?: string; executorId?: string; itemId?: string }) => {
-			const blocked = blockedRead();
-			if (blocked) return reply(blocked);
 			try {
 				const direction = resolveDirection(workspaceRoot, args);
 				auditRead("active-spec", direction);
@@ -481,8 +462,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 			annotations: readOnlyAnnotations,
 		},
 		async () => {
-			const blocked = blockedRead();
-			if (blocked) return reply(blocked);
 			auditRead("health");
 			return reply(healthPayload(workspaceRoot));
 		},
@@ -555,8 +534,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 			),
 	);
 	server.registerTool("get_context", { description: "Retorna contexto operacional canônico completo.", annotations: readOnlyAnnotations }, async () => {
-		const blocked = blockedRead();
-		if (blocked) return reply(blocked);
 		const direction = auditRead("context");
 		return reply({
 			direction,
@@ -566,19 +543,13 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		});
 	});
 	server.registerTool("get_activity", { description: "Retorna atividade operacional vigente.", inputSchema: { itemId: z.string().optional() }, annotations: readOnlyAnnotations }, async ({ itemId }) => {
-		const blocked = blockedRead();
-		if (blocked) return reply(blocked);
 		return reply(activityOperation(workspaceRoot, itemId));
 	});
 	server.registerTool("get_spec_catalog", { description: "Retorna a matriz canônica de specs, disposições e referências.", annotations: readOnlyAnnotations }, async () => {
-		const blocked = blockedRead();
-		if (blocked) return reply(blocked);
 		auditRead("spec-catalog");
 		return reply(readSpecCatalog(workspaceRoot));
 	});
 	server.registerTool("load_reference", { description: "Carrega uma referência da direção e verifica seu hash SHA-256 atual.", inputSchema: { id: z.string(), runId: z.string().optional(), executorId: z.string().optional(), itemId: z.string().optional(), expectedSha256: z.string().regex(/^[a-f0-9]{64}$/).optional() }, annotations: readOnlyAnnotations }, async ({ id, runId, executorId, itemId, expectedSha256 }) => {
-		const blocked = blockedRead();
-		if (blocked) return reply(blocked);
 		let direction: ReturnType<typeof resolveDirection>;
 		try { direction = resolveDirection(workspaceRoot, { runId, executorId, itemId }); }
 		catch (error) { const message = error instanceof Error ? error.message : String(error); return reply({ reasonCode: message.split(":")[0], message }); }
@@ -633,8 +604,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		"letra://direction",
 		{ title: "Direção vigente do harness", mimeType: "application/json" },
 		async () => {
-			const blocked = blockedRead();
-			if (blocked) return resourceText("letra://direction", JSON.stringify(blocked, null, 2), "application/json");
 			return resourceText("letra://direction", JSON.stringify(leanDirection(auditRead("direction"), workspaceRoot), null, 2), "application/json");
 		},
 	);
@@ -643,8 +612,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		"letra://spec/active",
 		{ title: "Spec ativa", mimeType: "text/markdown" },
 		async () => {
-			const blocked = blockedRead();
-			if (blocked) return resourceText("letra://spec/active", JSON.stringify(blocked, null, 2), "application/json");
 			auditRead("active-spec");
 			return resourceText("letra://spec/active", safeActiveSpec(workspaceRoot, boundary).content ?? "", "text/markdown");
 		},
@@ -654,8 +621,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		"letra://spec-catalog",
 		{ title: "Catálogo canônico de specs", mimeType: "application/json" },
 		async () => {
-			const blocked = blockedRead();
-			if (blocked) return resourceText("letra://spec-catalog", JSON.stringify(blocked, null, 2), "application/json");
 			auditRead("spec-catalog");
 			return resourceText("letra://spec-catalog", JSON.stringify(readSpecCatalog(workspaceRoot), null, 2), "application/json");
 		},
@@ -665,8 +630,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		"letra://constitution",
 		{ title: "Constituição do workspace", mimeType: "text/markdown" },
 		async () => {
-			const blocked = blockedRead();
-			if (blocked) return resourceText("letra://constitution", JSON.stringify(blocked, null, 2), "application/json");
 			auditRead("constitution");
 			const path = boundary.assertPath(join(getLetraDir(workspaceRoot), "constitution.md"));
 			const content = existsSync(path) ? readFileSync(path, "utf-8") : "";
@@ -689,15 +652,12 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		"letra://health",
 		{ title: "Saúde operacional", mimeType: "application/json" },
 		async () => {
-			const blocked = blockedRead();
-			if (blocked) return resourceText("letra://health", JSON.stringify(blocked, null, 2));
 			auditRead("health");
 			return resourceText("letra://health", JSON.stringify(healthPayload(workspaceRoot), null, 2));
 		},
 	);
 
 	const auditHarnessRead = (resource: string) => {
-		if (blockedRead()) return false;
 		const direction = resolveDirection(workspaceRoot);
 		const key = `harness:${resource}:${direction.revision}`;
 		if (auditedReads.has(key)) return;
@@ -721,8 +681,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		"letra://harness/templates",
 		{ title: "Templates disponíveis no harness", mimeType: "application/json" },
 		async () => {
-			const blocked = blockedRead();
-			if (blocked) return resourceText("letra://harness/templates", JSON.stringify(blocked, null, 2));
 			auditHarnessRead("templates");
 			const workflow = loadWorkflow(workspaceRoot);
 			const harness = loadHarnessForWorkflow(workspaceRoot, workflow);
@@ -734,8 +692,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		"harness-template",
 		new ResourceTemplate("letra://harness/templates/{flowId}", { list: undefined }),
 		async (uri, variables) => {
-			const blocked = blockedRead();
-			if (blocked) return resourceText(uri.href, JSON.stringify(blocked, null, 2));
 			const flowId = variables.flowId as string;
 			auditHarnessRead(`templates/${flowId}`);
 			const workflow = loadWorkflow(workspaceRoot);
@@ -795,8 +751,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		"letra://harness/gates",
 		{ title: "Gates do harness", mimeType: "application/json" },
 		async () => {
-			const blocked = blockedRead();
-			if (blocked) return resourceText("letra://harness/gates", JSON.stringify(blocked, null, 2));
 			auditHarnessRead("gates");
 			return resourceText(
 				"letra://harness/gates",
@@ -809,8 +763,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		"letra://harness/roles",
 		{ title: "Roles do harness", mimeType: "application/json" },
 		async () => {
-			const blocked = blockedRead();
-			if (blocked) return resourceText("letra://harness/roles", JSON.stringify(blocked, null, 2));
 			auditHarnessRead("roles");
 			return resourceText(
 				"letra://harness/roles",
@@ -826,8 +778,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 			annotations: readOnlyAnnotations,
 		},
 		async () => {
-			const blocked = blockedRead();
-			if (blocked) return reply(blocked);
 			auditHarnessRead("gates");
 			return reply(collectGates(workspaceRoot));
 		},
@@ -839,8 +789,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 				annotations: readOnlyAnnotations,
 			},
 			async () => {
-				const blocked = blockedRead();
-				if (blocked) return reply(blocked);
 				auditHarnessRead("roles");
 				return reply(collectRoles(workspaceRoot));
 			},

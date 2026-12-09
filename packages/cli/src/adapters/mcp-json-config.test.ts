@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { mergeMcpJsonConfig } from "./mcp-json-config.js";
 import { renderAdapterFiles } from "./generate.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -61,7 +62,7 @@ describe("renderAdapterFiles MCP configs", () => {
 	function workspace(): string {
 		const root = mkdtempSync(join(tmpdir(), "letra-mcp-json-"));
 		roots.push(root);
-		mkdirSync(join(root, ".letra"), { recursive: true });
+		useWorkspaceFixture(root);
 		return root;
 	}
 

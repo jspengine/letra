@@ -9,6 +9,7 @@ import {
 	validateWorkflowContent,
 	type WorkflowDefinitionContent,
 } from "../workflow-versions/service.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 // ITEM-71 AC1: the published definition accepts `wip` and `pull` per stage, rejects
 // invalid values with their own reasonCode, and a definition without them stays valid.
@@ -69,8 +70,8 @@ describe("ITEM-71 AC1 — wip and pull in the definition", () => {
 	it("the resolver reads what a published version declares, and nothing when it declares nothing", () => {
 		const root = mkdtempSync(join(tmpdir(), "letra-wip-pull-"));
 		roots.push(root);
-		mkdirSync(join(root, ".letra", "identity"), { recursive: true });
-		writeFileSync(join(root, ".letra", "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "h", createdAt: "2026-07-04T00:00:00.000Z" }));
+		mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
+		writeFileSync(join(fixtureDir(root), "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "h", createdAt: "2026-07-04T00:00:00.000Z" }));
 		const created = createWorkflowDefinition(root, {
 			name: "Pull",
 			actor: "human:owner",

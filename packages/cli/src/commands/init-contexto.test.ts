@@ -84,14 +84,10 @@ describe("governance skeleton (ITEM-101)", () => {
 		}
 	}
 
-	it("AC1/AC2: external, local and board workspace start as empty skeletons without Letra text", async () => {
+	it("AC1/AC2: external and board workspace start as empty skeletons without Letra text", async () => {
 		const { init } = await loadInit();
 		await init(project("ext"), { yes: true, tool: "cursor" });
 		expectSkeleton(workspaceDirOf("ext"));
-
-		const local = project("loc");
-		await init(local, { yes: true, local: true, tool: "cursor" });
-		expectSkeleton(join(local, ".letra"));
 
 		const { initWorkspace } = await import("../workspace/index.js");
 		expectSkeleton(initWorkspace("board").workspaceDir);
@@ -105,16 +101,9 @@ describe("governance skeleton (ITEM-101)", () => {
 		expect(hasSubstantiveContent(join(workspaceDirOf("node"), "context.md"))).toBe(false);
 	});
 
-	it("AC4: the three paths produce identical governance files for the same project", async () => {
+	it("AC4: the init and the board produce identical governance files for the same project", async () => {
 		const { init } = await loadInit();
 		await init(project("same-ext", true), { yes: true, tool: "cursor" });
-		const local = project("same-loc", true);
-		await init(local, { yes: true, local: true, tool: "cursor" });
-		for (const file of GOVERNANCE_FILES) {
-			expect(readFileSync(join(local, ".letra", file), "utf8")).toBe(
-				readFileSync(join(workspaceDirOf("same-ext"), file), "utf8"),
-			);
-		}
 		const { initWorkspace } = await import("../workspace/index.js");
 		const board = initWorkspace("same-board").workspaceDir;
 		for (const file of GOVERNANCE_FILES) {
@@ -157,16 +146,6 @@ describe("governance skeleton (ITEM-101)", () => {
 			"adapters",
 		]) {
 			expect(existsSync(join(dir, path)), path).toBe(false);
-		}
-		const local = project("none-local");
-		await init(local, { yes: true, local: true, tool: "cursor" });
-		for (const path of [
-			"lessons-learned.md",
-			"specs/_template.md",
-			"specs/_template",
-			"adapters",
-		]) {
-			expect(existsSync(join(local, ".letra", path)), path).toBe(false);
 		}
 	});
 

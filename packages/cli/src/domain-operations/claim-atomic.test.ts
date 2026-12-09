@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { workspaceBusyRefusal } from "../workspace-busy.js";
 import { getLetraDir } from "../workspace/resolver.js";
 import { claimOperation, directionForOperation } from "./service.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 // ITEM-58 (spec claim-atomico): a claim never leaves the item half written.
 
@@ -19,9 +20,9 @@ afterEach(() => {
 function workspace(): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-claim-atomic-"));
 	roots.push(root);
-	mkdirSync(join(root, ".letra", "identity"), { recursive: true });
-	writeFileSync(join(root, ".letra", "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "host", createdAt: new Date().toISOString() }));
-	writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify({
+	mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
+	writeFileSync(join(fixtureDir(root), "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "host", createdAt: new Date().toISOString() }));
+	writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify({
 		version: "1.0", name: "Atomic", createdAt: "2026-11-25T00:00:00.000Z", updatedAt: "2026-11-25T00:00:00.000Z",
 		stages: [{ id: "design", name: "Design", order: 0, zone: "doing" }],
 		items: [{ id: "ITEM-1", description: "Atomic claim", stage: "design", createdAt: "2026-11-25T00:00:00.000Z" }],
@@ -62,7 +63,7 @@ describe("AC1/AC3/AC4 — a busy lock refuses cleanly and changes nothing", () =
 		const refusal = await claim(root, rev);
 		expect(refusal).toMatchObject({ outcome: "rejected", reasonCode: "WORKSPACE_BUSY", humanRequired: false });
 		expect(refusal.nextCommand).toMatch(/^letra operation claim ITEM-1 /);
-		const item = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0];
+		const item = JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).items[0];
 		expect(item.claimedBy).toBeUndefined();
 		// The refusal could not be audited while the lock was held, and still came back.
 		expect(refusal.auditId).toBe("audit-unavailable:workspace-busy");

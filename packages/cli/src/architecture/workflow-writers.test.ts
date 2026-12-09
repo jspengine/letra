@@ -17,7 +17,6 @@ const ALLOWED_WRITERS: Record<string, string> = {
 		"the orchestrator's gateway onto the domain operations",
 	"commands/flow-init.ts":
 		"defines writeWorkflow/saveWorkflow and updateWorkflowConfig, and bootstraps a new workflow",
-	"commands/init.ts": "bootstraps a new workspace",
 	"diagnostics/engine.ts": "health auto-fix (stage drift), with a snapshot before the write",
 	"commands/flow-serve.ts":
 		"webhook delivery status, through updateWorkflowConfig matched by webhook id (ITEM-79); touches no item",

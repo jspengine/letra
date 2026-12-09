@@ -6,6 +6,7 @@ import { Command } from "commander";
 import backupsCommand from "./commands/backups.js";
 import { saveWorkflow, type Workflow } from "./commands/flow-init.js";
 import { DEFAULT_BACKUP_RETENTION, pruneWorkflowBackups } from "./workflow-backups.js";
+import { fixtureDir } from "./test/workspace-fixture.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -15,7 +16,7 @@ afterEach(() => {
 function workspace(): { root: string; dataDir: string; backups: string } {
 	const root = mkdtempSync(join(tmpdir(), "letra-backups-"));
 	roots.push(root);
-	const dataDir = join(root, ".letra");
+	const dataDir = fixtureDir(root);
 	mkdirSync(dataDir, { recursive: true });
 	return { root, dataDir, backups: join(dataDir, "backups") };
 }
@@ -72,14 +73,14 @@ describe("AC8: backups retention", () => {
 		const ws = workspace();
 		const legacy = legacyBackups(ws.backups, 30);
 		const kept = legacy[0] as string;
-		writeFileSync(join(ws.root, ".letra", "session-log.json"), JSON.stringify({ entries: [{ note: `restore from ${kept}` }] }));
+		writeFileSync(join(fixtureDir(ws.root), "session-log.json"), JSON.stringify({ entries: [{ note: `restore from ${kept}` }] }));
 		for (let index = 0; index < 25; index++) saveWorkflow(ws.root, workflow(index));
 		expect(readdirSync(ws.backups)).toContain(kept);
 	});
 
 	it("ITEM-97 AC6: stray copies of workspace.json and empty folders are removed, filled folders stay", () => {
 		const ws = workspace();
-		const dir = join(ws.root, ".letra");
+		const dir = fixtureDir(ws.root);
 		writeFileSync(join(dir, "workspace - Copia.json"), "{}");
 		writeFileSync(join(dir, "workspace - Copy (2).json"), "{}");
 		mkdirSync(join(dir, "brand"), { recursive: true });

@@ -403,7 +403,7 @@ describe("item routes", () => {
 		});
 		const res = response();
 		const context = createRequestContext(
-			request("POST", '{"decision":"approve"}'),
+			request("POST", '{"decision":"approve","expectedRevision":"revision-1"}'),
 			res,
 			new URL("http://localhost/api/items/ITEM-2/gate-decisions"),
 			{
@@ -426,7 +426,7 @@ describe("item routes", () => {
 		configureHumanGate(deps);
 		const res = response();
 		const context = createRequestContext(
-			request("POST", '{"decision":"reject"}'),
+			request("POST", '{"decision":"reject","expectedRevision":"revision-1"}'),
 			res,
 			new URL("http://localhost/api/items/ITEM-1/gate-decisions"),
 			{
@@ -464,7 +464,7 @@ describe("item routes", () => {
 		decideGateOperation.mockResolvedValue({ outcome: "rejected", reasonCode: "INVALID_GATE_DECISION", reason: "does not define decision targets", auditId: "log-rejected", nextDirection: {} });
 		const res = response();
 		const context = createRequestContext(
-			request("POST", '{"decision":"approve"}'),
+			request("POST", '{"decision":"approve","expectedRevision":"revision-1"}'),
 			res,
 			new URL("http://localhost/api/items/ITEM-1/gate-decisions"),
 			{
@@ -524,7 +524,7 @@ describe("item routes", () => {
 			return { outcome: "accepted", reasonCode: "GATE_DECISION_RECORDED", auditId: "log-gate", nextDirection: { item: value.items[0] } };
 		});
 		const res = response();
-		const context = createRequestContext(request("POST", '{"decision":"approve"}'), res, new URL("http://localhost/api/items/ITEM-1/gate-decisions"), { workspaceRoot: "C:\\workspace", workspaceDir: "C:\\workspace\\.letra", workflow: value });
+		const context = createRequestContext(request("POST", '{"decision":"approve","expectedRevision":"revision-1"}'), res, new URL("http://localhost/api/items/ITEM-1/gate-decisions"), { workspaceRoot: "C:\\workspace", workspaceDir: "C:\\workspace\\.letra", workflow: value });
 		await createItemRoutes(deps)(context);
 		expect(value.items[0].stage).toBe("done");
 		expect(value.items[0].handoff).toBeUndefined();

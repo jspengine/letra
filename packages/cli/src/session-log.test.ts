@@ -13,6 +13,7 @@ import {
 	saveSessionLog,
 } from "./session-log.js";
 import type { SessionLog } from "./session-log.js";
+import { fixtureDir, useWorkspaceFixture } from "./test/workspace-fixture.js";
 
 describe("session-log", () => {
 	let tmpDir: string;
@@ -24,6 +25,7 @@ describe("session-log", () => {
 	// a different test fail in CI each time.
 	beforeEach(() => {
 		tmpDir = mkdtempSync(join(tmpdir(), "letra-log-test-"));
+		useWorkspaceFixture(tmpDir);
 	});
 
 	afterEach(() => {
@@ -41,7 +43,7 @@ describe("session-log", () => {
 		});
 
 		it("should handle corrupt JSON gracefully", () => {
-			const dir = join(tmpDir, ".letra");
+			const dir = fixtureDir(tmpDir);
 			mkdirSync(dir, { recursive: true });
 			const { writeFileSync } = require("node:fs");
 			writeFileSync(join(dir, "session-log.json"), "{invalid");
@@ -71,8 +73,7 @@ describe("session-log", () => {
 			logEntry(tmpDir, "manual", "JSONL test");
 			const now = new Date();
 			const file = join(
-				tmpDir,
-				".letra",
+				fixtureDir(tmpDir),
 				"session-log",
 				String(now.getUTCFullYear()),
 				String(now.getUTCMonth() + 1).padStart(2, "0"),
@@ -143,7 +144,7 @@ describe("session-log", () => {
 
 	describe("saveSessionLog", () => {
 		it("retries a transient Windows replacement error and preserves valid JSON", () => {
-			const letraDir = join(tmpDir, ".letra");
+			const letraDir = fixtureDir(tmpDir);
 			const file = join(letraDir, "session-log.json");
 			mkdirSync(letraDir, { recursive: true });
 			writeFileSync(file, JSON.stringify({ schemaVersion: 1, entries: [] }));
@@ -182,7 +183,7 @@ describe("session-log", () => {
 		});
 
 		it("keeps the previous valid file when replacement persistently fails", () => {
-			const letraDir = join(tmpDir, ".letra");
+			const letraDir = fixtureDir(tmpDir);
 			const file = join(letraDir, "session-log.json");
 			const previous = { schemaVersion: 1, entries: [] };
 			mkdirSync(letraDir, { recursive: true });
@@ -358,7 +359,7 @@ describe("session-log", () => {
 		});
 
 		it("prunes JSONL files older than the retention window", () => {
-			const oldDir = join(tmpDir, ".letra", "session-log", "2026", "07");
+			const oldDir = join(fixtureDir(tmpDir), "session-log", "2026", "07");
 			mkdirSync(oldDir, { recursive: true });
 			const oldFile = join(oldDir, "01.jsonl");
 			const recentFile = join(oldDir, "25.jsonl");

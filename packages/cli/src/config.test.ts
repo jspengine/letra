@@ -2,13 +2,15 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { fixtureDir, useWorkspaceFixture } from "./test/workspace-fixture.js";
 
 describe("config", () => {
 	let tmpDir: string;
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-config-test-${Date.now()}`);
-		mkdirSync(join(tmpDir, ".letra"), { recursive: true });
+		useWorkspaceFixture(tmpDir);
+		useWorkspaceFixture(tmpDir);
 	});
 
 	afterEach(() => {
@@ -30,7 +32,7 @@ describe("config", () => {
 
 	it("should merge user config with defaults", async () => {
 		writeFileSync(
-			join(tmpDir, ".letra", "config.json"),
+			join(fixtureDir(tmpDir), "config.json"),
 			JSON.stringify({
 				heuristics: {
 					"conteudo-minimo": { severity: "error", minChars: 100 },
@@ -49,7 +51,7 @@ describe("config", () => {
 	});
 
 	it("should handle malformed config gracefully", async () => {
-		writeFileSync(join(tmpDir, ".letra", "config.json"), "invalid json");
+		writeFileSync(join(fixtureDir(tmpDir), "config.json"), "invalid json");
 
 		const { loadConfig } = await import("./config.js");
 		const config = loadConfig(tmpDir);
@@ -60,7 +62,7 @@ describe("config", () => {
 
 	it("should add custom heuristics from user config", async () => {
 		writeFileSync(
-			join(tmpDir, ".letra", "config.json"),
+			join(fixtureDir(tmpDir), "config.json"),
 			JSON.stringify({
 				heuristics: {
 					"custom-regra": { severity: "error" },

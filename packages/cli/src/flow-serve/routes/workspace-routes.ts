@@ -17,7 +17,6 @@ import type {
 	writeWorkspaceTargetAdapters,
 } from "../workspace.js";
 import { workflowLocations } from "../workspace.js";
-import { migrateWorkspace, type MigrateResult } from "../../commands/migrate.js";
 import { getLetraDir, resolveWorkspaceRoot } from "../../workspace/resolver.js";
 import { HttpBodyError, readJson, sendError, sendJson } from "../http.js";
 import type { RouteHandler } from "../router.js";
@@ -368,29 +367,6 @@ export function createWorkspaceRoutes(dependencies: WorkspaceRouteDependencies):
 				sendJson(res, 200, { path: dirPath, dirs });
 			} catch {
 				sendJson(res, 200, { path: dirPath, dirs: [], error: "Could not read directory" });
-			}
-			return true;
-		}
-		if (path === "/api/workflow/migrate-harness" && method === "POST") {
-			try {
-				const data = await readJson<{
-					workspaceRoot?: string;
-					dataDir?: string;
-					clean?: boolean;
-					dryRun?: boolean;
-				}>(req);
-				const root = resolveUserPath(
-					String(
-						data.dataDir || data.workspaceRoot || dependencies.activeWorkspaceRoot(),
-					),
-				);
-				const result: MigrateResult = await migrateWorkspace(root, {
-					clean: !!data.clean,
-					dryRun: !!data.dryRun,
-				});
-				sendJson(res, result.ok ? 200 : 409, result);
-			} catch (error) {
-				sendBodyError(error, res);
 			}
 			return true;
 		}

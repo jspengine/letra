@@ -19,6 +19,7 @@ import { createLetraMcpServer } from "../mcp/server.js";
 import { jsonlPathForDate, logEntry, queryLog } from "../session-log.js";
 import { resolveFallbackDirection } from "./fallback.js";
 import { buildResume, renderResume, RESUME_MAX_CHARS } from "./resume.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -47,7 +48,7 @@ async function claim(root: string, itemId: string, executorId = "bench"): Promis
 
 type RawWorkflow = { items: Array<Record<string, unknown>> };
 function editWorkflow(root: string, edit: (workflow: RawWorkflow) => void): void {
-	const path = join(root, "workflow.json");
+	const path = join(fixtureDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(path, "utf8")) as RawWorkflow;
 	edit(workflow);
 	writeFileSync(path, JSON.stringify(workflow, null, 2));
@@ -82,7 +83,7 @@ describe("AC1 - resume with one item in progress", () => {
 		const text = renderResume(resume);
 
 		expect(text.length).toBeLessThanOrEqual(RESUME_MAX_CHARS);
-		expect(text).toContain(root.replace(/\\/g, "/"));
+		expect(text).toContain(fixtureDir(root).replace(/\\/g, "/"));
 		expect(text).toContain(FIXTURE_ITEM_ID);
 		expect(text).toContain("code");
 		expect(text).toContain("implementer");
@@ -241,7 +242,7 @@ describe("AC6 - read only", () => {
 			Object.fromEntries(
 				Object.entries(files).filter(([path]) => !path.startsWith("session-log/")),
 			);
-		const before = strip(tree(root));
+		const before = strip(tree(fixtureDir(root)));
 		const names = Object.keys(before);
 		expect(names).toContain("workflow.json");
 		expect(names).toContain("runtime/runs.json");
@@ -252,7 +253,7 @@ describe("AC6 - read only", () => {
 		await resumeCommand().parseAsync([], { from: "user" });
 		await resumeCommand().parseAsync(["--json"], { from: "user" });
 
-		expect(strip(tree(root))).toEqual(before);
+		expect(strip(tree(fixtureDir(root)))).toEqual(before);
 	});
 });
 

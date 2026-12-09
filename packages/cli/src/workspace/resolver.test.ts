@@ -1,21 +1,29 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, afterEach } from "vitest";
-import {
-	clearWorkspaceCache,
-	resolveDataDir,
-	getLetraDir,
-	resolveWorkspaceRoot,
-	isLinkedMode,
-	LINK_FILE,
-	LETRA_FOLDER,
-} from "./resolver.js";
-import { loadWorkflow } from "../commands/flow-init.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { addFolder } from "./folders.js";
+import { initWorkspace } from "./index.js";
+import { clearWorkspaceCache, resolveDataDir, resolveWorkspaceRoot } from "./resolver.js";
 
-function makeTmp(prefix: string): string {
-	const dir = join(tmpdir(), `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-	mkdirSync(dir, { recursive: true });
+// ITEM-138 AC1: the implicit rules (workflow.json in the folder, .letra-link, manifest,
+// local .letra/, <cwd>/.letra fallback) no longer resolve a workspace. Only --workspace,
+// LETRA_WORKSPACE, the session choice and a folder registered in workspace.json do.
+// The names are spelled out here on purpose: the production constants are going away.
+const OLD_LINK_FILE = ".letra-link";
+const OLD_LOCAL_FOLDER = ".letra";
+
+const sandboxes: string[] = [];
+const saved = {
+	home: process.env.HOME,
+	profile: process.env.USERPROFILE,
+	workspace: process.env.LETRA_WORKSPACE,
+	argv: process.argv,
+};
+
+function sandbox(): string {
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), "letra-130-3-")));
+	sandboxes.push(dir);
 	return dir;
 }
 
@@ -32,227 +40,177 @@ function workflow(name: string) {
 	};
 }
 
-const dirs: string[] = [];
+function tree(dir: string): string[] {
+	return readdirSync(dir, { recursive: true }).map(String).sort();
+}
+
+let home: string;
+beforeEach(() => {
+	home = sandbox();
+	process.env.HOME = home;
+	process.env.USERPROFILE = home;
+	delete process.env.LETRA_WORKSPACE;
+	process.argv = saved.argv.filter((arg, i, all) => arg !== "--workspace" && all[i - 1] !== "--workspace");
+	clearWorkspaceCache();
+});
 afterEach(() => {
-	for (const d of dirs) rmSync(d, { recursive: true, force: true });
-	dirs.length = 0;
+	process.env.HOME = saved.home;
+	process.env.USERPROFILE = saved.profile;
+	if (saved.workspace === undefined) delete process.env.LETRA_WORKSPACE;
+	else process.env.LETRA_WORKSPACE = saved.workspace;
+	process.argv = saved.argv;
+	for (const dir of sandboxes.splice(0)) rmSync(dir, { recursive: true, force: true });
 	clearWorkspaceCache();
 });
 
-describe("workspace resolution (externalized direct layout, ITEM-79)", () => {
-	it("resolveDataDir follows a single-level link to the direct data directory", () => {
-		const dataDir = makeTmp("letra-direct");
-		dirs.push(dataDir);
-		writeFileSync(join(dataDir, "workflow.json"), JSON.stringify(workflow("direct")));
+/** One folder per old rule, each holding the marker that used to resolve a workspace. */
+const OLD_RULES: Array<{ rule: string; plant: (folder: string) => void }> = [
+	{
+		rule: "workflow.json in the folder (direct)",
+		plant: (folder) => writeFileSync(join(folder, "workflow.json"), JSON.stringify(workflow("direct"))),
+	},
+	{
+		rule: ".letra-link to a data directory (linked)",
+		plant: (folder) => {
+			const data = sandbox();
+			writeFileSync(join(data, "workflow.json"), JSON.stringify(workflow("linked")));
+			writeFileSync(join(folder, OLD_LINK_FILE), `${data}\n`);
+		},
+	},
+	{
+		rule: ".letra-link to a legacy .letra/ data directory (linked)",
+		plant: (folder) => {
+			const data = sandbox();
+			mkdirSync(join(data, OLD_LOCAL_FOLDER), { recursive: true });
+			writeFileSync(join(data, OLD_LOCAL_FOLDER, "workflow.json"), JSON.stringify(workflow("nested")));
+			writeFileSync(join(folder, OLD_LINK_FILE), `${data}\n`);
+		},
+	},
+	{
+		rule: "broken .letra-link (linked, invalid)",
+		plant: (folder) => writeFileSync(join(folder, OLD_LINK_FILE), `${join(folder, "missing")}\n`),
+	},
+	{
+		rule: "letra.manifest.json (manifest)",
+		plant: (folder) => writeFileSync(join(folder, "letra.manifest.json"), JSON.stringify({ version: 1 })),
+	},
+	{
+		rule: ".letra/manifest.json (manifest)",
+		plant: (folder) => {
+			mkdirSync(join(folder, OLD_LOCAL_FOLDER), { recursive: true });
+			writeFileSync(join(folder, OLD_LOCAL_FOLDER, "manifest.json"), JSON.stringify({ version: 1 }));
+		},
+	},
+	{
+		rule: "local .letra/ with state (local)",
+		plant: (folder) => {
+			mkdirSync(join(folder, OLD_LOCAL_FOLDER), { recursive: true });
+			writeFileSync(join(folder, OLD_LOCAL_FOLDER, "workflow.json"), JSON.stringify(workflow("local")));
+		},
+	},
+	{
+		rule: "nothing at all (the <cwd>/.letra fallback)",
+		plant: () => {},
+	},
+];
 
-		const workspaceRoot = makeTmp("letra-root");
-		dirs.push(workspaceRoot);
-		writeFileSync(join(workspaceRoot, LINK_FILE), `${dataDir}\n`);
+describe("130.3 AC1 — regras antigas não resolvem", () => {
+	for (const { rule, plant } of OLD_RULES) {
+		describe(rule, () => {
+			it("does not resolve a workspace from the folder itself", () => {
+				const folder = sandbox();
+				plant(folder);
 
-		expect(resolveDataDir(workspaceRoot)).toBe(dataDir);
-		expect(getLetraDir(workspaceRoot)).toBe(dataDir);
-	});
+				const resolved = resolveWorkspaceRoot(folder);
 
-	it("resolveWorkspaceRoot treats direct externalized data as linked layout", () => {
-		const dataDir = makeTmp("letra-direct2");
-		dirs.push(dataDir);
-		writeFileSync(join(dataDir, "workflow.json"), JSON.stringify(workflow("direct2")));
+				expect(resolved.type).toBe("none");
+				expect(resolveDataDir(folder)).toBeNull();
+			});
 
-		const workspaceRoot = makeTmp("letra-root2");
-		dirs.push(workspaceRoot);
-		writeFileSync(join(workspaceRoot, LINK_FILE), `${dataDir}\n`);
+			it("does not resolve a workspace from a subfolder either (no walking up)", () => {
+				const folder = sandbox();
+				plant(folder);
+				const sub = join(folder, "a", "b");
+				mkdirSync(sub, { recursive: true });
 
-		const res = resolveWorkspaceRoot(workspaceRoot);
-		expect(isLinkedMode(res)).toBe(true);
-		expect(res.workspaceDir).toBe(dataDir);
-		expect(res.dataDir).toBe(dataDir);
-		expect(res.locationPath).toBe(workspaceRoot);
-		expect(res.workspaceRoot).toBe(dataDir);
-	});
+				expect(resolveWorkspaceRoot(sub).type).toBe("none");
+			});
 
-	it("loadWorkflow reads the externalized workflow.json directly from dataDir", () => {
-		const dataDir = makeTmp("letra-load");
-		dirs.push(dataDir);
-		writeFileSync(join(dataDir, "workflow.json"), JSON.stringify(workflow("external")));
+			it("writes nothing while failing to resolve", () => {
+				const folder = sandbox();
+				plant(folder);
+				const before = tree(folder);
+				const homeBefore = tree(home);
 
-		const workspaceRoot = makeTmp("letra-root-load");
-		dirs.push(workspaceRoot);
-		writeFileSync(join(workspaceRoot, LINK_FILE), `${dataDir}\n`);
+				resolveWorkspaceRoot(folder);
 
-		const wf = loadWorkflow(workspaceRoot);
-		expect(wf?.name).toBe("external");
-		expect(wf?.version).toBe("1.0");
-	});
+				expect(tree(folder)).toEqual(before);
+				expect(tree(home)).toEqual(homeBefore);
+			});
+		});
+	}
 
-	it("resolveWorkspaceRoot accepts an external data directory opened directly", () => {
-		const dataDir = makeTmp("letra-direct-open");
-		dirs.push(dataDir);
-		writeFileSync(join(dataDir, "workflow.json"), JSON.stringify(workflow("direct-open")));
+	it("ignores a stray .letra-link in the home directory", () => {
+		const data = sandbox();
+		writeFileSync(join(data, "workflow.json"), JSON.stringify(workflow("home")));
+		writeFileSync(join(home, OLD_LINK_FILE), `${data}\n`);
+		const project = join(home, "projects", "app");
+		mkdirSync(project, { recursive: true });
 
-		const res = resolveWorkspaceRoot(dataDir);
-
-		expect(res.type).toBe("direct");
-		expect(res.workspaceDir).toBe(dataDir);
-		expect(res.dataDir).toBe(dataDir);
-		expect(res.locationPath).toBe(dataDir);
-	});
-
-	it("getLetraDir walks up from spec subdirectories inside an external data directory", () => {
-		const dataDir = makeTmp("letra-direct-nested-read");
-		dirs.push(dataDir);
-		const specDir = join(dataDir, "specs", "auth");
-		mkdirSync(specDir, { recursive: true });
-		writeFileSync(
-			join(dataDir, "workflow.json"),
-			JSON.stringify(workflow("direct-nested-read")),
-		);
-
-		expect(getLetraDir(specDir)).toBe(dataDir);
-		expect(existsSync(join(specDir, LETRA_FOLDER))).toBe(false);
-	});
-
-	it("falls back to legacy layout when no link file is present", () => {
-		const workspaceRoot = makeTmp("letra-legacy");
-		dirs.push(workspaceRoot);
-		mkdirSync(join(workspaceRoot, LETRA_FOLDER, "specs"), { recursive: true });
-		writeFileSync(
-			join(workspaceRoot, LETRA_FOLDER, "workflow.json"),
-			JSON.stringify(workflow("legacy")),
-		);
-
-		expect(resolveDataDir(workspaceRoot)).toBe(join(workspaceRoot, LETRA_FOLDER));
-		expect(getLetraDir(workspaceRoot)).toBe(join(workspaceRoot, LETRA_FOLDER));
-		const res = resolveWorkspaceRoot(workspaceRoot);
-		expect(res.type).toBe("local");
-		expect(res.dataDir).toBe(join(workspaceRoot, LETRA_FOLDER));
-		expect(res.locationPath).toBe(workspaceRoot);
-		expect(loadWorkflow(workspaceRoot)?.name).toBe("legacy");
-	});
-
-	it("does not materialize a new harness layout while resolving a legacy workspace", () => {
-		const workspaceRoot = makeTmp("letra-legacy-no-write");
-		dirs.push(workspaceRoot);
-		mkdirSync(join(workspaceRoot, LETRA_FOLDER), { recursive: true });
-		writeFileSync(
-			join(workspaceRoot, LETRA_FOLDER, "workflow.json"),
-			JSON.stringify(workflow("legacy-no-write")),
-		);
-		const rootEntriesBefore = readdirSync(workspaceRoot).sort();
-		const letraEntriesBefore = readdirSync(join(workspaceRoot, LETRA_FOLDER)).sort();
-
-		expect(resolveDataDir(workspaceRoot)).toBe(join(workspaceRoot, LETRA_FOLDER));
-		expect(resolveWorkspaceRoot(workspaceRoot).type).toBe("local");
-		expect(loadWorkflow(workspaceRoot)?.name).toBe("legacy-no-write");
-
-		expect(readdirSync(workspaceRoot).sort()).toEqual(rootEntriesBefore);
-		expect(readdirSync(join(workspaceRoot, LETRA_FOLDER)).sort()).toEqual(letraEntriesBefore);
-	});
-
-	it("supports externalized data dir that contains a nested folder subfolder", () => {
-		const dataDir = makeTmp("letra-nested");
-		dirs.push(dataDir);
-		mkdirSync(join(dataDir, LETRA_FOLDER), { recursive: true });
-		writeFileSync(
-			join(dataDir, LETRA_FOLDER, "workflow.json"),
-			JSON.stringify(workflow("nested")),
-		);
-
-		const workspaceRoot = makeTmp("letra-root-nested");
-		dirs.push(workspaceRoot);
-		writeFileSync(join(workspaceRoot, LINK_FILE), `${dataDir}\n`);
-
-		const resolved = resolveDataDir(workspaceRoot);
-		expect(resolved).toBe(join(dataDir, LETRA_FOLDER));
-		expect(loadWorkflow(workspaceRoot)?.name).toBe("nested");
-	});
-
-	it("marks a broken link invalid without falling back to local authority", () => {
-		const workspaceRoot = makeTmp("letra-broken-link");
-		dirs.push(workspaceRoot);
-		const missing = join(workspaceRoot, "missing-data-dir");
-		writeFileSync(join(workspaceRoot, LINK_FILE), `${missing}\n`);
-
-		// Broken link must not silently select a competing local .letra.
-		expect(resolveDataDir(workspaceRoot)).toBeNull();
-		const resolved = resolveWorkspaceRoot(workspaceRoot);
-		expect(resolved.errorCode).toBe("WORKSPACE_LINK_INVALID");
-		expect(getLetraDir(workspaceRoot)).toBe(missing);
-	});
-
-	it("marks a linked directory without workflow as invalid", () => {
-		const dataDir = makeTmp("letra-empty-data");
-		dirs.push(dataDir);
-		const workspaceRoot = makeTmp("letra-empty-link");
-		dirs.push(workspaceRoot);
-		writeFileSync(join(workspaceRoot, LINK_FILE), `${dataDir}\n`);
-
-		// Link target exists but has no workflow.json — should return null without fallback.
-		expect(resolveDataDir(workspaceRoot)).toBeNull();
-		expect(resolveWorkspaceRoot(workspaceRoot).errorCode).toBe("WORKSPACE_LINK_INVALID");
+		expect(resolveWorkspaceRoot(project).type).toBe("none");
+		expect(resolveWorkspaceRoot(home).type).toBe("none");
 	});
 });
 
-describe("upward search boundaries (ITEM-3 AC6)", () => {
-	const envKeys = ["HOME", "USERPROFILE", "LETRA_CEILING_DIRECTORIES"] as const;
-	let savedEnv: Record<string, string | undefined> = {};
+describe("130.3 AC1 — o que continua resolvendo", () => {
+	it("resolves a folder registered in exactly one workspace.json (suggested)", () => {
+		const folder = sandbox();
+		const { workspaceDir } = initWorkspace("Demo");
+		addFolder("demo", folder);
 
-	function withEnv(values: Partial<Record<(typeof envKeys)[number], string>>) {
-		savedEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
-		Object.assign(process.env, values);
-	}
+		const resolved = resolveWorkspaceRoot(folder);
 
-	afterEach(() => {
-		for (const key of envKeys) {
-			if (savedEnv[key] === undefined) delete process.env[key];
-			else process.env[key] = savedEnv[key];
-		}
-		savedEnv = {};
+		expect(resolved.type).toBe("suggested");
+		expect(resolved.workspaceDir).toBe(workspaceDir);
 	});
 
-	it("ignores a .letra-link in the home directory while walking up", () => {
-		const dataDir = makeTmp("letra-home-target");
-		dirs.push(dataDir);
-		writeFileSync(join(dataDir, "workflow.json"), JSON.stringify(workflow("home")));
+	it("a registered folder wins over an old marker sitting in it", () => {
+		const folder = sandbox();
+		writeFileSync(join(folder, "workflow.json"), JSON.stringify(workflow("old")));
+		const { workspaceDir } = initWorkspace("Demo");
+		addFolder("demo", folder);
 
-		const fakeHome = makeTmp("letra-fake-home");
-		dirs.push(fakeHome);
-		writeFileSync(join(fakeHome, LINK_FILE), `${dataDir}\n`);
-		const project = join(fakeHome, "projects", "app");
-		mkdirSync(project, { recursive: true });
-		withEnv({ HOME: fakeHome, USERPROFILE: fakeHome, LETRA_CEILING_DIRECTORIES: tmpdir() });
+		const resolved = resolveWorkspaceRoot(folder);
 
-		const resolved = resolveWorkspaceRoot(project);
-		expect(resolved.type).toBe("local");
-		expect(resolved.workspaceDir).toBe(join(project, LETRA_FOLDER));
+		expect(resolved.type).toBe("suggested");
+		expect(resolved.workspaceDir).toBe(workspaceDir);
 	});
 
-	it("does not enter a directory listed in LETRA_CEILING_DIRECTORIES", () => {
-		const dataDir = makeTmp("letra-ceiling-target");
-		dirs.push(dataDir);
-		writeFileSync(join(dataDir, "workflow.json"), JSON.stringify(workflow("ceiling")));
+	it("LETRA_WORKSPACE resolves by workspace name from any folder (env)", () => {
+		const { workspaceDir } = initWorkspace("Demo");
+		process.env.LETRA_WORKSPACE = "demo";
 
-		const outer = makeTmp("letra-ceiling-outer");
-		dirs.push(outer);
-		writeFileSync(join(outer, LINK_FILE), `${dataDir}\n`);
-		const inner = join(outer, "a", "b");
-		mkdirSync(inner, { recursive: true });
+		const resolved = resolveWorkspaceRoot(sandbox());
 
-		withEnv({ LETRA_CEILING_DIRECTORIES: tmpdir() });
-		expect(resolveWorkspaceRoot(inner).type).toBe("linked");
-
-		clearWorkspaceCache();
-		process.env.LETRA_CEILING_DIRECTORIES = outer;
-		const bounded = resolveWorkspaceRoot(inner);
-		expect(bounded.type).toBe("local");
-		expect(bounded.workspaceDir).toBe(join(inner, LETRA_FOLDER));
+		expect(resolved.type).toBe("env");
+		expect(resolved.workspaceDir).toBe(workspaceDir);
 	});
 
-	it("still examines the starting directory even when it is a ceiling", () => {
-		const root = makeTmp("letra-ceiling-start");
-		dirs.push(root);
-		writeFileSync(join(root, "workflow.json"), JSON.stringify(workflow("start")));
-		withEnv({ LETRA_CEILING_DIRECTORIES: root });
+	it("--workspace resolves by workspace name from any folder (flag)", () => {
+		const { workspaceDir } = initWorkspace("Demo");
+		process.argv = [...saved.argv, "--workspace", "demo"];
 
-		expect(resolveWorkspaceRoot(root).type).toBe("direct");
+		const resolved = resolveWorkspaceRoot(sandbox());
+
+		expect(resolved.type).toBe("flag");
+		expect(resolved.workspaceDir).toBe(workspaceDir);
+	});
+
+	it("an explicit workspace that does not exist does not fall back to an old marker", () => {
+		const folder = sandbox();
+		writeFileSync(join(folder, "workflow.json"), JSON.stringify(workflow("old")));
+		process.env.LETRA_WORKSPACE = "does-not-exist";
+
+		expect(resolveWorkspaceRoot(folder).type).toBe("none");
 	});
 });

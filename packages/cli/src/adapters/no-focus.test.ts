@@ -8,6 +8,7 @@ import { renderLetraHarnessSkill } from "./codex-bootstrap.js";
 import { formatAdapterContent } from "./formatters.js";
 import { renderAdapterFiles, supportedAdapterTools } from "./generate.js";
 import { ADAPTER_ARTIFACTS } from "./registry.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // ITEM-78 (spec direcao-com-contexto-da-tarefa), AC6: no generated agent file
 // names focus.md or `letra focus`; they point to `letra direction --item`.
@@ -20,6 +21,7 @@ afterEach(() => {
 
 function tempDir(prefix: string): string {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
+	useWorkspaceFixture(dir);
 	roots.push(dir);
 	return dir;
 }
@@ -33,8 +35,8 @@ function expectNoFocus(content: string, where: string) {
 describe("AC6 — generated instructions do not mention focus", () => {
 	it("every generated artifact of every supported tool, even with a stale focus.md in the data dir", () => {
 		const root = tempDir("letra-no-focus-");
-		mkdirSync(join(root, ".letra"), { recursive: true });
-		writeFileSync(join(root, ".letra", "focus.md"), "# Focus: stale-spec\n**Item**: ITEM-1\n");
+		useWorkspaceFixture(root);
+		writeFileSync(join(fixtureDir(root), "focus.md"), "# Focus: stale-spec\n**Item**: ITEM-1\n");
 		const tools = supportedAdapterTools().map((tool) => tool.id);
 		const files = renderAdapterFiles(root, tools, { source: "init", quiet: true });
 		expect(files.length).toBeGreaterThanOrEqual(tools.length);
