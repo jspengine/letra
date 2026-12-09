@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { queryLog } from "../session-log.js";
 import type { Item } from "../commands/flow-init.js";
-import { getLetraDir } from "./../workspace/resolver.js";
+import { resolveDataDir } from "./../workspace/resolver.js";
 import type { Gate, HarnessManifest } from "./types.js";
 import type { GateCheckType } from "./types.js";
 import { parseSimpleYaml } from "./parse.js";
@@ -27,11 +27,12 @@ interface GateRuntimeStatus {
 }
 
 function loadGateStatusFromDisk(root: string, gateId: string): GateRuntimeStatus | null {
+	const dataDir = resolveDataDir(root);
 	const candidates = [
-		join(getLetraDir(root), "harness", DEFAULT_HARNESS_VERSION, "gates"),
+		...(dataDir ? [join(dataDir, "harness", DEFAULT_HARNESS_VERSION, "gates")] : []),
 		// Keep compatibility with pre-v0.2 workspaces whose gate runtime
 		// status lived directly under .letra/harness/gates.
-		join(getLetraDir(root), "harness", "gates"),
+		...(dataDir ? [join(dataDir, "harness", "gates")] : []),
 		join(resolveHarnessRoot(root, DEFAULT_HARNESS_VERSION), "gates"),
 	];
 	for (const gatesDir of candidates) {
@@ -48,8 +49,9 @@ function loadGateStatusFromDisk(root: string, gateId: string): GateRuntimeStatus
 }
 
 function loadManifestGates(root: string): Record<string, Gate> {
+	const dataDir = resolveDataDir(root);
 	const candidates = [
-		join(getLetraDir(root), "harness", DEFAULT_HARNESS_VERSION),
+		...(dataDir ? [join(dataDir, "harness", DEFAULT_HARNESS_VERSION)] : []),
 		join(resolveHarnessRoot(root, DEFAULT_HARNESS_VERSION)),
 	];
 	const gates: Record<string, Gate> = {};
@@ -285,7 +287,7 @@ export class GateChecker {
 		if (!item.spec) {
 			return { allowed: false, reason: "Item sem spec vinculada" };
 		}
-		const specDir = join(getLetraDir(this.root), "specs", item.spec);
+		const specDir = join(resolveDataDir(this.root) ?? "", "specs", item.spec);
 		if (!existsSync(specDir)) {
 			return { allowed: false, reason: `Pasta de spec não encontrada: ${item.spec}` };
 		}
@@ -296,7 +298,7 @@ export class GateChecker {
 		if (!item.spec) {
 			return { allowed: false, reason: "Item sem spec vinculada" };
 		}
-		const specPath = join(getLetraDir(this.root), "specs", item.spec, "spec.md");
+		const specPath = join(resolveDataDir(this.root) ?? "", "specs", item.spec, "spec.md");
 		if (!existsSync(specPath)) {
 			return { allowed: false, reason: `Spec não encontrada: ${item.spec}` };
 		}

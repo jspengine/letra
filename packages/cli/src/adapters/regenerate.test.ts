@@ -89,11 +89,13 @@ describe("adapter regeneration (ITEM-19/27)", () => {
 
 		const dryRun = await syncNow(root, { dryRun: true });
 		expect(dryRun.ok).toBe(true);
-		expect(dryRun.filesUpdated.sort()).toEqual([join(root, ".github", "copilot-instructions.md"), join(root, "AGENTS.md")].sort());
+		// The workspace directory gets its own orientation files too (ITEM-27); the location is what this checks.
+		const inRoot = (files: string[]) => files.filter((file) => file.startsWith(root)).sort();
+		expect(inRoot(dryRun.filesUpdated)).toEqual([join(root, ".github", "copilot-instructions.md"), join(root, "AGENTS.md")].sort());
 		expect(readFileSync(join(root, "AGENTS.md"), "utf8")).toBe(STALE_SESSION);
 
 		const synced = await syncNow(root);
-		expect(synced.filesUpdated.sort()).toEqual(dryRun.filesUpdated.sort());
+		expect(inRoot(synced.filesUpdated)).toEqual(inRoot(dryRun.filesUpdated));
 		expectBootstrap(readFileSync(join(root, "AGENTS.md"), "utf8"));
 		expectBootstrap(readFileSync(join(root, ".github", "copilot-instructions.md"), "utf8"));
 		expect(readFileSync(workflowPath, "utf8")).toBe(workflowBefore);

@@ -4,7 +4,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ADAPTER_IDS, allAdapterFiles, filesForTool } from "./init-tools.js";
-import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // ITEM-100 (spec init-conduzivel-por-agente): `letra init` for an agent to drive.
 
@@ -52,7 +51,6 @@ describe("init sets up only the tools asked for (ITEM-100)", () => {
 
 	beforeEach(() => {
 		tmpRoot = mkdtempSync(join(tmpdir(), "letra-init-conduzivel-"));
-		useWorkspaceFixture(tmpRoot);
 		homeDir = join(tmpRoot, "home");
 		output = [];
 		previousExitCode = process.exitCode;

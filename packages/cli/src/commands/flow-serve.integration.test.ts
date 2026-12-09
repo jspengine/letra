@@ -407,7 +407,8 @@ describe("FlowServer HTTP API integration", () => {
 		});
 
 		it("resolves the harness from the workspace that supplied the workflow", async () => {
-			const secondaryRoot = join(tmpDir, "secondary-workspace");
+			const secondaryRoot = `${tmpDir}-secondary-workspace`;
+			useWorkspaceFixture(secondaryRoot);
 			const harnessRoot = join(fixtureDir(secondaryRoot), "harness", "v2.0.0");
 			mkdirSync(join(harnessRoot, "flows"), { recursive: true });
 			mkdirSync(join(harnessRoot, "gates"), { recursive: true });

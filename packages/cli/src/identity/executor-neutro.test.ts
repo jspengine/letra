@@ -18,7 +18,7 @@ const STATE_FILE = ["work", "flow.json"].join("");
 
 describe("the executor registry knows the three priority tools (AC1)", () => {
 	it("has vscode-copilot, with the capabilities the flow needs", () => {
-		const registry = parseSimpleYaml(readFileSync(join(fixtureDir(SRC), "harness", "default", "v0.2.0", "executors", "registry.yaml"), "utf8")) as unknown as {
+		const registry = parseSimpleYaml(readFileSync(join(SRC, "harness", "default", "v0.2.0", "executors", "registry.yaml"), "utf8")) as unknown as {
 			executors: Array<{ id: string; capabilities: string[] }>;
 			stageExecutorPreferences: Record<string, string[]>;
 		};
@@ -105,7 +105,7 @@ describe("the preferred executor comes from the chosen tools (AC2)", () => {
 
 describe("no fixed default executor (AC3)", () => {
 	it("the packaged flows declare no preferredExecutor", () => {
-		const flows = join(fixtureDir(SRC), "harness", "default", "v0.2.0", "flows");
+		const flows = join(SRC, "harness", "default", "v0.2.0", "flows");
 		for (const file of readdirSync(flows).filter((name) => name.endsWith(".yaml"))) {
 			expect(readFileSync(join(flows, file), "utf8"), file).not.toMatch(/preferredExecutor:/);
 		}

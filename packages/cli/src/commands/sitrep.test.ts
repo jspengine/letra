@@ -1,3 +1,6 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -11,9 +14,11 @@ const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
 
 describe("ITEM-97 AC1: letra sitrep", () => {
 	it("answers with a refusal that names the one path, and fails", () => {
+		const cwd = mkdtempSync(join(tmpdir(), "letra-sitrep-"));
+		useWorkspaceFixture(cwd);
 		let failure: { status?: number; stderr?: Buffer | string } | undefined;
 		try {
-			execFileSync(process.execPath, ["--import", tsx, cliEntry, "sitrep"], { encoding: "utf8", stdio: "pipe", timeout: 30000 });
+			execFileSync(process.execPath, ["--import", tsx, cliEntry, "sitrep"], { encoding: "utf8", stdio: "pipe", cwd, timeout: 30000 });
 		} catch (error) {
 			failure = error as { status?: number; stderr?: string };
 		}

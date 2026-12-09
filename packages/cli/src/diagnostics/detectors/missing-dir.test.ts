@@ -4,13 +4,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DiagnosticEngine } from "../engine.js";
 import { missingDirDetector } from "./missing-dir.js";
-import { fixtureDir, useWorkspaceFixture } from "../../test/workspace-fixture.js";
+import { fixtureDir } from "../../test/workspace-fixture.js";
 
 const roots: string[] = [];
 
 function tempRoot() {
 	const root = mkdtempSync(join(tmpdir(), "letra-missing-dir-"));
-	useWorkspaceFixture(root);
 	roots.push(root);
 	return root;
 }
@@ -18,11 +17,10 @@ function tempRoot() {
 function linkedWorkspace() {
 	const root = tempRoot();
 	const projectDir = join(root, "project");
-	const dataDir = join(root, "data");
 	mkdirSync(projectDir, { recursive: true });
-	mkdirSync(dataDir, { recursive: true });
+	const dataDir = fixtureDir(projectDir);
 	writeFileSync(
-		join(fixtureDir(dataDir), "workflow.json"),
+		join(dataDir, "workflow.json"),
 		JSON.stringify({
 			version: "1.0",
 			name: "Linked",
@@ -32,7 +30,6 @@ function linkedWorkspace() {
 		}),
 		"utf-8",
 	);
-	writeFileSync(join(projectDir, ".letra-link"), `${dataDir}\n`, "utf-8");
 	return { projectDir, dataDir };
 }
 
@@ -54,7 +51,7 @@ describe("missing-dir detector", () => {
 
 		expect(existsSync(join(dataDir, "templates"))).toBe(true);
 		expect(existsSync(join(dataDir, "brand"))).toBe(true);
-		expect(existsSync(fixtureDir(projectDir))).toBe(false);
+		expect(existsSync(join(projectDir, ".letra"))).toBe(false);
 	});
 });
 
@@ -66,7 +63,7 @@ describe("DiagnosticEngine.ensureDirs", () => {
 
 		expect(existsSync(join(dataDir, "templates"))).toBe(true);
 		expect(existsSync(join(dataDir, "brand"))).toBe(true);
-		expect(existsSync(join(fixtureDir(dataDir), "snapshots"))).toBe(true);
-		expect(existsSync(fixtureDir(projectDir))).toBe(false);
+		expect(existsSync(join(dataDir, "snapshots"))).toBe(true);
+		expect(existsSync(join(projectDir, ".letra"))).toBe(false);
 	});
 });

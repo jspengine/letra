@@ -922,7 +922,7 @@ describe("domain operations", () => {
 		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflowBefore = readFileSync(workflowPath, "utf8");
 		const dataRoot = getLetraDir(root);
-		const runsPath = join(fixtureDir(dataRoot), "runtime", "runs.json");
+		const runsPath = join(dataRoot, "runtime", "runs.json");
 		const now = new Date().toISOString();
 		createExecutionRun(root, { id: "run-cas", workspaceId: fixtureDir(root), itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual", actorId: "human:owner", referenceId: "grant-cas", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: "v1", workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" });
 		const staleRuns = readFileSync(runsPath, "utf8");

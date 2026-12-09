@@ -21,7 +21,6 @@ function tempRoot(): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-handoff-"));
 	useWorkspaceFixture(root);
 	roots.push(root);
-	useWorkspaceFixture(root);
 	return root;
 }
 
@@ -78,7 +77,7 @@ describe("FlowHandoff", () => {
 
 		// Current contract: file evidence must live inside the workspace data
 		// dir. Project-relative paths (e.g. "src/test.ts") are ITEM-34.
-		const evidenceFile = join(root, "evidence.md");
+		const evidenceFile = join(fixtureDir(root), "evidence.md");
 		writeFileSync(evidenceFile, "# Evidence\n");
 
 		await handoffItem(root, "ITEM-1", {

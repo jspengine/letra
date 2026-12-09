@@ -48,17 +48,14 @@ describe("AC1 — the session acts as the active workspace's identity", () => {
 		expect(gateway.resolveHumanActor(post)).toBe("human:local:second");
 	});
 
-	it("a board opened in a folder linked to a workspace uses that workspace's identity", () => {
-		const canonical = dataDir("human:local:canonical");
-		const project = mkdtempSync(join(tmpdir(), "letra-board-linked-"));
-		useWorkspaceFixture(project);
-		roots.push(project);
-		writeFileSync(join(project, ".letra-link"), `${canonical}\n`);
+	it("a board opened in a folder registered in a workspace uses that workspace's identity", () => {
+		const project = dataDir("human:local:canonical");
+		const canonical = fixtureDir(project);
 		const server = new FlowServer(project, 0);
 		servers.push(server);
 		expect(server.sessionSummary()).toEqual({ workspaceDir: canonical, actor: "human:local:canonical" });
-		// AC2: no identity is created in the linked folder itself.
-		expect(existsSync(join(fixtureDir(project), "identity"))).toBe(false);
+		// AC2: no identity is created in the folder itself.
+		expect(existsSync(join(project, "identity"))).toBe(false);
 	});
 });
 
@@ -70,7 +67,7 @@ describe("AC3 — startup tells which workspace and identity the board uses", ()
 		servers.push(server);
 		expect(server.sessionSummary().actor).toBe("human:local:first");
 		server.switchWorkspace(second);
-		expect(server.sessionSummary()).toEqual({ workspaceDir: second, actor: "human:local:second" });
+		expect(server.sessionSummary()).toEqual({ workspaceDir: fixtureDir(second), actor: "human:local:second" });
 		expect(JSON.parse(readFileSync(join(fixtureDir(second), "identity", "local.json"), "utf8")).id).toBe("human:local:second");
 	});
 });

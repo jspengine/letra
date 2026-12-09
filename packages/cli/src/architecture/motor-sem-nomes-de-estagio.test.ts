@@ -142,7 +142,7 @@ describe("AC3 — default personas follow the workflow, not a name in the code",
 	it("a registry saved with the old factory bindings is rebound to the renamed stages", () => {
 		const root = workspace();
 		writeFileSync(
-			join(root, "agents.json"),
+			join(fixtureDir(root), "agents.json"),
 			JSON.stringify({
 				version: "1",
 				updatedAt: "2026-07-04T00:00:00.000Z",
@@ -160,7 +160,7 @@ describe("AC3 — default personas follow the workflow, not a name in the code",
 	it("a persona the owner customized keeps its own bindings", () => {
 		const root = workspace();
 		writeFileSync(
-			join(root, "agents.json"),
+			join(fixtureDir(root), "agents.json"),
 			JSON.stringify({
 				version: "1",
 				updatedAt: "2026-07-04T00:00:00.000Z",

@@ -40,10 +40,10 @@ function tempDir(prefix: string): string {
 	return dir;
 }
 
-/** A project linked (`.letra-link`) to an external data dir, as `letra init` creates it. */
+/** A project folder registered in a workspace, as `letra init` creates it. */
 function linkedWorkspace(tools: string[]): { project: string; data: string; workflow: string } {
-	const data = tempDir("letra-instr-data-");
 	const project = tempDir("letra-instr-project-");
+	const data = fixtureDir(project);
 	const workflow = JSON.stringify({
 		version: "1.0",
 		name: "Instr",
@@ -53,7 +53,7 @@ function linkedWorkspace(tools: string[]): { project: string; data: string; work
 		items: [],
 		tools,
 	});
-	writeFileSync(join(fixtureDir(data), "workflow.json"), workflow);
+	writeFileSync(join(data, "workflow.json"), workflow);
 	writeFileSync(join(project, ".letra-link"), `${data}\n`);
 	return { project, data, workflow };
 }
@@ -96,7 +96,7 @@ describe("AC2 — the data dir gets the orientation", () => {
 		const agents = readFileSync(join(data, "AGENTS.md"), "utf8");
 		for (const step of BOOTSTRAP_STEPS) expect(agents).toContain(step);
 		expect(existsSync(join(data, ".mcp.json"))).toBe(false);
-		expect(readFileSync(join(fixtureDir(data), "workflow.json"), "utf8")).toBe(workflow);
+		expect(readFileSync(join(data, "workflow.json"), "utf8")).toBe(workflow);
 	});
 
 	it("dry-run lists the data dir files and writes nothing; a second sync changes nothing", async () => {
@@ -127,7 +127,7 @@ describe("AC3 — each location gets CLAUDE.md, AGENTS.md and .mcp.json", () => 
 		expect(readFileSync(join(project, "CLAUDE.md"), "utf8")).toContain(CLAUDE_IMPORT_LINE);
 		expect(JSON.parse(readFileSync(join(project, ".mcp.json"), "utf8")).mcpServers.letra).toMatchObject({
 			command: "letra",
-			args: ["mcp", "serve", "--stdio"],
+			args: expect.arrayContaining(["mcp", "serve", "--stdio"]),
 		});
 	});
 

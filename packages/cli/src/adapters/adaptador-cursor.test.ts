@@ -7,7 +7,7 @@ import hookCommand from "../commands/hook.js";
 import { CURSOR_GUARD_COMMAND, mergeCursorHooks } from "./cursor-hooks.js";
 import { detectGeneratedArtifacts, regenerateLocationAdapters } from "./regenerate.js";
 import { generateAdapters } from "./generate.js";
-import { useWorkspaceFixture } from "../test/workspace-fixture.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // ITEM-127 (spec adaptador-cursor): Cursor gets a project rule, MCP and the state-file guard.
 
@@ -17,7 +17,6 @@ describe("the Cursor adapter (ITEM-127)", () => {
 	let root: string;
 	beforeEach(() => {
 		root = mkdtempSync(join(tmpdir(), "letra-cursor-adapter-"));
-		useWorkspaceFixture(root);
 		useWorkspaceFixture(root);
 	});
 	afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -137,7 +136,7 @@ describe("the Cursor adapter (ITEM-127)", () => {
 		}
 
 		it("denies a shell command that touches a state file, with the reason and the next command", async () => {
-			const { out } = await guard({ command: `cat .letra/${STATE_FILE}`, cwd: root });
+			const { out } = await guard({ command: `cat ${join(fixtureDir(root), STATE_FILE)}`, cwd: root });
 			const answer = JSON.parse(out);
 			expect(answer.permission).toBe("deny");
 			expect(answer.user_message).toContain("arquivo de estado");
@@ -171,7 +170,7 @@ describe("the Cursor adapter (ITEM-127)", () => {
 					Readable.from([
 						JSON.stringify({
 							tool_name: "Bash",
-							tool_input: { command: `cat .letra/${STATE_FILE}` },
+							tool_input: { command: `cat ${join(fixtureDir(root), STATE_FILE)}` },
 							cwd: root,
 						}),
 					]) as never,

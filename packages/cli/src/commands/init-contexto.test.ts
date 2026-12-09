@@ -8,7 +8,6 @@ import {
 	detectGovernanceNotFilled,
 	governanceSkeleton,
 } from "../workspace/governance-skeleton.js";
-import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // ITEM-101 (spec contexto-inicial-do-projeto): governance files start as empty skeletons.
 
@@ -55,7 +54,6 @@ describe("governance skeleton (ITEM-101)", () => {
 
 	beforeEach(() => {
 		tmpRoot = mkdtempSync(join(tmpdir(), "letra-init-contexto-"));
-		useWorkspaceFixture(tmpRoot);
 		homeDir = join(tmpRoot, "home");
 		output = [];
 		previousExitCode = process.exitCode;
@@ -122,10 +120,10 @@ describe("governance skeleton (ITEM-101)", () => {
 			"glossary.md",
 			"context.md",
 		]);
-		writeFileSync(join(fixtureDir(dir), "constitution.md"), "# Constitution\n\nNunca expor segredos.\n");
+		writeFileSync(join(dir, "constitution.md"), "# Constitution\n\nNunca expor segredos.\n");
 		expect(detectGovernanceNotFilled(dir)?.files).toEqual(["glossary.md", "context.md"]);
-		writeFileSync(join(fixtureDir(dir), "glossary.md"), "**Item**: unidade de trabalho.\n");
-		writeFileSync(join(fixtureDir(dir), "context.md"), "Projeto de teste.\n");
+		writeFileSync(join(dir, "glossary.md"), "**Item**: unidade de trabalho.\n");
+		writeFileSync(join(dir, "context.md"), "Projeto de teste.\n");
 		expect(detectGovernanceNotFilled(dir)).toBeNull();
 	});
 

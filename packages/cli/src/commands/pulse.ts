@@ -16,7 +16,6 @@ export interface PulseData {
 	workspace: string;
 	dataDir: string;
 	locationPath: string;
-	legacyWarning?: string;
 	pulseAt: string;
 	currentItem: {
 		id: string;
@@ -122,14 +121,12 @@ export async function pulse(
 	const statePath = resolution.workspaceDir;
 	const workflow = loadWorkflow(resolution.targetDir);
 	const name = workflow?.name ?? "meu-projeto";
-	const legacyWarning: string | undefined = undefined;
 
 	if (!workflow) {
 		const empty: PulseData = {
 			workspace: name,
 			dataDir: statePath,
 			locationPath: resolution.locationPath,
-			legacyWarning,
 			pulseAt: new Date().toISOString(),
 			currentItem: null,
 			handoff: null,
@@ -160,7 +157,6 @@ export async function pulse(
 		workspace: name,
 		dataDir: statePath,
 		locationPath: resolution.locationPath,
-		legacyWarning,
 		pulseAt: new Date().toISOString(),
 		currentItem: currentItem
 			? {
@@ -225,10 +221,6 @@ function renderPulseText(data: PulseData, statePath?: string): void {
 	console.log(`${chalk.bold("║     Pulso do Workspace")}                  `);
 	console.log(`${chalk.bold("║")}     ${chalk.gray(`${data.workspace} · ${dateStr}`)}`);
 	console.log(`${chalk.bold("╚══════════════════════════════════════════╝")}\n`);
-	if (data.legacyWarning) {
-		console.log(`  ${chalk.yellow(data.legacyWarning)}`);
-		console.log();
-	}
 
 	if (data.currentItem) {
 		const ci = data.currentItem;

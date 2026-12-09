@@ -18,7 +18,6 @@ describe("validate - checkSpecContent", () => {
 	beforeEach(async () => {
 		tmpDir = join(tmpdir(), `letra-validate-test-${Date.now()}`);
 		useWorkspaceFixture(tmpDir);
-		useWorkspaceFixture(tmpDir);
 		specDir = join(fixtureDir(tmpDir), "specs", "test-spec");
 		mkdirSync(specDir, { recursive: true });
 	});
@@ -280,14 +279,14 @@ Test.
 describe("validate resolves linked specs from the workspace data directory", () => {
 	it("ignores a stale project-local .letra projection", async () => {
 		const root = join(tmpdir(), `letra-validate-linked-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-		const dataDir = join(tmpdir(), `letra-validate-data-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		mkdirSync(root, { recursive: true });
-		mkdirSync(join(fixtureDir(dataDir), "specs", "canonical"), { recursive: true });
+		const dataDir = fixtureDir(root);
+		mkdirSync(join(dataDir, "specs", "canonical"), { recursive: true });
 		writeFileSync(join(root, ".letra-link"), `${dataDir}\n`);
-		writeFileSync(join(fixtureDir(dataDir), "workflow.json"), JSON.stringify({ version: "1", name: "Linked", stages: [], items: [], tools: [] }));
-		mkdirSync(join(fixtureDir(root), "specs", "stale"), { recursive: true });
-		writeFileSync(join(fixtureDir(root), "specs", "stale", "spec.md"), "invalid local projection");
-		writeFileSync(join(fixtureDir(dataDir), "specs", "canonical", "spec.md"), `# Spec: canonical
+		writeFileSync(join(dataDir, "workflow.json"), JSON.stringify({ version: "1", name: "Linked", stages: [], items: [], tools: [] }));
+		mkdirSync(join(root, ".letra", "specs", "stale"), { recursive: true });
+		writeFileSync(join(root, ".letra", "specs", "stale", "spec.md"), "invalid local projection");
+		writeFileSync(join(dataDir, "specs", "canonical", "spec.md"), `# Spec: canonical
 
 ## Outcome
 A valid canonical workspace specification with enough detail for validation.

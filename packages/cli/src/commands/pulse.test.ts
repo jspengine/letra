@@ -306,17 +306,6 @@ describe("pulse", () => {
 		expect(output).toContain(pathToFileURL(join(fixtureDir(dir), "workflow.json")).href);
 	});
 
-	it("warns when running from a legacy local workspace", async () => {
-		writeWorkflow(dir);
-		const log = vi.spyOn(console, "log").mockImplementation(() => {});
-
-		const result = await pulse(dir);
-
-		expect(result.legacyWarning).toContain("Workspace legado local detectado");
-		const output = log.mock.calls.flat().join("\n");
-		expect(output).toContain("Workspace legado local detectado");
-	});
-
 	it("should return null spec when item has no spec", async () => {
 		writeWorkflow(dir, {
 			items: [

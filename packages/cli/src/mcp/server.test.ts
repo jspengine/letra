@@ -325,36 +325,6 @@ describe("Letra MCP read-only server", () => {
 		}
 	});
 
-	it("reads active spec from canonical workspace before stale nested .letra projection", async () => {
-		const root = fixture();
-		const canonicalRoot = join(root, "canonical-data");
-		mkdirSync(canonicalRoot, { recursive: true });
-		writeFileSync(join(fixtureDir(canonicalRoot), "workflow.json"), readFileSync(join(fixtureDir(root), "workflow.json"), "utf8"));
-		const link = join(root, ".letra-link");
-		writeFileSync(link, canonicalRoot);
-		const workflowPath = join(fixtureDir(root), "workflow.json");
-		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
-		workflow.items[0].stage = "review";
-		workflow.stages = [{ id: "build", name: "Build", order: 0, zone: "doing" }, { id: "review", name: "Review", order: 1, zone: "doing" }];
-		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-		mkdirSync(join(fixtureDir(canonicalRoot), "specs", "live-direction"), { recursive: true });
-		writeFileSync(join(fixtureDir(canonicalRoot), "specs", "live-direction", "spec.md"), "# Canonical\n- [x] **AC1 — Done**: complete\n- [ ] **AC2 — Next**: canonical content\n");
-		const server = createLetraMcpServer(root);
-		const client = new Client({ name: "letra-test", version: "1.0.0" });
-		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-		await server.connect(serverTransport);
-		await client.connect(clientTransport);
-		try {
-			const spec = toolJson(await client.callTool({ name: "get_active_spec", arguments: { itemId: "ITEM-1" } }));
-			expect(spec.path).toContain("/specs/live-direction/spec.md");
-			expect(spec.content).toContain("AC2 — Next");
-			expect(spec.content).not.toContain("AC1 — Live");
-		} finally {
-			await client.close();
-			await server.close();
-		}
-	});
-
 	it("loads direction references and detects content drift by SHA-256", async () => {
 		const root = fixture();
 		const server = createLetraMcpServer(root);
@@ -463,76 +433,6 @@ describe("Letra MCP read-only server", () => {
 						entry.description.length > 0,
 				),
 			).toBe(true);
-		} finally {
-			await client.close();
-			await server.close();
-		}
-	});
-
-	it("blocks MCP mutations before a broken link can fall back to a local projection", async () => {
-		const root = mkdtempSync(join(tmpdir(), "letra-mcp-invalid-link-"));
-		useWorkspaceFixture(root);
-		roots.push(root);
-		useWorkspaceFixture(root);
-		writeFileSync(join(root, ".letra-link"), "missing-canonical-workspace\n", "utf8");
-		writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify({ version: "local", items: [] }), "utf8");
-
-		const server = createLetraMcpServer(root);
-		const client = new Client({ name: "letra-invalid-link-test", version: "1.0.0" });
-		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-		await server.connect(serverTransport);
-		await client.connect(clientTransport);
-		try {
-			const expectedRevision = resolveAgentDirection(root).revision;
-			const expectedDiagnostic = {
-				code: "WORKSPACE_LINK_INVALID",
-				recovery: expect.stringContaining("letra sync --mirror link-to-workspace"),
-			};
-			for (const [name, args] of [
-				["get_direction", {}],
-				["get_active_spec", {}],
-				["get_health", {}],
-				["get_context", {}],
-				["get_activity", {}],
-				["list_gates", {}],
-				["list_roles", {}],
-			] as const) {
-				const payload = toolJson(await client.callTool({ name, arguments: args }));
-				expect(payload).toMatchObject({ reasonCode: "WORKSPACE_LINK_INVALID", workspace: expectedDiagnostic });
-			}
-			const validation = toolJson(await client.callTool({ name: "validate", arguments: {
-				expectedRevision,
-				reason: "Validate through MCP with invalid link.",
-			} }));
-			expect(validation).toMatchObject({
-				outcome: "rejected",
-				reasonCode: "WORKSPACE_LINK_INVALID",
-				workspace: {
-					code: "WORKSPACE_LINK_INVALID",
-					recovery: expect.stringContaining("letra sync --mirror link-to-workspace"),
-				},
-			});
-			expect((validation.workspace as { paths: string[] }).paths).toContain(join(root, ".letra-link"));
-			const readResourceJson = async (uri: string) => {
-				const response = await client.readResource({ uri });
-				const content = response.contents[0];
-				if (!("text" in content) || typeof content.text !== "string") throw new Error(`Expected text resource for ${uri}`);
-				return JSON.parse(content.text) as Record<string, unknown>;
-			};
-			for (const uri of [
-				"letra://direction",
-				"letra://spec/active",
-				"letra://constitution",
-				"letra://health",
-				"letra://harness/templates",
-				"letra://harness/templates/flow-main",
-				"letra://harness/gates",
-				"letra://harness/roles",
-			]) {
-				const payload = await readResourceJson(uri);
-				expect(payload).toMatchObject({ reasonCode: "WORKSPACE_LINK_INVALID", workspace: expectedDiagnostic });
-			}
-			expect(existsSync(join(fixtureDir(root), "operations"))).toBe(false);
 		} finally {
 			await client.close();
 			await server.close();

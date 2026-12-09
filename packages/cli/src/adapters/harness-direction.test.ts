@@ -9,7 +9,7 @@ import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 describe("harness-direction", () => {
 	let tmpDir: string;
-	const harnessDir = ".letra/harness/v0.1.3";
+	const harnessDir = "harness/v0.1.3";
 	const flowYaml = `
 id: flow-main
 version: "0.1.3"
@@ -76,11 +76,10 @@ stages:
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-harness-dir-test-${Date.now()}`);
 		useWorkspaceFixture(tmpDir);
-		useWorkspaceFixture(tmpDir);
-		mkdirSync(join(tmpDir, harnessDir, "flows"), { recursive: true });
-		mkdirSync(join(tmpDir, harnessDir, "gates"), { recursive: true });
-		mkdirSync(join(tmpDir, harnessDir, "roles"), { recursive: true });
-		writeFileSync(join(tmpDir, harnessDir, "flows", "flow-main.yaml"), flowYaml);
+		mkdirSync(join(fixtureDir(tmpDir), harnessDir, "flows"), { recursive: true });
+		mkdirSync(join(fixtureDir(tmpDir), harnessDir, "gates"), { recursive: true });
+		mkdirSync(join(fixtureDir(tmpDir), harnessDir, "roles"), { recursive: true });
+		writeFileSync(join(fixtureDir(tmpDir), harnessDir, "flows", "flow-main.yaml"), flowYaml);
 		writeFileSync(
 			join(fixtureDir(tmpDir), "workflow.json"),
 			JSON.stringify({

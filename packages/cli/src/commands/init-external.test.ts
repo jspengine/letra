@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 /** The governance files and templates both modes must write (ITEM-12 AC3). */
 const GOVERNANCE_FILES = [
@@ -38,7 +37,6 @@ describe("init keeps Letra data outside the project by default (ITEM-12)", () =>
 			tmpdir(),
 			`letra-init-external-${Date.now()}-${Math.random().toString(36).slice(2)}`,
 		);
-		useWorkspaceFixture(tmpRoot);
 		homeDir = join(tmpRoot, "home");
 		previousExitCode = process.exitCode;
 		process.exitCode = undefined;
@@ -72,13 +70,13 @@ describe("init keeps Letra data outside the project by default (ITEM-12)", () =>
 		await init(dir, { yes: true });
 
 		const dataDir = join(homeDir, ".letra", "workspaces", "meu-projeto");
-		expect(existsSync(join(fixtureDir(dataDir), "workflow.json"))).toBe(true);
+		expect(existsSync(join(dataDir, "workflow.json"))).toBe(true);
 		expect(existsSync(join(dir, ".letra-link"))).toBe(false);
-		expect(existsSync(fixtureDir(dir))).toBe(false);
-		const registered = JSON.parse(readFileSync(join(fixtureDir(dataDir), "workspace.json"), "utf8"));
+		expect(existsSync(join(dir, ".letra"))).toBe(false);
+		const registered = JSON.parse(readFileSync(join(dataDir, "workspace.json"), "utf8"));
 		expect(registered.folders).toHaveLength(1);
 		expect(registered.folders[0].path.replace(/\\/g, "/").toLowerCase()).toBe(dir.replace(/\\/g, "/").toLowerCase());
-		const definitions = join(fixtureDir(dataDir), "workflow-definitions");
+		const definitions = join(dataDir, "workflow-definitions");
 		const published = readdirSync(definitions).some((id) =>
 			existsSync(join(definitions, id, "versions", "v1.json")),
 		);
@@ -95,7 +93,7 @@ describe("init keeps Letra data outside the project by default (ITEM-12)", () =>
 		const { init } = await loadInit();
 		const dir = project("no-local");
 		await init(dir, { yes: true });
-		expect(existsSync(fixtureDir(dir))).toBe(false);
+		expect(existsSync(join(dir, ".letra"))).toBe(false);
 		expect(existsSync(join(homeDir, ".letra", "workspaces", "no-local", "context.md"))).toBe(true);
 	});
 
@@ -138,7 +136,7 @@ describe("init keeps Letra data outside the project by default (ITEM-12)", () =>
 
 		// The old markers are no longer read: a folder with only .letra/ is initialized normally.
 		const old = project("old-format");
-		mkdirSync(fixtureDir(old));
+		mkdirSync(join(old, ".letra"));
 		await init(old, { yes: true });
 		expect(existsSync(join(homeDir, ".letra", "workspaces", "old-format", "workflow.json"))).toBe(true);
 	});

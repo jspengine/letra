@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Workflow } from "../commands/flow-init.js";
 import { buildSpecCatalog, readSpecCatalog, restoreDisposition, specCatalogPath, validateSpecCatalog, writeSpecCatalog } from "./service.js";
@@ -81,7 +81,7 @@ describe("spec catalog", () => {
 
 	it("writes and reads the canonical inventory in the resolved Letra data directory", () => {
 		const catalog = writeSpecCatalog(root, workflow);
-		expect(specCatalogPath(root)).toBe(join(".letra", "derived", "spec-catalog.json"));
+		expect(specCatalogPath(root)).toBe(relative(root, join(fixtureDir(root), "derived", "spec-catalog.json")));
 		expect(readSpecCatalog(root)).toEqual(catalog);
 		const dispositionFile = JSON.parse(readFileSync(join(fixtureDir(root), "derived", "spec-dispositions.json"), "utf8")) as { records: Array<{ specId: string; disposition: string; rationale: string; decidedBy: string; rollbackRef: string }> };
 		expect(dispositionFile.records).toHaveLength(5);

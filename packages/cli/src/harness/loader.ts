@@ -22,7 +22,8 @@ import type {
 	StageActivityContextConfig,
 	StagePhases,
 } from "./types";
-import { getLetraDir } from "./../workspace/resolver.js";
+import { resolveDataDir } from "./../workspace/resolver.js";
+import { getLetraDir as getHomeLetraDir } from "../workspace/index.js";
 import { getHarnessPath, getLegacyHarnessPath, isHarnessDir } from "../workspace/resolution.js";
 export { ensureSharedHarness } from "../workspace/resolution.js";
 
@@ -38,8 +39,10 @@ export const DEFAULT_HARNESS_VERSION = "v0.2.0";
  *   - getHarnessPath(version)       → ~/.letra/shared-harness/{version}  (bootstrapped by `flow serve`)
  */
 export function resolveHarnessRoot(cwd: string, version = DEFAULT_HARNESS_VERSION): string {
-	const local = join(getLetraDir(cwd), "harness", version);
-	if (existsSync(local)) return local;
+	// With no workspace there is no local harness: only the global fallbacks apply.
+	const dataDir = resolveDataDir(cwd);
+	const local = join(dataDir ?? getHomeLetraDir(), "harness", version);
+	if (dataDir && existsSync(local)) return local;
 	// Externalized shared harness is the source of truth outside the workspace;
 	// the legacy location is kept only for workspaces created before it.
 	// Global directories must hold a usable harness: an empty one (left by a

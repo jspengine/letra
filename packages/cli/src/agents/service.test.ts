@@ -15,7 +15,7 @@ describe("agent registry", () => {
 		const registry = loadAgents(root, workflow);
 		expect(registry.version).toBe("1");
 		expect(registry.agents[0].displayName).toBe("Implementador");
-		expect(JSON.parse(readFileSync(join(root, "agents.json"), "utf8")).version).toBe("1");
+		expect(JSON.parse(readFileSync(join(fixtureDir(root), "agents.json"), "utf8")).version).toBe("1");
 	});
 	it("supports CRUD", () => {
 		const root = mkdtempSync(join(tmpdir(), "letra-agents-"));
