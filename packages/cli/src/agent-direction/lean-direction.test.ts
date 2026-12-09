@@ -479,7 +479,9 @@ describe("AC8: --full is the direction of before, field by field", () => {
 		const root = fixture();
 		const expectSame = async (args: string[], target: { itemId?: string; runId?: string }) => {
 			const fullRaw = await cliJson(root, [...args, "--full"]);
-			const { generatedAt: _fullAt, ...full } = fullRaw;
+			// ITEM-137: the CLI stamps the workspace it used on every answer; the fallback direction has no such field.
+			expect(fullRaw.workspace).toMatchObject({ resolution: expect.stringMatching(/^(explicit|suggested|selected)$/) });
+			const { generatedAt: _fullAt, workspace: _workspace, ...full } = fullRaw;
 			const { generatedAt: _expectedAt, ...expected } = JSON.parse(
 				JSON.stringify({ ...resolveFallbackDirection(root, target), scope: full.scope }),
 			);

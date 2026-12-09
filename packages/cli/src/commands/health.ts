@@ -15,6 +15,7 @@ import {
 } from "../health-record.js";
 import { loadWorkflow, detectExistingTools } from "./flow-init.js";
 import { generateAdapters } from "../adapters/generate.js";
+import { withWorkspaceOf } from "../workspace/entry.js";
 
 export default function () {
 	const cmd = new Command("health").description(
@@ -29,7 +30,7 @@ export default function () {
 			const summary = getSummary(record);
 
 			if (options.json) {
-				console.log(JSON.stringify({ summary, entries: record.entries }, null, 2));
+				console.log(JSON.stringify(withWorkspaceOf({ summary, entries: record.entries }, root), null, 2));
 				return;
 			}
 

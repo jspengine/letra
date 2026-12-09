@@ -9,6 +9,7 @@
  */
 import { resolve } from "node:path";
 import { resolveSessionExecutor } from "../identity/session-executor.js";
+import { findAmbiguity, workspaceContext } from "../workspace/entry.js";
 
 export const SESSION_START_FAILED = "SESSION_START_RESUME_UNAVAILABLE";
 
@@ -18,12 +19,27 @@ export function unavailableContext(reason: string): string {
 	return `Letra resume indisponível (${SESSION_START_FAILED}): ${detail}. Próximo passo: letra doctor`;
 }
 
+/**
+ * ITEM-137: the first line of the session says which workspace it is in, where, and how it
+ * was decided (explicit, suggested or selected). A folder in several workspaces lists them.
+ */
+export function workspaceLine(cwd: string): string {
+	const ambiguous = findAmbiguity(cwd);
+	if (ambiguous) {
+		const names = ambiguous.options.map((option) => `${option.name} (${option.id})`).join(", ");
+		return `Workspace: indefinido, a pasta pertence a vários: ${names}. Próximo passo: letra open <nome> ou select_workspace.`;
+	}
+	const workspace = workspaceContext(cwd);
+	return `Workspace: ${workspace.id ?? "sem id"} em ${workspace.path} · resolution: ${workspace.resolution}`;
+}
+
 /** The context to inject for a session started in `cwd`. Never throws. */
 export async function sessionStartContext(cwd: string, now = Date.now()): Promise<string> {
 	try {
 		const { buildResume, renderResume } = await import("../agent-direction/resume.js");
 		const executor = resolveSessionExecutor()?.id ?? null;
-		return renderResume(buildResume(resolve(cwd), now, executor));
+		return `${workspaceLine(cwd)}
+${renderResume(buildResume(resolve(cwd), now, executor))}`;
 	} catch (error) {
 		return unavailableContext(error instanceof Error ? error.message : String(error));
 	}

@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { Command, Option } from "commander";
 import { surfacePayload } from "../domain-operations/compact-result.js";
+import { withWorkspaceOf } from "../workspace/entry.js";
 import { resolveCliActor, resolveCliOnBehalfOf } from "../identity/agent-runtime.js";
 import { resolveSessionExecutor } from "../identity/session-executor.js";
 import { presenceProofFor } from "../identity/policy-presence.js";
@@ -34,7 +35,7 @@ function collectEvidence(value: string, previous: string[]): string[] {
  */
 export function printJson(value: unknown): void {
 	// ITEM-92: an operation result prints its compact form; the direction stays in `letra direction`.
-	process.stdout.write(`${JSON.stringify(surfacePayload(value, resolveSessionExecutor()?.id), null, 2)}\n`);
+	process.stdout.write(`${JSON.stringify(withWorkspaceOf(surfacePayload(value, resolveSessionExecutor()?.id)), null, 2)}\n`);
 	if (isRejected(value)) process.exitCode = 1;
 }
 

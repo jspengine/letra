@@ -4,6 +4,7 @@ import { Command } from "commander";
 import { leanDirection } from "../agent-direction/lean.js";
 import { answerSince, INVALID_SINCE, invalidSinceMessage, isRevision } from "../agent-direction/since.js";
 import { presentForSession, resolveSessionExecutor } from "../identity/session-executor.js";
+import { withWorkspaceOf } from "../workspace/entry.js";
 
 export type DirectionScope = "run" | "item" | "workspace";
 
@@ -45,7 +46,7 @@ export function directionJson(
 	direction: ReturnType<typeof withDirectionScope>,
 	full: boolean,
 ): string {
-	return `${JSON.stringify(full ? direction : leanDirection(direction, root), null, 2)}\n`;
+	return `${JSON.stringify(withWorkspaceOf(full ? direction : leanDirection(direction, root), root), null, 2)}\n`;
 }
 
 /**
@@ -59,7 +60,10 @@ export function directionSinceJson(
 	full = false,
 ): string {
 	const answer = answerSince(direction, full ? direction : leanDirection(direction, root), since);
-	return "unchanged" in answer ? `${JSON.stringify(answer)}\n` : `${JSON.stringify(answer, null, 2)}\n`;
+	const stamped = withWorkspaceOf(answer, root);
+	return "unchanged" in answer ? `${JSON.stringify(stamped)}
+` : `${JSON.stringify(stamped, null, 2)}
+`;
 }
 
 const TEXT_LINE_LIMIT = 10;

@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { Command } from "commander";
 import { buildActivityContext } from "../activity-context/index.js";
 import type { ActivityContext, ActivityKind } from "../activity-context/index.js";
+import { withWorkspaceOf } from "../workspace/entry.js";
 
 function renderText(context: ActivityContext): string {
 	const lines: string[] = [];
@@ -82,7 +83,7 @@ export default function activityContextCommand() {
 			const context = buildActivityContext({ activity, workspaceRoot: root, runId: options.run, executorId: options.executor, itemId: options.item });
 
 			if (format === "json") {
-				console.log(JSON.stringify(context, null, 2));
+				console.log(JSON.stringify(withWorkspaceOf(context, root), null, 2));
 				return;
 			}
 

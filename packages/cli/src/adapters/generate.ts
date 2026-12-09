@@ -23,6 +23,7 @@ import {
 } from "./registry.js";
 import { mergeCursorHooks } from "./cursor-hooks.js";
 import { mergeMcpJsonConfig, retireLegacyVscodeMcp } from "./mcp-json-config.js";
+import { readWorkspaceId } from "../workspace/entry.js";
 import type { AdapterSource, GenerateOptions } from "./types.js";
 import { loadAgents } from "../agents/service.js";
 import { buildSkillInstructions } from "./skill-bridge.js";
@@ -104,6 +105,8 @@ export function renderAdapterFiles(
 			if (!options.quiet) console.warn(`  ${chalk.yellow("Skipped")} ${hooksArtifact.path}: ${(error as Error).message}`);
 		}
 	}
+	// ITEM-137: the MCP server starts bound to the workspace (`--workspace <id>`) when it is known.
+	const mcpWorkspaceId = readWorkspaceId(options.contentRoot ?? options.workspaceDir ?? root);
 	const mcpFiles = new Map<string, RenderedAdapterFile>();
 	for (const [artifactId, dialect] of Object.entries(MCP_JSON_CONFIG_ARTIFACTS)) {
 		const artifact = ADAPTER_ARTIFACTS[artifactId as keyof typeof MCP_JSON_CONFIG_ARTIFACTS];
@@ -115,7 +118,7 @@ export function renderAdapterFiles(
 		const existing = sibling ? sibling.content : existsSync(configPath) ? readFileSync(configPath, "utf-8") : "";
 		let content: string;
 		try {
-			content = mergeMcpJsonConfig(existing, dialect, artifact.path);
+			content = mergeMcpJsonConfig(existing, dialect, artifact.path, mcpWorkspaceId);
 		} catch (error) {
 			// A config de MCP do editor é do usuário; uma entrada própria ou um
 			// JSONC não podem travar a regeneração das instruções (flow move/sync).

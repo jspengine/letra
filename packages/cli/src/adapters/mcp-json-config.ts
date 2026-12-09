@@ -28,8 +28,9 @@ function isObject(value: unknown): value is JsonObject {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function letraMcpEntry(dialect: McpJsonDialect): JsonObject {
-	const base = { command: LETRA_COMMAND, args: [...LETRA_ARGS] };
+/** With a workspace id the server starts bound to it (ITEM-137): `--workspace <id>`. */
+export function letraMcpEntry(dialect: McpJsonDialect, workspaceId?: string | null): JsonObject {
+	const base = { command: LETRA_COMMAND, args: [...LETRA_ARGS, ...(workspaceId ? ["--workspace", workspaceId] : [])] };
 	return dialect === "mcpServers" ? base : { type: "stdio", ...base };
 }
 
@@ -38,7 +39,7 @@ function isLetraManaged(entry: JsonObject): boolean {
 	return entry.command === LETRA_COMMAND && args[0] === "mcp" && args[1] === "serve";
 }
 
-export function mergeMcpJsonConfig(content: string, dialect: McpJsonDialect, path: string): string {
+export function mergeMcpJsonConfig(content: string, dialect: McpJsonDialect, path: string, workspaceId?: string | null): string {
 	let doc: unknown = {};
 	if (content.trim().length > 0) {
 		try {
@@ -58,7 +59,7 @@ export function mergeMcpJsonConfig(content: string, dialect: McpJsonDialect, pat
 		throw new Error(`The existing "letra" server in "${path}" is not managed by Letra and will not be overwritten.`);
 	}
 
-	const next = { ...doc, [key]: { ...servers, letra: { ...(existing ?? {}), ...letraMcpEntry(dialect) } } };
+	const next = { ...doc, [key]: { ...servers, letra: { ...(existing ?? {}), ...letraMcpEntry(dialect, workspaceId) } } };
 	return `${JSON.stringify(next, null, 2)}\n`;
 }
 

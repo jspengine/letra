@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { Command } from "commander";
 import { buildUsageReport, formatUsageReport } from "../usage/report.js";
+import { withWorkspaceOf } from "../workspace/entry.js";
 
 /** `letra usage report [--item ITEM-N] [--json]` (ITEM-93 AC6/AC8). */
 export default function usageCommand(): Command {
@@ -25,7 +26,7 @@ export default function usageCommand(): Command {
 			const report = buildUsageReport(root, { itemId: options.item, estimates });
 			if (options.json) {
 				process.stdout.write(
-					`${JSON.stringify({ approximation: "Per-operation tokens are approximate: output of the message holding the Letra tool call plus the context growth of the next message.", ...report }, null, 2)}\n`,
+					`${JSON.stringify(withWorkspaceOf({ approximation: "Per-operation tokens are approximate: output of the message holding the Letra tool call plus the context growth of the next message.", ...report }, root), null, 2)}\n`,
 				);
 				return;
 			}

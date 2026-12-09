@@ -53,7 +53,7 @@ function mainRepositoryRoot(dir: string): string | null {
  */
 export function findWorkspacesForFolder(dir: string): WorkspaceSearch {
 	const target = canonicalPath(dir);
-	const mainRoot = mainRepositoryRoot(target);
+	let mainRoot: string | null | undefined;
 	const result: WorkspaceSearch = { matches: [], errors: [] };
 	const root = getWorkspacesDir();
 	if (!existsSync(root)) return result;
@@ -77,7 +77,11 @@ export function findWorkspacesForFolder(dir: string): WorkspaceSearch {
 			let via: WorkspaceMatch["via"] | null = null;
 			if (fold(target) === fold(folderPath)) via = "self";
 			else if (isInside(target, folderPath)) via = "subfolder";
-			else if (mainRoot && fold(mainRoot) === fold(folderPath)) via = "worktree";
+			else {
+				// git runs only when some workspace actually has folders to compare with.
+				if (mainRoot === undefined) mainRoot = mainRepositoryRoot(target);
+				if (mainRoot && fold(mainRoot) === fold(folderPath)) via = "worktree";
+			}
 			if (via) {
 				result.matches.push({ workspaceName, workspace, folder, via });
 				break; // one match per workspace

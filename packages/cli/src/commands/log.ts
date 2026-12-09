@@ -4,6 +4,7 @@ import { recordAgentUsage, type UsageHookPayload } from "../usage/record.js";
 import chalk from "chalk";
 import { Command } from "commander";
 import { queryLog, logEntry, pruneSessionLog } from "../session-log.js";
+import { withWorkspaceOf } from "../workspace/entry.js";
 
 export default function () {
 	const cmd = new Command("log").description("Session log — continuity between agent sessions");
@@ -36,7 +37,7 @@ export default function () {
 				});
 
 				if (options.json) {
-					console.log(JSON.stringify({ entries }, null, 2));
+					console.log(JSON.stringify(withWorkspaceOf({ entries }), null, 2));
 					return;
 				}
 
