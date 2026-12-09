@@ -57,7 +57,17 @@ import { getLetraDir, resolveWorkspaceRoot } from "./../workspace/resolver.js";
 import { signLocalOperation } from "../identity/signing.js";
 import { assertOperationLevel } from "../identity/guard.js";
 import { invalidWorkspaceDiagnostic } from "../workspace/integrity.js";
-import { withWorkspace, workspaceContextOf, type WorkspaceContext } from "../workspace/entry.js";
+import {
+	UNRESOLVED_WORKSPACE,
+	findAmbiguity,
+	findWorkspaceByRef,
+	listWorkspaceEntries,
+	withWorkspace,
+	workspaceContextOf,
+	type UnresolvedWorkspace,
+	type WorkspaceContext,
+} from "../workspace/entry.js";
+import { selectWorkspaceForProcess, type WorkspaceResolution } from "../workspace/resolver.js";
 
 interface ActiveSpecPayload {
 	name: string | null;
@@ -65,7 +75,7 @@ interface ActiveSpecPayload {
 	content: string | null;
 }
 
-function jsonText(value: unknown, executorId?: string | null, workspace?: WorkspaceContext) {
+function jsonText(value: unknown, executorId?: string | null, workspace?: WorkspaceContext | UnresolvedWorkspace) {
 	// ITEM-137: every answer says which workspace it came from and how it was chosen.
 	const payload = surfacePayload(value, executorId);
 	return {
@@ -163,7 +173,13 @@ export const HUMAN_BOUND_TOOLS: ReadonlySet<string> = new Set([
  * aqui custa contexto em toda sessão de clientes que não carregam schemas sob
  * demanda; o perfil `full` continua expondo tudo.
  */
+/** Tools that work before a workspace is resolved: they are how one gets resolved. */
+const WORKSPACE_FREE_TOOLS: ReadonlySet<string> = new Set(["list_workspaces", "select_workspace"]);
+
 export const AGENT_PROFILE_TOOLS: ReadonlySet<string> = new Set([
+	// 0. Escolher o workspace da sessão (ITEM-137).
+	"list_workspaces",
+	"select_workspace",
 	// 1. Orientar-se: direção vigente (já traz gates, operations e warnings),
 	//    spec do item e referências verificadas por SHA-256.
 	"get_direction",
@@ -201,22 +217,43 @@ export function exposesTool(name: string, options: LetraMcpServerOptions = {}): 
 }
 
 export function createLetraMcpServer(root: string, options: LetraMcpServerOptions = {}): McpServer {
-	const resolution = resolveWorkspaceRoot(root);
-	const workspaceDir = resolution.workspaceDir;
-	// An invalid link may point at a directory that no longer exists. Build the
-	// boundary from the caller's existing location in that case so MCP can
-	// return the structured diagnostic instead of throwing from realpathSync.
-	const boundary = createWorkspaceBoundary(
-		resolution.errorCode === "WORKSPACE_LINK_INVALID" ? resolution.locationPath : workspaceDir,
-	);
-	const workspaceRoot = resolution.errorCode === "WORKSPACE_LINK_INVALID"
-		? resolution.locationPath
-		: boundary.root;
-	// Preserve the caller's project location while the link is invalid so the
-	// operation gateway can emit WORKSPACE_LINK_INVALID before touching any
-	// canonical or local projection. A valid link continues to use its
-	// canonical workspace root.
-	const operationRoot = workspaceRoot;
+	// ITEM-137: the workspace is bound per call, not fixed by the folder the process started in. It starts
+	// from --workspace, LETRA_WORKSPACE or a folder in exactly one workspace.json; with none of them (or
+	// with several) the tools wait for `select_workspace`.
+	const auditedReads = new Set<string>();
+	let resolved = true;
+	let resolution = resolveWorkspaceRoot(root);
+	let workspaceDir = resolution.workspaceDir;
+	let boundary: WorkspaceBoundary;
+	let workspaceRoot: string;
+	let operationRoot: string;
+	let workspaceInfo: WorkspaceContext | UnresolvedWorkspace = UNRESOLVED_WORKSPACE;
+	const bindWorkspace = (next: WorkspaceResolution) => {
+		resolved = true;
+		resolution = next;
+		workspaceDir = next.workspaceDir;
+		// An invalid link may point at a directory that no longer exists. Build the
+		// boundary from the caller's existing location in that case so MCP can
+		// return the structured diagnostic instead of throwing from realpathSync.
+		boundary = createWorkspaceBoundary(next.errorCode === "WORKSPACE_LINK_INVALID" ? next.locationPath : workspaceDir);
+		// Preserve the caller's project location while the link is invalid so the
+		// operation gateway can emit WORKSPACE_LINK_INVALID before touching any
+		// canonical or local projection. A valid link continues to use its
+		// canonical workspace root.
+		workspaceRoot = next.errorCode === "WORKSPACE_LINK_INVALID" ? next.locationPath : boundary.root;
+		operationRoot = workspaceRoot;
+		workspaceInfo = workspaceContextOf(next);
+		auditedReads.clear();
+	};
+	const ambiguousAtStart = findAmbiguity(root);
+	if (ambiguousAtStart || (resolution.type === "local" && !existsSync(resolution.workspaceDir))) {
+		resolved = false;
+		boundary = createWorkspaceBoundary(root);
+		workspaceRoot = boundary.root;
+		operationRoot = workspaceRoot;
+	} else {
+		bindWorkspace(resolution);
+	}
 	// MCP is an agent transport. It never creates a human identity or derives one
 	// from local filesystem access; a trusted host must explicitly bind a session.
 	const mcpActor = () => {
@@ -229,7 +266,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		assertOperationLevel(workspaceRoot, actor, "local");
 		return actor;
 	};
-	const auditedReads = new Set<string>();
 	const server = new McpServer(
 		{ name: "letra", version: options.version ?? "0.0.0-dev" },
 		// ITEM-27: the orientation reaches an agent that read no file at all.
@@ -238,7 +274,6 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 	// ITEM-96: the executor of the session on the other end: the runtime, and the id of its session when the environment names one (else this server's pid).
 	const sessionExecutor = (): string | null =>
 		resolveSessionExecutor(process.env, { pid: process.pid, clientName: server.server.getClientVersion()?.name })?.id ?? null;
-	const workspaceInfo = workspaceContextOf(resolution);
 	const reply = (value: unknown) => jsonText(value, sessionExecutor(), workspaceInfo);
 	// ITEM-105: a client the executor registry does not know is accepted as `<name>:<session>`; this server says so once.
 	let unknownExecutorNoticed = false;
@@ -252,8 +287,42 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 	// Filtra a superfície exposta pelo perfil sem tocar em cada registro abaixo:
 	// tools fora do perfil simplesmente não são registradas (nem listadas).
 	const registerToolUnfiltered = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
-	server.registerTool = ((name: string, ...rest: unknown[]) =>
-		exposesTool(name, options) ? registerToolUnfiltered(name, ...rest) : undefined) as typeof server.registerTool;
+	const workspaceRequiredAnswer = () => {
+		const candidates = ambiguousAtStart && !resolved ? ambiguousAtStart.options.map((o) => o.name) : null;
+		return {
+			outcome: "rejected",
+			reasonCode: "WORKSPACE_REQUIRED",
+			reason: ambiguousAtStart && !resolved
+				? `A pasta ${ambiguousAtStart.folder} pertence a mais de um workspace; escolha um.`
+				: "Nenhum workspace foi escolhido para esta sessão.",
+			options: listWorkspaceEntries().workspaces
+				.filter((w) => !candidates || candidates.includes(w.name))
+				.map((w) => ({ id: w.id, name: w.name, path: w.path })),
+			nextCommand: 'select_workspace {"workspace":"<id ou nome>"}',
+			humanRequired: false,
+		};
+	};
+	server.registerTool = ((name: string, ...rest: unknown[]) => {
+		if (!exposesTool(name, options)) return undefined;
+		const last = rest.length - 1;
+		const handler = rest[last];
+		if (!WORKSPACE_FREE_TOOLS.has(name) && typeof handler === "function") {
+			rest[last] = (...args: unknown[]) => (resolved ? (handler as (...a: unknown[]) => unknown)(...args) : reply(workspaceRequiredAnswer()));
+		}
+		return registerToolUnfiltered(name, ...rest);
+	}) as typeof server.registerTool;
+	const registerResourceUnfiltered = server.registerResource.bind(server) as (...args: unknown[]) => unknown;
+	server.registerResource = ((...args: unknown[]) => {
+		const last = args.length - 1;
+		const callback = args[last];
+		if (typeof callback === "function") {
+			args[last] = (uri: URL, ...rest: unknown[]) =>
+				resolved
+					? (callback as (...a: unknown[]) => unknown)(uri, ...rest)
+					: resourceText(uri.href, JSON.stringify(withWorkspace(workspaceRequiredAnswer(), UNRESOLVED_WORKSPACE), null, 2));
+		}
+		return registerResourceUnfiltered(...args);
+	}) as typeof server.registerResource;
 	const readOnlyAnnotations = {
 		readOnlyHint: true,
 		destructiveHint: false,
@@ -313,6 +382,40 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		const workspace = invalidWorkspaceDiagnostic(workspaceRoot);
 		return workspace ? { reasonCode: workspace.code, workspace } : null;
 	};
+
+	server.registerTool(
+		"list_workspaces",
+		{
+			description: "Lista os workspaces do Letra com id, nome, caminho e pastas, e diz qual está em uso nesta sessão.",
+			inputSchema: {},
+			annotations: readOnlyAnnotations,
+		},
+		async () => reply({ ...listWorkspaceEntries(), current: workspaceInfo }),
+	);
+	server.registerTool(
+		"select_workspace",
+		{
+			description: "Escolhe o workspace desta sessão (id ou nome). Depois disso toda resposta usa resolution: selected.",
+			inputSchema: { workspace: z.string().trim().min(1) },
+			annotations: verificationAnnotations,
+		},
+		async ({ workspace: ref }: { workspace: string }) => {
+			const entry = findWorkspaceByRef(ref);
+			if (!entry) {
+				return reply({
+					outcome: "rejected",
+					reasonCode: "WORKSPACE_NOT_FOUND",
+					reason: `Workspace "${ref}" não encontrado.`,
+					options: listWorkspaceEntries().workspaces.map((w) => ({ id: w.id, name: w.name, path: w.path })),
+					nextCommand: "list_workspaces",
+					humanRequired: false,
+				});
+			}
+			selectWorkspaceForProcess(entry.name);
+			bindWorkspace(resolveWorkspaceRoot(root));
+			return reply({ outcome: "accepted", reasonCode: "WORKSPACE_SELECTED", reason: `Workspace "${entry.name}" escolhido para esta sessão.` });
+		},
+	);
 
 	server.registerTool(
 		"get_direction",

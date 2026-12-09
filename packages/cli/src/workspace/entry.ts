@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { findWorkspacesForFolder } from "./find.js";
+import { getWorkspacesDir } from "./index.js";
+import { parseWorkspaceFile, WorkspaceFileError } from "./schema.js";
 import { resolveWorkspaceRoot, type WorkspaceResolution } from "./resolver.js";
 
 /** How the workspace of a session was decided. */
@@ -29,6 +31,7 @@ export function readWorkspaceId(workspaceDir: string): string | null {
  * `selected` (select_workspace) is set by the MCP server, which owns that state.
  */
 export function choiceOf(resolution: WorkspaceResolution): WorkspaceChoice {
+	if (resolution.type === "selected") return "selected";
 	return resolution.type === "flag" || resolution.type === "env" ? "explicit" : "suggested";
 }
 
@@ -41,8 +44,16 @@ export function workspaceContext(root: string = process.cwd()): WorkspaceContext
 	return workspaceContextOf(resolveWorkspaceRoot(resolve(root)));
 }
 
+/** What an answer says while the session has no workspace yet (an MCP server waiting for `select_workspace`). */
+export interface UnresolvedWorkspace {
+	id: null;
+	path: null;
+	resolution: null;
+}
+export const UNRESOLVED_WORKSPACE: UnresolvedWorkspace = { id: null, path: null, resolution: null };
+
 /** Adds `workspace` to an answer. Anything that is not a plain object is returned as it is. */
-export function withWorkspace<T>(value: T, context: WorkspaceContext): T extends object ? T & { workspace: WorkspaceContext } : T {
+export function withWorkspace<T>(value: T, context: WorkspaceContext | UnresolvedWorkspace): T extends object ? T & { workspace: WorkspaceContext | UnresolvedWorkspace } : T {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return value as never;
 	// `{ unchanged: true, revision }` is the one-line answer of `--since` (ITEM-47, under 200 characters):
 	// it says nothing new, so the workspace the caller already knows is not repeated.
@@ -85,4 +96,35 @@ export function ambiguityMessage(found: AmbiguousWorkspace): string {
 		...lines,
 		`Próximo passo: letra <comando> --workspace <nome> (ou letra open <nome>)`,
 	].join("\n");
+}
+
+export interface WorkspaceListEntry {
+	id: string;
+	name: string;
+	path: string;
+	folders: Array<{ name: string; path: string; remote?: string }>;
+}
+
+/** Every workspace under ~/.letra/workspaces. An unreadable workspace.json is reported, never fatal. */
+export function listWorkspaceEntries(): { workspaces: WorkspaceListEntry[]; errors: Array<{ file: string; field: string; reason: string }> } {
+	const result: ReturnType<typeof listWorkspaceEntries> = { workspaces: [], errors: [] };
+	const root = getWorkspacesDir();
+	if (!existsSync(root)) return result;
+	for (const entry of readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+		const file = join(root, entry.name, "workspace.json");
+		if (!existsSync(file)) continue;
+		try {
+			const workspace = parseWorkspaceFile(file);
+			result.workspaces.push({ id: workspace.id, name: entry.name, path: join(root, entry.name), folders: workspace.folders });
+		} catch (error) {
+			if (error instanceof WorkspaceFileError) result.errors.push({ file: error.file, field: error.field, reason: error.reason });
+		}
+	}
+	return result;
+}
+
+/** Finds a workspace by id (`ws_…`) or by its directory name. */
+export function findWorkspaceByRef(ref: string): WorkspaceListEntry | null {
+	const { workspaces } = listWorkspaceEntries();
+	return workspaces.find((w) => w.id === ref) ?? workspaces.find((w) => w.name === ref) ?? null;
 }

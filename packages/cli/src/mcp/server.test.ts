@@ -212,6 +212,8 @@ describe("Letra MCP read-only server", () => {
 		try {
 			const tools = await client.listTools();
 			expect(tools.tools.map((tool) => tool.name)).toEqual([
+						"list_workspaces",
+						"select_workspace",
 						"get_direction",
 						"get_active_spec",
 						"get_health",
@@ -247,14 +249,14 @@ describe("Letra MCP read-only server", () => {
 					]);
 					expect(
 						tools.tools.filter((tool) => tool.annotations?.readOnlyHint === true).length,
-				).toBe(14);
+				).toBe(15);
 			expect(
 						tools.tools.filter((tool) => tool.annotations?.readOnlyHint === false).length,
-				).toBe(17);
+				).toBe(18);
 			expect(
 						tools.tools.filter((tool) => tool.inputSchema?.additionalProperties === false)
 						.length,
-				).toBe(25);
+				).toBe(26);
 
 			const direction = toolJson(
 				await client.callTool({ name: "get_direction", arguments: { itemId: "ITEM-1" } }),
