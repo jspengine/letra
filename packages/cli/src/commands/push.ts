@@ -39,22 +39,6 @@ export async function push(
 
 	const files: string[] = [];
 
-	// A project location contains only a lightweight pointer; governance stays
-	// in the workspace data directory and is never copied into the code checkout.
-	if (resolve(targetDir) !== resolve(workspaceDir)) {
-		const linkPath = join(targetDir, LINK_FILE);
-		if (existsSync(linkPath)) {
-			const linkedTarget = readFileSync(linkPath, "utf8").trim().split("\n")[0] ?? "";
-			if (!linkedTarget || resolve(targetDir, linkedTarget) !== resolve(workspaceDir)) {
-				console.log(chalk.red(`  Conflito: ${LINK_FILE} já aponta para outro workspace; nada foi alterado.`));
-				return;
-			}
-		} else {
-			files.push(LINK_FILE);
-			if (!dryRun) writeFileSync(linkPath, `${workspaceDir}\n`, "utf8");
-		}
-	}
-
 	// Determine which tools to use (per-location adapters override global tools)
 	const normalizedTarget = targetDir.replace(/\\/g, "/");
 	const relativeTarget = relative(process.cwd(), targetDir).replace(/\\/g, "/");

@@ -52,8 +52,9 @@ describe("init --workspace", () => {
 
 		const dataDir = join(homeDir, ".letra", "workspaces", "meu-produto");
 		expect(existsSync(dataDir)).toBe(true);
-		expect(existsSync(join(projectDir, LINK_FILE))).toBe(true);
-		expect(readFileSync(join(projectDir, LINK_FILE), "utf-8").trim()).toBe(dataDir);
+		expect(existsSync(join(projectDir, LINK_FILE))).toBe(false);
+		const registered = JSON.parse(readFileSync(join(dataDir, "workspace.json"), "utf-8"));
+		expect(registered.folders).toHaveLength(1);
 		expect(existsSync(join(projectDir, LETRA_FOLDER))).toBe(false);
 		expect(existsSync(join(projectDir, "letra.manifest.json"))).toBe(false);
 

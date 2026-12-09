@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { acFalsePosDetector } from "./ac-false-pos.js";
-import { init } from "../../commands/init.js";
 
 describe("ac-false-pos detector", () => {
 	let tmpDir: string;
@@ -20,7 +19,7 @@ describe("ac-false-pos detector", () => {
 	});
 
 	async function initProject() {
-		await init(tmpDir, { local: true });
+		mkdirSync(join(tmpDir, ".letra"), { recursive: true });
 	}
 
 	async function createSpec(name: string, accs: string[]) {

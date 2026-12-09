@@ -10,6 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { addFolder } from "../workspace/folders.js";
 import type { AdapterCapabilityProfile } from "@letra/types";
 import {
 	detectExistingTools,
@@ -389,24 +390,6 @@ export function planWorkspaceSetup(input: {
 		if (!existsSync(resolvedTarget) || !statSync(resolvedTarget).isDirectory()) {
 			throw new Error(`O projeto "${target.label}" não existe ou não é um diretório.`);
 		}
-		const linkPath = join(resolvedTarget, ".letra-link");
-		const linkBefore = existsSync(linkPath) ? readFileSync(linkPath, "utf-8") : undefined;
-		const linkAfter = `${normalizedRoot}\n`;
-		const linkMatches = linkBefore?.trim().replace(/\\/g, "/") === normalizedRoot;
-		operations.push({
-			kind: !linkBefore ? "create" : linkMatches ? "preserve" : "conflict",
-			path: linkPath.replace(/\\/g, "/"),
-			targetId: target.id,
-			reason: !linkBefore
-				? "Link rastreável para o harness central."
-				: linkMatches
-					? "O target já aponta para este workspace."
-					: "O target está vinculado a outro workspace.",
-			before: linkBefore,
-			after: linkAfter,
-			diff: buildLineDiff(linkBefore || "", linkAfter),
-		});
-
 		const renderedAdapters = renderAdapterFiles(resolvedTarget, target.adapters, {
 			source: "init",
 			quiet: true,

@@ -10,7 +10,6 @@ import focus from "./commands/focus.js";
 import healthCommand from "./commands/health.js";
 import logCommand from "./commands/log.js";
 import usageCommand from "./commands/usage.js";
-import migrateCommand from "./commands/migrate.js";
 import pulseCommand from "./commands/pulse.js";
 import sitrepCommand from "./commands/sitrep.js";
 import syncCommand from "./commands/sync.js";
@@ -57,7 +56,6 @@ program
 		"--workspace <name>",
 		"Workspace name in ~/.letra/workspaces (default: the project folder name)",
 	)
-	.option("--local", "Keep Letra data in .letra/ inside the project instead of ~/.letra")
 	.option("--no-tui", "Disable TUI wizard, use text prompts")
 	.option(
 		"--tool <ids>",
@@ -66,7 +64,7 @@ program
 	.option("--no-adapters", "Do not generate instruction files for any AI tool")
 	.option("--type <type>", "Project type: web-app, cli, library or mobile (default: web-app)")
 	.description(
-		"Initialize Letra: data in ~/.letra/workspaces/<name>, only .letra-link (git-ignored) in the project",
+		"Initialize Letra: data in ~/.letra/workspaces/<name>; the project folder is registered in its workspace.json",
 	)
 	.action((path, options) =>
 		// commander turns --no-tui into `tui: false`; init reads `noTui: false` as "text prompts".
@@ -74,7 +72,6 @@ program
 			yes: options.yes,
 			serve: options.serve,
 			workspace: options.workspace,
-			local: options.local,
 			tool: options.tool,
 			type: options.type,
 			// commander turns --no-adapters into `adapters: false` (and `true` by default).
@@ -214,7 +211,6 @@ program.addCommand(usageCommand());
 program.addCommand(pulseCommand());
 program.addCommand(sitrepCommand());
 program.addCommand(syncCommand());
-program.addCommand(migrateCommand());
 program.addCommand(doctorCommand());
 program.addCommand(specLintCommand());
 program.addCommand(specMigrateFrontmatterCommand());

@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { workspaceDirOfFolder } from "../test/workspace-of-folder.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,7 +53,7 @@ describe("AC1 — a failed Run write undoes the item claim", () => {
 		roots.push(project);
 		process.chdir(project);
 		await init(project, { workspace: `rollback-${Date.now()}`, yes: true, noTui: true });
-		const workspaceDir = readFileSync(join(project, ".letra-link"), "utf8").trim();
+		const workspaceDir = workspaceDirOfFolder(project);
 		roots.push(workspaceDir);
 		await backlogAdd(project, "Rollback");
 		await activateWorkOperation(project, { itemId: "ITEM-1", actor: resolveLocalIdentity(project).id, reason: "teste", expectedRevision: directionForOperation(project, { itemId: "ITEM-1" }).revision });

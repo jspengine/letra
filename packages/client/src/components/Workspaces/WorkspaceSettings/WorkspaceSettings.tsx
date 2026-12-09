@@ -118,8 +118,6 @@ export default function WorkspaceSettings({
 	const [savingAdapters, setSavingAdapters] = useState(false);
 
 	// Externalization state (ITEM-79)
-	const [migrating, setMigrating] = useState(false);
-	const [migrationError, setMigrationError] = useState("");
 
 	// Undo state
 	const undoTimerRef = useState<ReturnType<typeof setTimeout> | null>(null);
@@ -555,56 +553,6 @@ export default function WorkspaceSettings({
 	// ── Directory browser ──
 
 	// ── Externalization (ITEM-79) ──
-
-	async function handleMigrate() {
-		if (!workspace.root || migrating) return;
-		setMigrating(true);
-		setMigrationError("");
-		try {
-			const res = await fetch("/api/workflow/migrate-harness", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ workspaceRoot: workspace.root, clean: false }),
-			});
-			if (!res.ok) throw new Error(`Migration failed (${res.status})`);
-			const data = await res.json();
-			if (data.ok) {
-				toast("Workspace externalizado com sucesso", "success");
-				onRefreshWorkflow();
-			} else {
-				setMigrationError(data.message || "Erro ao externalizar");
-			}
-		} catch (error: unknown) {
-			setMigrationError((error as Error)?.message || "Erro ao externalizar");
-		} finally {
-			setMigrating(false);
-		}
-	}
-
-	async function handleCleanMigrate() {
-		if (!workspace.root || migrating) return;
-		setMigrating(true);
-		setMigrationError("");
-		try {
-			const res = await fetch("/api/workflow/migrate-harness", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ workspaceRoot: workspace.root, clean: true }),
-			});
-			if (!res.ok) throw new Error(`Migration failed (${res.status})`);
-			const data = await res.json();
-			if (data.ok) {
-				toast("Workspace externalizado e pasta original removida", "success");
-				onRefreshWorkflow();
-			} else {
-				setMigrationError(data.message || "Erro ao externalizar");
-			}
-		} catch (error: unknown) {
-			setMigrationError((error as Error)?.message || "Erro ao externalizar");
-		} finally {
-			setMigrating(false);
-		}
-	}
 
 	async function browseDir(path?: string) {
 		setDirLoading(true);
@@ -1431,8 +1379,8 @@ export default function WorkspaceSettings({
 										style={{ color: "var(--color-text-secondary)" }}
 									>
 										Os arquivos do workspace (workflow.json, harness, specs,
-										memories) podem ser externalizados para fora do projeto,
-										mantendo apenas o link .le.etra-link.
+										memories) ficam em ~/.letra/workspaces; o projeto só é
+										registrado em workspace.json.
 									</p>
 									{workspace.dataDir ? (
 										<div
@@ -1450,32 +1398,6 @@ export default function WorkspaceSettings({
 											Atualizar localização
 										</Button>
 									)}
-
-									{migrationError && (
-										<p
-											className="text-caption"
-											style={{ color: "var(--color-error)" }}
-										>
-											{migrationError}
-										</p>
-									)}
-									<div className="flex items-center gap-2">
-										<Button
-											size="sm"
-											loading={migrating}
-											onClick={handleMigrate}
-										>
-											Migrar para diretório externo
-										</Button>
-										<Button
-											size="sm"
-											variant="secondary"
-											loading={migrating}
-											onClick={handleCleanMigrate}
-										>
-											Migrar e remover origem
-										</Button>
-									</div>
 								</div>
 							)}
 						</div>

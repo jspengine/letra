@@ -1,6 +1,7 @@
 import { normalizeStageZone } from "@letra/types";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { addFolder } from "../../workspace/folders.js";
 import type {
 	UpdateWorkflowConfigResult,
 	Workflow,
@@ -91,27 +92,14 @@ function assertProjectDirectory(path: string): string {
 	return resolved;
 }
 
-function linkPathFor(locationPath: string): string {
-	return join(resolve(locationPath), ".letra-link");
-}
-
-function readLink(locationPath: string): string | null {
-	const path = linkPathFor(locationPath);
-	if (!existsSync(path)) return null;
-	return readFileSync(path, "utf-8").trim();
-}
-
-function writeLocationLink(locationPath: string, dataDir: string): void {
+/** 130.3: a location is registered as a folder of the workspace; no link file is written in the project. */
+function registerLocationFolder(locationPath: string, dataDir: string): void {
 	const resolved = assertProjectDirectory(locationPath);
-	writeFileSync(join(resolved, ".letra-link"), `${dataDir}\n`, "utf-8");
-}
-
-function removeLocationLinkIfOwned(locationPath: string, dataDir: string): boolean {
-	const path = linkPathFor(locationPath);
-	const current = readLink(locationPath);
-	if (!current || normalizedPath(current) !== normalizedPath(dataDir)) return false;
-	unlinkSync(path);
-	return true;
+	try {
+		addFolder(basename(resolve(dataDir)), resolved);
+	} catch {
+		// Already registered (or the name is taken): the folder list stays as it is.
+	}
 }
 
 export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): RouteHandler {
@@ -392,7 +380,7 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 					sendConfigRefusal(written, res);
 					return true;
 				}
-				for (const location of added) writeLocationLink(location.path, workspaceDir);
+				for (const location of added) registerLocationFolder(location.path, workspaceDir);
 				dependencies.broadcast();
 				sendJson(res, 200, added.length === 1 ? added[0] : { locations: added });
 			} catch (error) {
@@ -427,7 +415,7 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 					sendError(res, 404, "Location not found");
 					return true;
 				}
-				if (nextPath !== undefined) writeLocationLink(updated.path, workspaceDir);
+				if (nextPath !== undefined) registerLocationFolder(updated.path, workspaceDir);
 				dependencies.broadcast();
 				sendJson(res, 200, updated);
 			} catch (error) {
@@ -451,11 +439,8 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 					sendConfigRefusal(written, res);
 					return true;
 				}
-				const linkRemoved = removed
-					? removeLocationLinkIfOwned(removed.path, workspaceDir)
-					: false;
 				dependencies.broadcast();
-				sendJson(res, 200, { ok: true, linkRemoved });
+				sendJson(res, 200, { ok: true });
 			} catch (error) {
 				sendBodyError(error, res);
 			}
@@ -477,11 +462,10 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 					sendError(res, 404, "Location not found");
 					return true;
 				}
-				writeLocationLink(location.path, workspaceDir);
+				registerLocationFolder(location.path, workspaceDir);
 				sendJson(res, 200, {
 					ok: true,
 					location,
-					linkPath: normalizedPath(linkPathFor(location.path)),
 					dataDir: normalizedPath(workspaceDir),
 				});
 			} catch (error) {

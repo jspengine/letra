@@ -333,9 +333,7 @@ cd your-project
 letra init
 ```
 
-`letra init` keeps Letra's data outside your repository, in `~/.letra/workspaces/<name>`, named after the project folder. The project only gets a `.letra-link` file, which points to that folder and is added to `.gitignore`, since it holds a path of your machine. Use `--workspace <name>` to choose another name.
-
-To keep the data inside the project instead, in a `.letra/` folder, run `letra init --local`.
+`letra init` keeps Letra's data outside your repository, in `~/.letra/workspaces/<name>`, named after the project folder. The project folder gets no Letra file: it is registered in the workspace's `workspace.json`. Use `--workspace <name>` to choose another name.
 
 #### Choosing your AI tools
 

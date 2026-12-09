@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import chalk from "chalk";
 import ora from "ora";
 import { flowServeAction } from "./flow-serve.js";
-import { generateAdapters } from "../adapters/generate.js";
 import { detectLanguage } from "../adapters/language-registry.js";
 import {
 	ADAPTER_IDS,
@@ -21,7 +20,6 @@ import {
 	toolLabel,
 	type ValidInitFlags,
 } from "./init-tools.js";
-import { writeWorkflow } from "./flow-init.js";
 import type { Workflow } from "./flow-init.js";
 import {
 	ensureDefaultHarness,
@@ -29,7 +27,9 @@ import {
 	initWorkspace,
 	slugifyWorkspaceName,
 } from "../workspace/index.js";
-import { LETRA_FOLDER, LINK_FILE, clearWorkspaceCache, getLetraDir } from "./../workspace/resolver.js";
+import { clearWorkspaceCache } from "./../workspace/resolver.js";
+import { addFolder } from "../workspace/folders.js";
+import { findWorkspacesForFolder } from "../workspace/find.js";
 import { resolveCliActor } from "../identity/agent-runtime.js";
 import { PUBLISH_INITIAL_VERSION_COMMAND, prepareInitialWorkflowVersion, publishInitialWorkflowVersion } from "../workflow-versions/bootstrap.js";
 import { signWithHumanPresence } from "../identity/presence.js";
@@ -177,8 +177,6 @@ export interface InitOptions {
 	yes?: boolean;
 	serve?: boolean;
 	workspace?: string;
-	/** ITEM-12: keep the data in `.letra/` inside the project (the old default). */
-	local?: boolean;
 	noTui?: boolean;
 	/** ITEM-100: `--tool a,b`, the AI tools to set up. */
 	tool?: string;
@@ -255,21 +253,6 @@ function writeGovernanceTemplates(dataDir: string, lang: string | null, projectT
 	writeFileSync(join(dataDir, "config.json"), adaptConfig(projectType));
 }
 
-/**
- * ITEM-12 AC5: the link holds an absolute path of this machine, so it never
- * belongs in the repository. Appends it once, keeping every existing line and
- * the file's own line ending.
- */
-export function ensureGitignoreEntry(projectRoot: string, entry: string): void {
-	const path = join(projectRoot, ".gitignore");
-	const current = existsSync(path) ? readFileSync(path, "utf-8") : "";
-	const lines = current.split(/\r?\n/).map((line) => line.trim());
-	if (lines.includes(entry) || lines.includes(`/${entry}`)) return;
-	const eol = current.includes("\r\n") ? "\r\n" : "\n";
-	const separator = current && !current.endsWith("\n") ? eol : "";
-	writeFileSync(path, `${current}${separator}${entry}${eol}`, "utf-8");
-}
-
 /** ITEM-101: which governance files still have nothing in them, so the person knows what to fill. */
 function printGovernanceSummary(dataDir: string): void {
 	const missing = unfilledGovernanceFiles(dataDir);
@@ -296,17 +279,15 @@ function printToolSummary(root: string, setup: InitSetup): void {
 }
 
 /**
- * Undoes a failed external init: the workspace directory, the link if it was
- * written, and the adapter files this run created in the project. What the
- * project already had is left alone.
+ * Undoes a failed external init: the workspace directory (with its registered folder) and the
+ * adapter files this run created in the project. What the project already had is left alone.
  */
-function undoExternalInit(root: string, workspaceDir: string, created: string[], linkWritten: boolean): void {
+function undoExternalInit(root: string, workspaceDir: string, created: string[]): void {
 	try {
 		rmSync(workspaceDir, { recursive: true, force: true });
 	} catch {
 		// Best effort: the original error is what the person needs to see.
 	}
-	if (linkWritten) rmSync(join(root, LINK_FILE), { force: true });
 	for (const relative of created) {
 		const path = join(root, relative);
 		rmSync(path, { force: true });
@@ -332,32 +313,22 @@ export async function init(targetPath?: string, options: InitOptions = {}) {
 		return;
 	}
 
-	// ITEM-12 AC7: an initialized project is left as it is. Both markers are
-	// checked on the project itself: getLetraDir would follow the link.
-	const localDir = join(root, LETRA_FOLDER);
-	const linkPath = join(root, LINK_FILE);
-	const existing = existsSync(linkPath) ? LINK_FILE : existsSync(localDir) ? `${LETRA_FOLDER}/` : null;
-	if (existing) {
+	// An initialized project is left as it is: a folder already registered in a workspace.json
+	// (130.1) is initialized. Old markers (.letra-link, .letra/) are no longer read.
+	const registered = findWorkspacesForFolder(root).matches;
+	if (registered.length > 0) {
+		const names = registered.map((match) => match.workspaceName).join(", ");
 		if (options.serve) {
-			console.log(chalk.cyan(`${existing} already exists — starting UI...`));
+			console.log(chalk.cyan(`${root} já está no workspace ${names} — starting UI...`));
 			await flowServeAction(targetPath, { open: true });
 			return;
 		}
-		console.log(chalk.yellow(`Projeto já inicializado: ${existing} existe em ${root}; nada foi alterado.`));
-		return;
-	}
-	if (options.local && options.workspace) {
-		console.log(chalk.red("Use --local (dados em .letra/ no projeto) ou --workspace <nome> (dados em ~/.letra), não os dois."));
-		process.exitCode = 1;
+		console.log(chalk.yellow(`Projeto já inicializado: ${root} está no workspace ${names}; nada foi alterado.`));
 		return;
 	}
 
 	const setup = await chooseSetup(root, options, flags);
-	if (options.local) {
-		await initLocal(root, targetPath, setup, options);
-		return;
-	}
-	// ITEM-12 AC1: external by default, named after the project folder.
+	// The data lives in ~/.letra/workspaces/<name>; the folder is registered in its workspace.json.
 	await initExternal(root, targetPath, options.workspace ?? basename(root), setup, options);
 }
 
@@ -381,7 +352,6 @@ async function initExternal(
 	const candidates = allAdapterFiles();
 	const presentBefore = new Set(candidates.filter((file) => existsSync(join(root, file))));
 	const createdByThisRun = () => candidates.filter((file) => existsSync(join(root, file)) && !presentBefore.has(file));
-	let linkWritten = false;
 	try {
 		mkdirSync(root, { recursive: true });
 		const { info } = initWorkspace(name);
@@ -389,6 +359,8 @@ async function initExternal(
 		const lang = detectLanguage(root);
 		// ITEM-12 AC3: the same governance files and templates as the local mode.
 		writeGovernanceTemplates(workspaceDir, lang, setup.projectType);
+		// 130.1: the folder where init ran is the first folder of the workspace. No link file, no .letra/.
+		addFolder(slugifyWorkspaceName(name), root);
 		const workflow = externalWorkspaceWorkflow(name, root, info.harnessVersion);
 		// ITEM-100: the chosen tools decide which adapters are generated, and are what `letra sync` uses later.
 		workflow.tools = setup.tools;
@@ -398,29 +370,24 @@ async function initExternal(
 		if (lang) workflow.language = lang;
 		writeFileSync(join(workspaceDir, "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
 		// ITEM-19 AC3: instruction files already in the project (e.g. from a
-		// previous workspace) become the new workspace's bootstrap. The link is
-		// not written yet (ITEM-81): the workspace directory is enough to resolve it.
+		// previous workspace) become the new workspace's bootstrap.
 		const { regenerateWorkspaceAdapters } = await import("./sync.js");
 		const regenerated = regenerateWorkspaceAdapters(workspaceDir);
 		if (!regenerated.ok) throw new Error(regenerated.error ?? "Falha ao gerar as instruções das ferramentas.");
 		for (const path of regenerated.conflicts) {
 			console.log(chalk.yellow(`  Arquivo de autoria humana preservado: ${path}`));
 		}
-		ensureGitignoreEntry(root, LINK_FILE);
 		// ITEM-35: without a published version no Run is created on claim.
 		// The publication asks the person to confirm; keep the spinner off the prompt.
 		spinner.stop();
 		const initialVersion = await publishInitialVersionForInit(workspaceDir);
-		// ITEM-81: the link comes last, so a failure never leaves a project that looks initialized.
-		writeFileSync(join(root, LINK_FILE), `${workspaceDir}\n`, "utf-8");
-		linkWritten = true;
 		clearWorkspaceCache();
 		const published = listWorkflowDefinitions(workspaceDir).some((definition) => definition.activeVersionId);
 		spinner.succeed(chalk.green(`Workspace "${name}" created`));
 		if (initialVersion) console.log(initialVersion);
 		console.log(`  ${chalk.gray("Data dir:")}  ${workspaceDir}`);
 		console.log(`  ${chalk.gray("Project:")}   ${root}`);
-		console.log(`  ${chalk.gray("Link:")}      ${join(root, LINK_FILE)} (ignorado pelo Git)`);
+		console.log(`  ${chalk.gray("Pasta:")}     ${root} (registrada em workspace.json)`);
 		console.log(`  ${chalk.gray("Harness:")}   ${info.harnessVersion}`);
 		printToolSummary(root, setup);
 		printGovernanceSummary(workspaceDir);
@@ -432,78 +399,15 @@ async function initExternal(
 		}
 		console.log(`    ${chalk.cyan("letra status")}               View workspace info`);
 		console.log(`    ${chalk.cyan("letra flow backlog")}         Manage backlog items`);
-		console.log(chalk.gray("  Para guardar os dados dentro do projeto, use: letra init --local"));
 	} catch (error) {
 		spinner.fail(chalk.red("Failed to create workspace"));
 		if (error instanceof Error) console.error(chalk.red(`  ${error.message}`));
-		undoExternalInit(root, workspaceDir, createdByThisRun(), linkWritten);
+		undoExternalInit(root, workspaceDir, createdByThisRun());
 		process.exitCode = 1;
 		return;
 	}
 	if (options.serve) {
 		console.log(`\n${chalk.cyan("Opening web UI...")}\n`);
 		await flowServeAction(targetPath, { open: true });
-	}
-}
-
-/** ITEM-12 AC2: `--local` keeps the previous default, `.letra/` in the project. */
-async function initLocal(
-	root: string,
-	targetPath: string | undefined,
-	setup: InitSetup,
-	options: InitOptions,
-): Promise<void> {
-	const letraDir = getLetraDir(root);
-	const spinner = ora("Initializing Letra...").start();
-
-	try {
-		const lang = detectLanguage(root);
-		writeGovernanceTemplates(letraDir, lang, setup.projectType);
-		console.log(`    ${chalk.gray("Created")} .letra/config.json`);
-
-		const tools = setup.tools;
-		if (tools.length > 0) generateAdapters(root, tools, { source: "init" });
-
-		spinner.succeed(chalk.green(".letra/ initialized successfully"));
-		printToolSummary(root, setup);
-		printGovernanceSummary(letraDir);
-		console.log("");
-		console.log("  Next steps:");
-		console.log(`    ${chalk.cyan("letra spec new <name>")}  Create your first spec`);
-		console.log(`    ${chalk.cyan("letra lint")}             Validate specs`);
-		console.log(`    ${chalk.cyan("letra init --serve")}   Open web UI to configure workflow`);
-
-		if (lang) {
-			const workflow: Workflow = {
-				version: "1.0",
-				name: resolve(root).split(/[\\/]/).pop() || "meu-projeto",
-				language: lang,
-				createdAt: new Date().toISOString(),
-				updatedAt: new Date().toISOString(),
-				stages: [
-					{ id: "backlog", name: "Backlog", order: 0, zone: "todo" },
-					{ id: "design", name: "Design", order: 1, zone: "doing" },
-					{ id: "code", name: "Code", order: 2, zone: "doing" },
-					{ id: "review", name: "Review", order: 3, zone: "doing" },
-					{ id: "done", name: "Done", order: 4, zone: "done" },
-				],
-				items: [],
-				tools,
-				...(preferredExecutorForTools(tools) ? { preferredExecutor: preferredExecutorForTools(tools) } : {}),
-			};
-			writeWorkflow(root, { workflow, source: "init", skipSitrep: true, quiet: true });
-		}
-
-		if (options.serve) {
-			console.log(`\n${chalk.cyan("Opening web UI...")}\n`);
-			await flowServeAction(targetPath, { open: true });
-			return;
-		}
-	} catch (error) {
-		spinner.fail(chalk.red("Failed to initialize Letra"));
-		if (error instanceof Error) console.error(chalk.red(`  ${error.message}`));
-		// The project was not initialized before this run (init checks it first), so `.letra/` is ours to remove.
-		rmSync(letraDir, { recursive: true, force: true });
-		process.exitCode = 1;
 	}
 }

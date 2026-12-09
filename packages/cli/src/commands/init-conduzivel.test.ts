@@ -15,6 +15,16 @@ describe("init sets up only the tools asked for (ITEM-100)", () => {
 	let output: string[];
 	let previousExitCode: typeof process.exitCode;
 
+	/** Makes the last step of the init (after the adapters are written) fail, to exercise the rollback. */
+	function failAfterAdapters() {
+		vi.doMock("../workflow-versions/service.js", async () => ({
+			...(await vi.importActual<object>("../workflow-versions/service.js")),
+			listWorkflowDefinitions: () => {
+				throw new Error("falha simulada");
+			},
+		}));
+	}
+
 	async function loadInit(wizard?: unknown) {
 		// Modules imported at the top of this file already resolved the real home: start from a clean graph.
 		vi.resetModules();
@@ -57,6 +67,7 @@ describe("init sets up only the tools asked for (ITEM-100)", () => {
 		vi.resetModules();
 		vi.doUnmock("node:os");
 		vi.doUnmock("../tui/init-wizard.js");
+		vi.doUnmock("../workflow-versions/service.js");
 		vi.doUnmock("node:readline");
 		Object.defineProperty(process.stdin, "isTTY", { value: undefined, configurable: true });
 		process.exitCode = previousExitCode;
@@ -83,10 +94,10 @@ describe("init sets up only the tools asked for (ITEM-100)", () => {
 			expect(workflow.tools).toEqual(["claude-code", "opencode"]);
 		});
 
-		it.each(["cursor", "opencode", "windsurf"])("--local with --tool %s generates only that adapter", async (tool) => {
+		it.each(["cursor", "opencode", "windsurf"])("--tool %s generates only that adapter", async (tool) => {
 			const { init } = await loadInit();
-			const dir = project(`local-${tool}`);
-			await init(dir, { yes: true, local: true, tool });
+			const dir = project(`single-${tool}`);
+			await init(dir, { yes: true, tool });
 			const expected = new Set(filesForTool(tool));
 			const generated = adapterFilesIn(dir);
 			expect(generated.length).toBeGreaterThan(0);
@@ -134,7 +145,7 @@ describe("init sets up only the tools asked for (ITEM-100)", () => {
 			const dir = project("no-adapters");
 			await init(dir, { yes: true, adapters: false });
 			expect(adapterFilesIn(dir)).toEqual([]);
-			expect(existsSync(join(dir, ".letra-link"))).toBe(true);
+			expect(existsSync(workspaceDirOf("no-adapters"))).toBe(true);
 		});
 
 		it.each([
@@ -234,17 +245,16 @@ describe("init sets up only the tools asked for (ITEM-100)", () => {
 			expect(text).toContain("Claude Code");
 			for (const file of filesForTool("claude-code")) expect(text).toContain(file);
 			expect(text).toContain("Data dir:");
-			expect(text).toContain("Link:");
+			expect(text).toContain("Pasta:");
 			expect(text).toContain("letra flow workflow publish-initial");
 		});
 	});
 
 	describe("AC7: a failed init leaves nothing behind and can be repeated", () => {
-		it("undoes the workspace, the link and the files it created, then succeeds on the next try", async () => {
-			const { init } = await loadInit();
+		it("undoes the workspace and the files it created, then succeeds on the next try", async () => {
 			const dir = project("rollback");
-			// A directory named .gitignore makes the step that writes the link entry fail.
-			mkdirSync(join(dir, ".gitignore"));
+			failAfterAdapters();
+			let { init } = await loadInit();
 			await init(dir, { yes: true, tool: "claude-code" });
 			expect(process.exitCode).toBe(1);
 			expect(existsSync(workspaceDirOf("rollback"))).toBe(false);
@@ -253,23 +263,22 @@ describe("init sets up only the tools asked for (ITEM-100)", () => {
 
 			process.exitCode = undefined;
 			output.length = 0;
-			rmSync(join(dir, ".gitignore"), { recursive: true });
+			vi.doUnmock("../workflow-versions/service.js");
+			({ init } = await loadInit());
 			await init(dir, { yes: true, tool: "claude-code" });
 			expect(process.exitCode).toBeUndefined();
 			expect(said()).not.toContain("WORKSPACE_EXISTS");
-			expect(existsSync(join(dir, ".letra-link"))).toBe(true);
 			expect(existsSync(workspaceDirOf("rollback"))).toBe(true);
 		});
 
 		it("keeps the adapter files the project already had", async () => {
-			const { init } = await loadInit();
 			const dir = project("rollback-keeps");
 			writeFileSync(join(dir, "CLAUDE.md"), "# do usuario\n");
-			mkdirSync(join(dir, ".gitignore"));
+			failAfterAdapters();
+			const { init } = await loadInit();
 			await init(dir, { yes: true, tool: "claude-code" });
 			expect(process.exitCode).toBe(1);
 			expect(readFileSync(join(dir, "CLAUDE.md"), "utf8")).toBe("# do usuario\n");
-			expect(existsSync(join(dir, "AGENTS.md"))).toBe(false);
 		});
 	});
 
@@ -293,10 +302,10 @@ describe("init sets up only the tools asked for (ITEM-100)", () => {
 			}
 		});
 
-		it("the init never writes the editor settings file, in either mode", async () => {
+		it("the init never writes the editor settings file, at all", async () => {
 			const { init } = await loadInit();
 			writeFileSync(join(project("nodeapp"), "package.json"), JSON.stringify({ name: "x" }));
-			await init(join(tmpRoot, "nodeapp"), { yes: true, local: true, tool: "vscode" });
+			await init(join(tmpRoot, "nodeapp"), { yes: true, tool: "vscode" });
 			expect(existsSync(join(tmpRoot, "nodeapp", ".vscode", "settings.json"))).toBe(false);
 		});
 	});

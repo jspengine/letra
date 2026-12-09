@@ -75,20 +75,6 @@ describe("adapter regeneration (ITEM-19/27)", () => {
 		expect(regenerateLocationAdapters(location, { tools: ["claude-code"] }).files.every((file) => file.action === "unchanged")).toBe(true);
 	});
 
-	it("AC3: linking a project to a workspace regenerates its instruction files", () => {
-		const workspace = tempDir("letra-regen-workspace-");
-		writeFileSync(join(workspace, "workflow.json"), JSON.stringify({ version: "1.0", name: "Linked", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", stages: [{ id: "code", name: "Code", order: 0 }], items: [], tools: [] }));
-		const project = tempDir("letra-regen-project-");
-		writeFileSync(join(project, ".letra-link"), `${workspace}\n`);
-		writeFileSync(join(project, "AGENTS.md"), STALE_SESSION);
-
-		const result = syncMirror(project, { direction: "link-to-workspace" });
-
-		expect(result.ok).toBe(true);
-		expect(result.filesUpdated).toContain(join(project, "AGENTS.md"));
-		expectBootstrap(readFileSync(join(project, "AGENTS.md"), "utf8"));
-	});
-
 	it("AC2: letra sync regenerates the location without writing workflow state, and dry-run is faithful", async () => {
 		const root = tempDir("letra-regen-sync-");
 		const workflowPath = join(root, "workflow.json");

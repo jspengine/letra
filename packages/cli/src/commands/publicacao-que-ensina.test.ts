@@ -33,7 +33,7 @@ describe("publication guidance (ITEM-102)", () => {
 		m.presence.setHumanPresenceConfirmerForTests(async () => null);
 		await m.init(dir, { yes: true, tool: "cursor" });
 		process.chdir(dir);
-		const workspaceDir = readFileSync(join(dir, ".letra-link"), "utf8").trim();
+		const workspaceDir = (await import("../test/workspace-of-folder.js")).workspaceDirOfFolder(dir);
 		const workflowId = m.versions.listWorkflowDefinitions(workspaceDir)[0]?.id ?? "";
 		const draft = m.versions.createWorkflowDraft(workspaceDir, workflowId, "human:local:test");
 		output.length = 0;
@@ -117,7 +117,7 @@ describe("publication guidance (ITEM-102)", () => {
 			m.presence.setHumanPresenceConfirmerForTests(async () => "NO_INTERACTIVE_TERMINAL");
 			await m.init(dir, { yes: true, tool: "cursor" });
 			process.chdir(dir);
-			const workspaceDir = readFileSync(join(dir, ".letra-link"), "utf8").trim();
+			const workspaceDir = (await import("../test/workspace-of-folder.js")).workspaceDirOfFolder(dir);
 			expect(m.versions.listWorkflowDefinitions(workspaceDir).some((d) => d.activeVersionId)).toBe(false);
 
 			let text = await run({ ...m, flow: m.flow } as never, ["publish-initial"]);

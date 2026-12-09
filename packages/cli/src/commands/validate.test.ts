@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, rmSync, statSync, utimesSync, writeFileSync } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { init } from "./init.js";
 import {
 	checkBinaryCriteria,
 	checkEmptySections,
@@ -17,7 +16,7 @@ describe("validate - checkSpecContent", () => {
 
 	beforeEach(async () => {
 		tmpDir = join(tmpdir(), `letra-validate-test-${Date.now()}`);
-		await init(tmpDir, { local: true });
+		mkdirSync(join(tmpDir, ".letra"), { recursive: true });
 		specDir = join(tmpDir, ".letra", "specs", "test-spec");
 		mkdirSync(specDir, { recursive: true });
 	});

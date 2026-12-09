@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { workspaceDirOfFolder } from "../test/workspace-of-folder.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,7 +45,7 @@ async function newWorkspace(): Promise<{ project: string; workspaceDir: string }
 	roots.push(project);
 	process.chdir(project);
 	await init(project, { workspace: `ws-${Date.now()}-${Math.random().toString(16).slice(2)}`, yes: true, noTui: true });
-	const workspaceDir = readFileSync(join(project, ".letra-link"), "utf8").trim();
+	const workspaceDir = workspaceDirOfFolder(project);
 	roots.push(workspaceDir);
 	return { project, workspaceDir };
 }
@@ -79,7 +80,7 @@ describe("AC2/AC3 — Run on claim and linkable spec in a new workspace", () => 
 		expect(direction.assignment).toMatchObject({ status: "assigned" });
 		expect(direction.mode).toBe("active");
 
-		const specDir = join(readFileSync(join(project, ".letra-link"), "utf8").trim(), "specs", "primeira");
+		const specDir = join(workspaceDirOfFolder(project), "specs", "primeira");
 		mkdirSync(specDir, { recursive: true });
 		writeFileSync(join(specDir, "spec.md"), "# Spec\n\n## Acceptance Criteria\n\n- [ ] **AC1**: x\n");
 		const linked = await linkItemSpecOperation(project, { itemId: "ITEM-1", specId: "primeira", runId: direction.run?.id ?? "", executorId: "codex", actor: "analyst", reason: "teste", expectedRevision: direction.revision });

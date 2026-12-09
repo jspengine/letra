@@ -64,49 +64,37 @@ describe("init keeps Letra data outside the project by default (ITEM-12)", () =>
 		rmSync(tmpRoot, { recursive: true, force: true });
 	});
 
-	it("AC1: creates the workspace named after the folder and leaves only the link and .gitignore in the project", async () => {
+	it("AC1: creates the workspace named after the folder and leaves no Letra marker in the project and registers the folder", async () => {
 		const { init } = await loadInit();
 		const dir = project("meu-projeto");
 		await init(dir, { yes: true });
 
 		const dataDir = join(homeDir, ".letra", "workspaces", "meu-projeto");
 		expect(existsSync(join(dataDir, "workflow.json"))).toBe(true);
-		expect(readFileSync(join(dir, ".letra-link"), "utf8").trim()).toBe(dataDir);
+		expect(existsSync(join(dir, ".letra-link"))).toBe(false);
 		expect(existsSync(join(dir, ".letra"))).toBe(false);
+		const registered = JSON.parse(readFileSync(join(dataDir, "workspace.json"), "utf8"));
+		expect(registered.folders).toHaveLength(1);
+		expect(registered.folders[0].path.replace(/\\/g, "/").toLowerCase()).toBe(dir.replace(/\\/g, "/").toLowerCase());
 		const definitions = join(dataDir, "workflow-definitions");
 		const published = readdirSync(definitions).some((id) =>
 			existsSync(join(definitions, id, "versions", "v1.json")),
 		);
 		expect(published).toBe(true);
-		// Only Letra's link and the git-ignore entry, besides the agent instruction files.
+		// Besides the agent instruction files, the project gets no Letra file at all.
 		const letraFiles = readdirSync(dir).filter(
 			(name) => name.startsWith(".letra") || name === ".gitignore",
 		);
-		expect(letraFiles.sort()).toEqual([".gitignore", ".letra-link"]);
+		expect(letraFiles).toEqual([]);
 		expect(process.exitCode).toBeUndefined();
 	});
 
-	it("AC2: --local keeps .letra/ in the project and writes no link", async () => {
+	it("AC2: init has no --local: the data never goes into the project", async () => {
 		const { init } = await loadInit();
-		const dir = project("local-project");
-		await init(dir, { yes: true, local: true });
-		expect(existsSync(join(dir, ".letra", "context.md"))).toBe(true);
-		expect(existsSync(join(dir, ".letra-link"))).toBe(false);
-		expect(existsSync(join(homeDir, ".letra", "workspaces", "local-project"))).toBe(false);
-	});
-
-	it("AC3: writes the same governance files and templates in both modes", async () => {
-		const { init } = await loadInit();
-		const external = project("same-a");
-		const local = project("same-b");
-		await init(external, { yes: true });
-		await init(local, { yes: true, local: true });
-		const dataDir = join(homeDir, ".letra", "workspaces", "same-a");
-		for (const file of GOVERNANCE_FILES) {
-			expect(readFileSync(join(dataDir, file), "utf8"), file).toBe(
-				readFileSync(join(local, ".letra", file), "utf8"),
-			);
-		}
+		const dir = project("no-local");
+		await init(dir, { yes: true });
+		expect(existsSync(join(dir, ".letra"))).toBe(false);
+		expect(existsSync(join(homeDir, ".letra", "workspaces", "no-local", "context.md"))).toBe(true);
 	});
 
 	it("AC4: applies the chosen agent tools in the external mode", async () => {
@@ -126,16 +114,6 @@ describe("init keeps Letra data outside the project by default (ITEM-12)", () =>
 		expect(existsSync(join(dir, ".windsurfrules"))).toBe(false);
 	});
 
-	it("AC5: adds .letra-link to an existing .gitignore once, keeping its lines and line ending", async () => {
-		const { init, ensureGitignoreEntry } = await loadInit();
-		const dir = project("with-gitignore");
-		writeFileSync(join(dir, ".gitignore"), "node_modules\r\ndist", "utf8");
-		await init(dir, { yes: true });
-		ensureGitignoreEntry(dir, ".letra-link");
-		const gitignore = readFileSync(join(dir, ".gitignore"), "utf8");
-		expect(gitignore).toBe("node_modules\r\ndist\r\n.letra-link\r\n");
-	});
-
 	it("AC6: refuses a workspace name in use with WORKSPACE_EXISTS, writing nothing in the project", async () => {
 		const { init } = await loadInit();
 		mkdirSync(join(homeDir, ".letra", "workspaces", "taken"), { recursive: true });
@@ -146,18 +124,20 @@ describe("init keeps Letra data outside the project by default (ITEM-12)", () =>
 		expect(readdirSync(dir)).toEqual([]);
 	});
 
-	it("AC7: leaves a project that already has .letra-link or .letra/ untouched", async () => {
+	it("AC7: leaves an already registered folder untouched, and ignores the old markers", async () => {
 		const { init } = await loadInit();
-		const linked = project("already-linked");
-		writeFileSync(join(linked, ".letra-link"), "C:/elsewhere\n", "utf8");
-		const local = project("already-local");
-		mkdirSync(join(local, ".letra"));
-		await init(linked, { yes: true });
-		await init(local, { yes: true });
-		expect(readdirSync(linked)).toEqual([".letra-link"]);
-		expect(readFileSync(join(linked, ".letra-link"), "utf8")).toBe("C:/elsewhere\n");
-		expect(readdirSync(local)).toEqual([".letra"]);
-		expect(readdirSync(join(local, ".letra"))).toEqual([]);
-		expect(existsSync(join(homeDir, ".letra", "workspaces"))).toBe(false);
+		const dir = project("registered");
+		await init(dir, { yes: true });
+		const before = readdirSync(dir).sort();
+		process.exitCode = undefined;
+		await init(dir, { yes: true, workspace: "another" });
+		expect(readdirSync(dir).sort()).toEqual(before);
+		expect(existsSync(join(homeDir, ".letra", "workspaces", "another"))).toBe(false);
+
+		// The old markers are no longer read: a folder with only .letra/ is initialized normally.
+		const old = project("old-format");
+		mkdirSync(join(old, ".letra"));
+		await init(old, { yes: true });
+		expect(existsSync(join(homeDir, ".letra", "workspaces", "old-format", "workflow.json"))).toBe(true);
 	});
 });
