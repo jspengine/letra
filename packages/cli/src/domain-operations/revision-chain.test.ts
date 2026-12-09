@@ -31,7 +31,7 @@ import {
 } from "./service.js";
 
 /** Tools of the agent profile that only read: they answer with no operation result. */
-const READ_ONLY_TOOLS = new Set(["get_direction", "get_active_spec", "load_reference"]);
+const READ_ONLY_TOOLS = new Set(["get_direction", "get_active_spec", "load_reference", "list_workspaces", "select_workspace"]);
 
 /**
  * ITEM-71: `next_work` is asked of the workspace, not of an item: it selects one and hands the

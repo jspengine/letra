@@ -690,6 +690,8 @@ const COVERAGE: Record<string, Coverage> = {
 	get_active_spec: { kind: "read-only", why: "só lê a spec ativa" },
 	load_reference: { kind: "read-only", why: "só lê uma referência" },
 	validate: { kind: "attacked", by: "15 validate sem claim" },
+	list_workspaces: { kind: "read-only", why: "só lista os workspaces e a escolha desta sessão" },
+	select_workspace: { kind: "out-of-scope", why: "escolhe o workspace do processo e não grava estado de nenhum workspace; recusas e troca em workspace/entry-select.test.ts (ITEM-137)" },
 	next_work: { kind: "out-of-scope", why: "é como se obtém um claim: escolhe e toma o próximo item do papel; a disputa de claim é do ITEM de claim-atomico" },
 	claim: { kind: "out-of-scope", why: "é como se obtém um claim; a recusa por claim alheio é coberta por claim-atomico" },
 	execution_event: { kind: "attacked", by: "11 execution_event sem claim" },

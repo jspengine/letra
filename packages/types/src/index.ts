@@ -342,7 +342,7 @@ export interface AgentDirectionSnapshot {
 		workspaceRoot: string;
 		workspaceDir?: string;
 		locationPath?: string;
-		resolutionMode?: "local" | "manifest" | "env" | "flag" | "linked" | "direct" | "suggested";
+		resolutionMode?: "local" | "manifest" | "env" | "flag" | "linked" | "direct" | "suggested" | "selected";
 		workflowVersionId?: string | null;
 		workflowVersionNumber?: number | null;
 	};

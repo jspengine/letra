@@ -8,10 +8,11 @@ import { runContextCostBench } from "../bench/context-cost.js";
 
 /**
  * mcp.tools_list.agent of origin/main before ITEM-93 (`npm run bench:context`, fixture mode):
- * 2265, plus the 122 of the tool `next_work` (ITEM-71), added on purpose. What this test
+ * 2265, plus the 122 of the tool `next_work` (ITEM-71) and the 331 of `list_workspaces` and
+ * `select_workspace` (ITEM-137), added on purpose. What this test
  * guards is the growth of `usage`, so the baseline moves with a new tool, never with a field.
  */
-const BASELINE_AGENT_TOOLS_LIST_TOKENS = 2387;
+const BASELINE_AGENT_TOOLS_LIST_TOKENS = 2718;
 
 describe("tools/list growth (AC7)", () => {
 	it("stays below 150 estimated tokens", async () => {
