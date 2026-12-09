@@ -302,7 +302,7 @@ export function adversaryWorkspace(options: AdversaryWorkspaceOptions = {}): Adv
 		runId = "run-adversary-gate";
 		createExecutionRun(root, {
 			id: runId,
-			workspaceId: root,
+			workspaceId: fixtureDir(root),
 			itemId: ADVERSARY_ITEM_ID,
 			binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" },
 			authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-adversary", grantedAt: now, revision: "sha256:grant" },

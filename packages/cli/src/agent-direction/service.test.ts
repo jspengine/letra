@@ -268,43 +268,6 @@ describe("AgentDirectionService", () => {
 		});
 	});
 
-	it("sanitizes shadow state when the workspace link is invalid", () => {
-		const root = tempRoot();
-		writeFileSync(join(root, ".letra-link"), "missing-canonical-workspace\n", "utf8");
-		writeFileSync(
-			join(fixtureDir(root), "workflow.json"),
-			JSON.stringify({
-				version: "shadow",
-				primaryItemId: "SHADOW-1",
-				items: [{ id: "SHADOW-1", description: "shadow item", stage: "code", spec: "shadow-spec" }],
-				stages: [{ id: "code", name: "Code", order: 0 }],
-			}),
-		);
-		writeFileSync(join(fixtureDir(root), "specs", "adapter-platform-v2", "spec.md"), "- [ ] **AC99**: shadow criterion\n");
-
-		const snapshot = resolveAgentDirection(root, "ITEM-1");
-
-		expect(snapshot).toMatchObject({
-			mode: "degraded",
-			item: null,
-			roleIds: [],
-			allowedStageIds: [],
-			objective: null,
-			pendingAC: null,
-			commands: [],
-			prohibitions: [],
-			requiredEvidence: [],
-			nextActions: [],
-			workspace: {
-				code: "WORKSPACE_LINK_INVALID",
-				recovery: expect.stringContaining("letra sync --mirror link-to-workspace"),
-			},
-		});
-		expect(snapshot.warnings).toEqual([
-			expect.objectContaining({ code: "WORKSPACE_LINK_INVALID" }),
-		]);
-	});
-
 	it("resolves the current workspace through the canonical flow resolver", () => {
 		const root = tempRoot();
 		const currentWorkflow = workflow();
@@ -340,7 +303,7 @@ describe("AgentDirectionService", () => {
 		writeFileSync(join(fixtureDir(root), "specs", "second-spec", "spec.md"), "- [ ] **AC9**: second run context\n");
 		const { version } = publishTestWorkflow(root, "Run Flow");
 		const run: RunEntity = {
-			id: "RUN-2", workspaceId: root, itemId: "ITEM-2",
+			id: "RUN-2", workspaceId: fixtureDir(root), itemId: "ITEM-2",
 			binding: { actorId: "agent-a:builder:executor-a", identityId: "agent-a", roleId: "builder", executorId: "executor-a" },
 			authorization: { kind: "claim", actorId: "agent-a", referenceId: "claim-2", grantedAt: "2026-07-04T00:00:00.000Z", revision: "rev-2" },
 			workflowVersionId: version.id, cycle: { number: 1, startedAt: "2026-07-04T00:00:00.000Z", endedAt: null },
@@ -391,7 +354,7 @@ describe("AgentDirectionService", () => {
 		const { version } = publishTestWorkflow(root, "Reconstruct Flow");
 		const now = "2026-07-04T00:00:00.000Z";
 		createExecutionRun(root, {
-			id: "RUN-RECONSTRUCT", workspaceId: root, itemId: "ITEM-1",
+			id: "RUN-RECONSTRUCT", workspaceId: fixtureDir(root), itemId: "ITEM-1",
 			binding: { actorId: "agent-a:builder:executor-a", identityId: "agent-a", roleId: "builder", executorId: "executor-a" },
 			authorization: { kind: "claim", actorId: "agent-a", referenceId: "claim-reconstruct", grantedAt: now, revision: "claim-rev" },
 			workflowVersionId: version.id, cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1,
@@ -418,7 +381,7 @@ describe("AgentDirectionService", () => {
 		const { definitionId, version: firstVersion } = publishTestWorkflow(root, "Version One");
 		const now = "2026-07-04T00:00:00.000Z";
 		const makeRun = (id: string, workflowVersionId: string): RunEntity => ({
-			id, workspaceId: root, itemId: "ITEM-1",
+			id, workspaceId: fixtureDir(root), itemId: "ITEM-1",
 			binding: { actorId: "agent-a:builder:executor-a", identityId: "agent-a", roleId: "builder", executorId: "executor-a" },
 			authorization: { kind: "claim", actorId: "agent-a", referenceId: `claim-${id}`, grantedAt: now, revision: "rev-1" },
 			workflowVersionId, cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1,

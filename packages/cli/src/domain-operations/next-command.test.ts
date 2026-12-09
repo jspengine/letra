@@ -57,9 +57,9 @@ function flowFixture({ stage, preferredExecutor }: FlowFixtureOptions): string {
 	useWorkspaceFixture(root);
 	roots.push(root);
 	const data = fixtureDir(root);
-	mkdirSync(join(fixtureDir(data), "identity"), { recursive: true });
+	mkdirSync(join(data, "identity"), { recursive: true });
 	writeFileSync(
-		join(fixtureDir(data), "identity", "local.json"),
+		join(data, "identity", "local.json"),
 		JSON.stringify({
 			id: "human:owner",
 			osUser: "owner",
@@ -67,14 +67,14 @@ function flowFixture({ stage, preferredExecutor }: FlowFixtureOptions): string {
 			createdAt: NOW,
 		}),
 	);
-	mkdirSync(join(fixtureDir(data), "specs", "next-command"), { recursive: true });
+	mkdirSync(join(data, "specs", "next-command"), { recursive: true });
 	writeFileSync(
-		join(fixtureDir(data), "specs", "next-command", "spec.md"),
+		join(data, "specs", "next-command", "spec.md"),
 		"# Spec\n\n## Acceptance Criteria\n- [ ] **AC1**: first criterion\n- [ ] **AC2**: second criterion\n",
 	);
 	const names = ["design", "code", "review", "security"];
 	writeFileSync(
-		join(fixtureDir(data), "workflow.json"),
+		join(data, "workflow.json"),
 		JSON.stringify(
 			{
 				version: "1.0",
@@ -99,7 +99,7 @@ function flowFixture({ stage, preferredExecutor }: FlowFixtureOptions): string {
 			2,
 		),
 	);
-	const harness = join(fixtureDir(data), "harness", "v0.2.0");
+	const harness = join(data, "harness", "v0.2.0");
 	for (const dir of ["flows", "roles", "gates"])
 		mkdirSync(join(harness, dir), { recursive: true });
 	const roles: Record<string, { stage: string; capabilities: string[] }> = {

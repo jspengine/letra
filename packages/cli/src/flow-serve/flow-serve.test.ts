@@ -31,10 +31,10 @@ function createWorkflow(root: string): void {
 
 	const letraDir = fixtureDir(root);
 	mkdirSync(letraDir, { recursive: true });
-	mkdirSync(join(fixtureDir(letraDir), "specs", "auth"), { recursive: true });
-	writeFileSync(join(fixtureDir(letraDir), "specs", "auth", "spec.md"), "# Auth\n\n## Outcome\n\nTest flow.\n\n## Acceptance Criteria\n\n- [x] **AC1**: ready\n");
+	mkdirSync(join(letraDir, "specs", "auth"), { recursive: true });
+	writeFileSync(join(letraDir, "specs", "auth", "spec.md"), "# Auth\n\n## Outcome\n\nTest flow.\n\n## Acceptance Criteria\n\n- [x] **AC1**: ready\n");
 	writeFileSync(
-		join(fixtureDir(letraDir), "workflow.json"),
+		join(letraDir, "workflow.json"),
 		JSON.stringify({
 			id: "wf-test",
 			name: "Test Workflow",

@@ -83,7 +83,7 @@ describe("AC1 - resume with one item in progress", () => {
 		const text = renderResume(resume);
 
 		expect(text.length).toBeLessThanOrEqual(RESUME_MAX_CHARS);
-		expect(text).toContain(root.replace(/\\/g, "/"));
+		expect(text).toContain(fixtureDir(root).replace(/\\/g, "/"));
 		expect(text).toContain(FIXTURE_ITEM_ID);
 		expect(text).toContain("code");
 		expect(text).toContain("implementer");
@@ -242,7 +242,7 @@ describe("AC6 - read only", () => {
 			Object.fromEntries(
 				Object.entries(files).filter(([path]) => !path.startsWith("session-log/")),
 			);
-		const before = strip(tree(root));
+		const before = strip(tree(fixtureDir(root)));
 		const names = Object.keys(before);
 		expect(names).toContain("workflow.json");
 		expect(names).toContain("runtime/runs.json");
@@ -253,7 +253,7 @@ describe("AC6 - read only", () => {
 		await resumeCommand().parseAsync([], { from: "user" });
 		await resumeCommand().parseAsync(["--json"], { from: "user" });
 
-		expect(strip(tree(root))).toEqual(before);
+		expect(strip(tree(fixtureDir(root)))).toEqual(before);
 	});
 });
 

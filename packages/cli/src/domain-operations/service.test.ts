@@ -433,7 +433,7 @@ describe("domain operations", () => {
 		const runId = "run-expired-claim-resume";
 		createExecutionRun(root, {
 			id: runId,
-			workspaceId: root,
+			workspaceId: fixtureDir(root),
 			itemId: "ITEM-1",
 			binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" },
 			authorization: { kind: "claim", actorId: "implementer", referenceId: "expired-claim", grantedAt: now, revision: "sha256:expired" },
@@ -549,7 +549,7 @@ describe("domain operations", () => {
 		const now = new Date().toISOString();
 		const runId = "run-timeout-wait-human";
 		createExecutionRun(root, {
-			id: runId, workspaceId: root, itemId: "ITEM-1",
+			id: runId, workspaceId: fixtureDir(root), itemId: "ITEM-1",
 			binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" },
 			authorization: { kind: "manual", actorId: "human:owner", referenceId: "fixture", grantedAt: now, revision: "sha256:fixture" },
 			workflowVersionId: pinnedVersionId, workflowStageId: "code",
@@ -725,7 +725,7 @@ describe("domain operations", () => {
 		const runId = "run-wrong-source-binding";
 		createExecutionRun(root, {
 			id: runId,
-			workspaceId: root,
+			workspaceId: fixtureDir(root),
 			itemId: "ITEM-1",
 			binding: { actorId: "reviewer", identityId: "reviewer", roleId: "reviewer", executorId: "codex" },
 			authorization: { kind: "manual", actorId: "human:owner", referenceId: "fixture", grantedAt: now, revision: "sha256:fixture" },
@@ -803,7 +803,7 @@ describe("domain operations", () => {
 		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1", "- [x] **AC1"));
 		const now = new Date().toISOString();
-		const run = { id: "run-passage", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-passage", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: { owner: "codex", expiresAt: new Date(Date.now() + 60_000).toISOString(), heartbeatAt: null, ttlMinutes: 1 }, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
+		const run = { id: "run-passage", workspaceId: fixtureDir(root), itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-passage", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: { owner: "codex", expiresAt: new Date(Date.now() + 60_000).toISOString(), heartbeatAt: null, ttlMinutes: 1 }, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
 		createExecutionRun(root, run);
 		const before = resolveDirection(root, { runId: run.id, executorId: "codex" });
 		const input = { itemId: "ITEM-1", targetStageId: "review", to: "reviewer", actor: "implementer", executorId: "codex", runId: run.id, summary: "Ready for review", evidence: ["tests passed"], expectedRevision: before.revision, reason: "Implementation is complete.", idempotencyKey: "passage-once" };
@@ -871,7 +871,7 @@ describe("domain operations", () => {
 		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1", "- [x] **AC1"));
 		const now = new Date().toISOString();
-		const run = { id: "run-recovery", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-recovery", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
+		const run = { id: "run-recovery", workspaceId: fixtureDir(root), itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-recovery", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
 		createExecutionRun(root, run);
 		const before = resolveDirection(root, { runId: run.id, executorId: "codex" });
 		const input = { itemId: "ITEM-1", targetStageId: "review", to: "reviewer", actor: "implementer", executorId: "codex", runId: run.id, summary: "Ready", evidence: ["passed"], expectedRevision: before.revision, reason: "Recover committed passage.", idempotencyKey: "passage-post-marker" };
@@ -899,7 +899,7 @@ describe("domain operations", () => {
 		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1", "- [x] **AC1"));
 		const now = new Date().toISOString();
-		const run = { id: "run-failed-passage", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-passage", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
+		const run = { id: "run-failed-passage", workspaceId: fixtureDir(root), itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-passage", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
 		createExecutionRun(root, run);
 		const before = resolveDirection(root, { runId: run.id, executorId: "codex" });
 		const workflowBefore = readFileSync(workflowPath, "utf8");
@@ -924,7 +924,7 @@ describe("domain operations", () => {
 		const dataRoot = getLetraDir(root);
 		const runsPath = join(fixtureDir(dataRoot), "runtime", "runs.json");
 		const now = new Date().toISOString();
-		createExecutionRun(root, { id: "run-cas", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual", actorId: "human:owner", referenceId: "grant-cas", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: "v1", workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" });
+		createExecutionRun(root, { id: "run-cas", workspaceId: fixtureDir(root), itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual", actorId: "human:owner", referenceId: "grant-cas", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: "v1", workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" });
 		const staleRuns = readFileSync(runsPath, "utf8");
 		updateExecutionRun(root, "run-cas", 1, (run) => ({ ...run, revision: 2, updatedAt: new Date().toISOString() }));
 		const workflow = JSON.parse(workflowBefore);
@@ -952,7 +952,7 @@ describe("domain operations", () => {
 		updateWorkflowDraft(root, definition.definition.id, { expectedRevision: 1, actor, content: draft });
 		const v2 = publishSigned(root, definition.definition.id, { expectedRevision: 2, actor, reason: "v2" });
 		const now = new Date().toISOString();
-		const run = { id: "run-migrate", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "agent:test", identityId: "test", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-1", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: v1.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
+		const run = { id: "run-migrate", workspaceId: fixtureDir(root), itemId: "ITEM-1", binding: { actorId: "agent:test", identityId: "test", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-1", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: v1.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
 		createExecutionRun(root, run);
 		// The public Run query (`letra direction --run`) is the revision operations compare (ITEM-39).
 		const before = resolveDirection(root, { runId: run.id });
@@ -978,7 +978,7 @@ describe("domain operations", () => {
 		const v1 = publishSigned(root, definition.definition.id, { expectedRevision: 1, actor, reason: "v1" });
 		createWorkflowDraft(root, definition.definition.id, actor, 1);
 		const now = new Date().toISOString();
-		const run = { id: "run-stale", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "agent:test", identityId: "test", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: actor, referenceId: "grant-1", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: v1.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
+		const run = { id: "run-stale", workspaceId: fixtureDir(root), itemId: "ITEM-1", binding: { actorId: "agent:test", identityId: "test", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: actor, referenceId: "grant-1", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: v1.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
 		createExecutionRun(root, run);
 		// The public Run query (`letra direction --run`) is the revision operations compare (ITEM-39).
 		const before = resolveDirection(root, { runId: run.id });
@@ -997,7 +997,7 @@ describe("domain operations", () => {
 		mkdirSync(join(fixtureDir(root), "specs", "controlled-operation"), { recursive: true });
 		writeFileSync(join(fixtureDir(root), "specs", "controlled-operation", "spec.md"), "# Spec\n- [ ] **AC1**: migration test\n");
 		const now = new Date().toISOString();
-		const run = { id: "run-unsigned", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "agent:test", identityId: "test", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-1", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: "missing-v1", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
+		const run = { id: "run-unsigned", workspaceId: fixtureDir(root), itemId: "ITEM-1", binding: { actorId: "agent:test", identityId: "test", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-1", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: "missing-v1", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
 		createExecutionRun(root, run);
 		const before = resolveAgentDirection(root, "ITEM-1");
 		const output = migrateRunWorkflowOperation(root, { runId: run.id, toWorkflowVersionId: "missing-v2", toStageId: "review", expectedRunRevision: 1, expectedRevision: before.revision, reason: "unauthorized", actor: "human:owner" });
@@ -1277,7 +1277,7 @@ describe("domain operations", () => {
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
 		writeFileSync(join(fixtureDir(root), "agents.json"), JSON.stringify({ version: "1", updatedAt: new Date().toISOString(), agents: [], runtimeBindings: [{ version: "1", id: "binding-implementer-codex", identityId: "implementer", roleId: "implementer", executorId: "codex", capabilities: ["write_code"], stageIds: ["code"], availability: "online-required", harnessVersion: "v0.2.0" }] }));
 		const now = new Date().toISOString();
-		const run = { id: "run-complete-ac", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-complete-ac", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
+		const run = { id: "run-complete-ac", workspaceId: fixtureDir(root), itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-complete-ac", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
 		createExecutionRun(root, run);
 		const direction = resolveDirection(root, { runId: run.id, executorId: "codex" });
 		const completed = completeAcOperation(root, { itemId: "ITEM-1", acId: "AC1", runId: run.id, executorId: "codex", expectedRevision: direction.revision, evidence: ["selected Run completion regression"], reason: "Complete the assigned criterion.", actor: "mcp:codex" });
@@ -2181,7 +2181,7 @@ it("allows a backward correction via rework operation without the destination ex
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
 		configurePassageRuntimeBindings(root);
 		const now = new Date().toISOString();
-		const run = { id: "run-human-gate", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-human-gate", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "waiting-human" as const };
+		const run = { id: "run-human-gate", workspaceId: fixtureDir(root), itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-human-gate", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "waiting-human" as const };
 		createExecutionRun(root, run);
 		// The public Run query (`letra direction --run`) is the revision operations compare (ITEM-39).
 		const before = resolveDirection(root, { runId: run.id });
@@ -2235,7 +2235,7 @@ it("allows a backward correction via rework operation without the destination ex
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
 		configurePassageRuntimeBindings(root);
 		const now = new Date().toISOString();
-		const run = { id: "run-human-gate-passage", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-human-gate-passage", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "waiting-human" as const };
+		const run = { id: "run-human-gate-passage", workspaceId: fixtureDir(root), itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-human-gate-passage", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "waiting-human" as const };
 		createExecutionRun(root, run);
 		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1", "- [x] **AC1"));
@@ -2339,7 +2339,7 @@ it("allows a backward correction via rework operation without the destination ex
 		Object.assign(workflow.items[0], { workflowVersionId: published.id, claimedBy: "implementer", claimExecutorId: "codex", claimExpiresAt: new Date(Date.now() + 60_000).toISOString() });
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
 		const now = new Date().toISOString();
-		const run = { id: "run-validation", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-validation", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
+		const run = { id: "run-validation", workspaceId: fixtureDir(root), itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-validation", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
 		createExecutionRun(root, run);
 		const direction = resolveDirection(root, { runId: run.id });
 		const validation = await runValidationOperation(root, { itemId: run.itemId, runId: run.id, expectedRevision: direction.revision, reason: "Validate the explicitly selected Run.", actor: "implementer", executorId: "codex" });

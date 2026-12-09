@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync } from "node:fs";
-import { join, resolve, dirname } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { getWorkspacesDir } from "./index.js";
 import { getWorkspacePath } from "./index.js";
 import { findWorkspacesForFolder } from "./find.js";
 import { WorkspaceRequiredError } from "./required.js";
@@ -73,8 +74,8 @@ function existingWorkspace(name: string): string | null {
  * Resolve the workspace for the folder `cwd` (or `process.cwd()`).
  *
  * Only four things name a workspace, in this order:
- * 1. `--workspace <name>` and LETRA_WORKSPACE (explicit; a name that does not exist is `none`)
- * 2. the workspace an MCP session selected (`selected`)
+ * 1. the workspace an MCP session selected (`selected`)
+ * 2. `--workspace <name>` and LETRA_WORKSPACE (explicit; a name that does not exist is `none`)
  * 3. a folder registered in exactly one workspace.json (`suggested`)
  * 4. otherwise `{ type: "none" }`
  *
@@ -94,6 +95,12 @@ export function resolveWorkspaceRoot(cwd?: string): WorkspaceResolution {
 }
 
 function compute(start: string): WorkspaceResolution {
+	// What the MCP session picked outranks everything, --workspace included (ITEM-137).
+	if (selectedWorkspaceName) {
+		const wsDir = existingWorkspace(selectedWorkspaceName);
+		if (wsDir) return resolution({ workspaceDir: wsDir, targetDir: start, workspaceRoot: wsDir, type: "selected" });
+	}
+
 	const explicit: Array<[string | null, "env" | "flag"]> = [
 		[getEnvWorkspace(), "env"],
 		[getFlagWorkspace(), "flag"],
@@ -101,21 +108,22 @@ function compute(start: string): WorkspaceResolution {
 	for (const [name, type] of explicit) {
 		if (!name) continue;
 		const wsDir = existingWorkspace(name);
-		if (wsDir) return resolution({ workspaceDir: wsDir, targetDir: start, workspaceRoot: dirname(wsDir), type });
+		if (wsDir) return resolution({ workspaceDir: wsDir, targetDir: start, workspaceRoot: wsDir, type });
 	}
 	// An explicit name that points nowhere never falls through to another rule.
 	if (explicit.some(([name]) => name)) return none(start);
 
-	if (selectedWorkspaceName) {
-		const wsDir = existingWorkspace(selectedWorkspaceName);
-		if (wsDir) return resolution({ workspaceDir: wsDir, targetDir: start, workspaceRoot: dirname(wsDir), type: "selected" });
+	// A workspace directory itself (a direct child of ~/.letra/workspaces holding workspace.json) is its own
+	// workspace: the MCP server and the orchestrator pass it around as their root.
+	if (existsSync(join(start, "workspace.json")) && sameDir(dirname(start), getWorkspacesDir())) {
+		return resolution({ workspaceDir: start, targetDir: start, workspaceRoot: start, type: "suggested" });
 	}
 
 	// ITEM-137: a folder registered in exactly one workspace.json points at that workspace.
 	const found = findWorkspacesForFolder(start).matches;
 	if (found.length === 1) {
 		const wsDir = getWorkspacePath(found[0].workspaceName);
-		return resolution({ workspaceDir: wsDir, targetDir: start, workspaceRoot: dirname(wsDir), type: "suggested" });
+		return resolution({ workspaceDir: wsDir, targetDir: start, workspaceRoot: wsDir, type: "suggested" });
 	}
 	return none(start);
 }
@@ -204,4 +212,9 @@ export async function ensureWorkspaceDir(resolution: WorkspaceResolution): Promi
 		mkdirSync(dir, { recursive: true });
 	}
 	return dir;
+}
+
+function sameDir(a: string, b: string): boolean {
+	const [x, y] = [resolve(a), resolve(b)];
+	return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y;
 }

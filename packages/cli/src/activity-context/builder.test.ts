@@ -320,7 +320,7 @@ describe("buildActivityContext", () => {
 		const version = publishSigned(dir, created.definition.id, { expectedRevision: 1, actor: "human:test", reason: "test Activity Context Run binding" });
 		const now = new Date().toISOString();
 		const run: RunEntity = {
-			id: "RUN-47", workspaceId: dir, itemId: "ITEM-47",
+			id: "RUN-47", workspaceId: fixtureDir(dir), itemId: "ITEM-47",
 			binding: { actorId: "agent-a:builder:executor-a", identityId: "agent-a", roleId: "builder", executorId: "executor-a" },
 			authorization: { kind: "manual", actorId: "human:test", referenceId: "grant-47", grantedAt: now, revision: "grant-rev" },
 			workflowVersionId: version.id, cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1,

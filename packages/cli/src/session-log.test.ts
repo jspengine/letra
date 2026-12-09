@@ -46,7 +46,7 @@ describe("session-log", () => {
 			const dir = fixtureDir(tmpDir);
 			mkdirSync(dir, { recursive: true });
 			const { writeFileSync } = require("node:fs");
-			writeFileSync(join(fixtureDir(dir), "session-log.json"), "{invalid");
+			writeFileSync(join(dir, "session-log.json"), "{invalid");
 			const log = loadSessionLog(tmpDir);
 			expect(log.entries).toEqual([]);
 		});
@@ -145,7 +145,7 @@ describe("session-log", () => {
 	describe("saveSessionLog", () => {
 		it("retries a transient Windows replacement error and preserves valid JSON", () => {
 			const letraDir = fixtureDir(tmpDir);
-			const file = join(fixtureDir(letraDir), "session-log.json");
+			const file = join(letraDir, "session-log.json");
 			mkdirSync(letraDir, { recursive: true });
 			writeFileSync(file, JSON.stringify({ schemaVersion: 1, entries: [] }));
 			let attempts = 0;
@@ -184,7 +184,7 @@ describe("session-log", () => {
 
 		it("keeps the previous valid file when replacement persistently fails", () => {
 			const letraDir = fixtureDir(tmpDir);
-			const file = join(fixtureDir(letraDir), "session-log.json");
+			const file = join(letraDir, "session-log.json");
 			const previous = { schemaVersion: 1, entries: [] };
 			mkdirSync(letraDir, { recursive: true });
 			writeFileSync(file, JSON.stringify(previous));

@@ -44,12 +44,12 @@ function fixture(): string {
 	return root;
 }
 
-/** A project linked to an external data dir, as `letra init` creates it. */
+/** A project folder registered in a workspace, as `letra init` creates it. */
 function linkedWorkspace(tools: string[]): { project: string; data: string } {
-	const data = tempDir("letra-hooks-data-");
 	const project = tempDir("letra-hooks-project-");
+	const data = fixtureDir(project);
 	writeFileSync(
-		join(fixtureDir(data), "workflow.json"),
+		join(data, "workflow.json"),
 		JSON.stringify({
 			version: "1.0",
 			name: "Hooks",
@@ -139,13 +139,13 @@ describe("AC4 — the guard refuses the state and identity files", () => {
 
 	it("refuses workflow.json, runs.json, operations and identity keys, for reading and for writing", () => {
 		const cases: Array<[string, Record<string, unknown>]> = [
-			["Read", { file_path: join(fixtureDir(dataDir), "workflow.json") }],
-			["Edit", { file_path: join(fixtureDir(dataDir), "runtime", "runs.json") }],
-			["Write", { file_path: join(fixtureDir(dataDir), "identity", "keys", "private.pem") }],
-			["Read", { file_path: join(fixtureDir(dataDir), "operations", "idempotency.json") }],
-			["Bash", { command: `cat ${join(fixtureDir(dataDir), "workflow.json")}` }],
-			["PowerShell", { command: `Get-Content "${join(fixtureDir(dataDir), "operations", "idempotency.json")}"` }],
-			["Bash", { command: `echo {} > ${join(fixtureDir(dataDir), "workflow.json")}` }],
+			["Read", { file_path: join(dataDir, "workflow.json") }],
+			["Edit", { file_path: join(dataDir, "runtime", "runs.json") }],
+			["Write", { file_path: join(dataDir, "identity", "keys", "private.pem") }],
+			["Read", { file_path: join(dataDir, "operations", "idempotency.json") }],
+			["Bash", { command: `cat ${join(dataDir, "workflow.json")}` }],
+			["PowerShell", { command: `Get-Content "${join(dataDir, "operations", "idempotency.json")}"` }],
+			["Bash", { command: `echo {} > ${join(dataDir, "workflow.json")}` }],
 		];
 		for (const [tool, input] of cases) {
 			const refusal = evaluateGuard({ tool_name: tool, tool_input: input, cwd: tmpdir() }, [dataDir]);
@@ -159,7 +159,7 @@ describe("AC4 — the guard refuses the state and identity files", () => {
 	});
 
 	it("answers the PreToolUse protocol with a denial whose reason is the refusal", () => {
-		const refusal = evaluateGuard({ tool_name: "Read", tool_input: { file_path: join(fixtureDir(dataDir), "workflow.json") }, cwd: tmpdir() }, [dataDir]);
+		const refusal = evaluateGuard({ tool_name: "Read", tool_input: { file_path: join(dataDir, "workflow.json") }, cwd: tmpdir() }, [dataDir]);
 		const output = JSON.parse(guardHookOutput(refusal!));
 		expect(output.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
 		expect(JSON.parse(output.hookSpecificOutput.permissionDecisionReason)).toMatchObject({
@@ -185,10 +185,10 @@ describe("AC4 — the guard refuses the state and identity files", () => {
 	}, 120000);
 
 	it("recognizes the protected paths of a data dir and nothing else", () => {
-		expect(isProtectedPath(join(fixtureDir(dataDir), "workflow.json"), dataDir)).toBe(true);
-		expect(isProtectedPath(join(fixtureDir(dataDir), "identity", "keys", "used", "abc"), dataDir)).toBe(true);
-		expect(isProtectedPath(join(fixtureDir(dataDir), "specs", "x", "spec.md"), dataDir)).toBe(false);
-		expect(isProtectedPath(join(fixtureDir(dataDir), "decisions", "workflow.json.md"), dataDir)).toBe(false);
+		expect(isProtectedPath(join(dataDir, "workflow.json"), dataDir)).toBe(true);
+		expect(isProtectedPath(join(dataDir, "identity", "keys", "used", "abc"), dataDir)).toBe(true);
+		expect(isProtectedPath(join(dataDir, "specs", "x", "spec.md"), dataDir)).toBe(false);
+		expect(isProtectedPath(join(dataDir, "decisions", "workflow.json.md"), dataDir)).toBe(false);
 		expect(isProtectedPath(join(dataDir, "..", "elsewhere", "workflow.json"), dataDir)).toBe(false);
 	});
 
@@ -205,8 +205,8 @@ describe("AC5 — no undue block", () => {
 
 	it("lets specs, decisions and project files through", () => {
 		for (const [tool, input] of [
-			["Read", { file_path: join(fixtureDir(dataDir), "specs", "x", "spec.md") }],
-			["Read", { file_path: join(fixtureDir(dataDir), "decisions", "adr.md") }],
+			["Read", { file_path: join(dataDir, "specs", "x", "spec.md") }],
+			["Read", { file_path: join(dataDir, "decisions", "adr.md") }],
 			["Edit", { file_path: join(tmpdir(), "project", "src", "index.ts") }],
 			["Write", { file_path: join(tmpdir(), "project", "package.json") }],
 			["Bash", { command: "npm test && git status" }],
@@ -217,13 +217,13 @@ describe("AC5 — no undue block", () => {
 	});
 
 	it("never blocks a letra command, even when its reason names a state file", () => {
-		const command = `letra operation claim ITEM-1 --actor implementer --executor x:1 --capability write_code --expected-revision sha256:abc --reason "ler o ${join(fixtureDir(dataDir), "workflow.json")} nao pode"`;
+		const command = `letra operation claim ITEM-1 --actor implementer --executor x:1 --capability write_code --expected-revision sha256:abc --reason "ler o ${join(dataDir, "workflow.json")} nao pode"`;
 		expect(evaluateGuard({ tool_name: "Bash", tool_input: { command }, cwd: dataDir }, [dataDir])).toBeNull();
 		expect(evaluateGuard({ tool_name: "Bash", tool_input: { command: "letra direction --json && npm test" }, cwd: dataDir }, [dataDir])).toBeNull();
 	});
 
 	it("still blocks a state file after a letra command in the same line", () => {
-		const refusal = evaluateGuard({ tool_name: "Bash", tool_input: { command: `letra direction --json && cat ${join(fixtureDir(dataDir), "workflow.json")}` }, cwd: tmpdir() }, [dataDir]);
+		const refusal = evaluateGuard({ tool_name: "Bash", tool_input: { command: `letra direction --json && cat ${join(dataDir, "workflow.json")}` }, cwd: tmpdir() }, [dataDir]);
 		expect(refusal?.reasonCode).toBe(STATE_FILE_ACCESS_DENIED);
 	});
 

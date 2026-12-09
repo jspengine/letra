@@ -120,7 +120,7 @@ export function legacyWorkspace() {
 		],
 		tools: [],
 	};
-	const workflowPath = join(fixtureDir(dataDir), "workflow.json");
+	const workflowPath = join(dataDir, "workflow.json");
 	writeFileSync(workflowPath, JSON.stringify(workflow, null, 2), "utf8");
 	return {
 		root,
