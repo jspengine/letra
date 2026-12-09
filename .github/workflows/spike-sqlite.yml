@@ -1,0 +1,36 @@
+name: spike-sqlite
+on:
+  workflow_dispatch:
+  push:
+    branches: [spike/sqlite-install]
+jobs:
+  spike:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        node: ['22.12.x', '22', '24']
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: spike/sqlite-install
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: node -v && npm -v && node -p "process.arch"
+      - name: node:sqlite
+        run: |
+          {
+            bash run.sh node-sqlite spike-node-sqlite
+            bash run.sh node-sqlite spike-node-sqlite-quiet
+          } | tee -a results.txt
+      - name: better-sqlite3
+        run: bash run.sh better-sqlite3 spike-better-sqlite3 | tee -a results.txt
+      - name: resumo
+        run: |
+          echo "### ${{ matrix.os }} / node ${{ matrix.node }} ($(node -v))" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"; sed "s/^/${{ matrix.os }}|$(node -v)|/" results.txt | tee -a "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,1 @@
+{"name":"spike-better-sqlite3","version":"0.0.1","private":true,"bin":{"spike-better-sqlite3":"bin/ok.js"},"engines":{"node":">=22"},"dependencies":{"better-sqlite3":"*"}}
