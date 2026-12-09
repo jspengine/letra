@@ -72,11 +72,13 @@ try {
 
 	console.log("[package] Initializing an isolated workspace with the shipped harness...");
 	run([cli, "init", "--workspace", "package-smoke", "--yes"], projectDir);
-	const workspaceDir = readFileSync(join(projectDir, ".letra-link"), "utf8").trim();
+	// The workspace lives under the isolated home; nothing links it from the project folder.
+	const workspaceDir = join(homeDir, ".letra", "workspaces", "package-smoke");
 	const relativeWorkspace = relative(homeDir, workspaceDir);
 	assert(!isAbsolute(relativeWorkspace) && !relativeWorkspace.startsWith(".."), "Workspace escaped the isolated home");
 	assert(existsSync(join(workspaceDir, "workflow.json")), "Workspace initialization failed");
 	assert(!existsSync(join(projectDir, ".letra")), "Initialization created a project-local harness");
+	assert(!existsSync(join(projectDir, ".letra-link")), "Initialization wrote a link into the registered folder");
 	const pulse = JSON.parse(run([cli, "pulse", "--json"], projectDir));
 	assert.equal(pulse.workspace, "package-smoke");
 	const port = await freePort();
