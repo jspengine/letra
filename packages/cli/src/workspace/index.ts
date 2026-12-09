@@ -59,7 +59,11 @@ export interface WorkspaceInfo {
 	name: string;
 	createdAt: string;
 	templateId: string;
+	/** Same value as `templateId`; the name 130.1 gives the field in `workspace.json`. */
+	template: string;
 	harnessVersion: string;
+	/** Folders and repositories of the workspace (130.1). Starts empty: nothing is registered implicitly. */
+	folders: Array<{ name: string; path: string; remote?: string }>;
 }
 
 export interface Manifest {
@@ -175,7 +179,9 @@ export function initWorkspace(name: string): { workspaceDir: string; info: Works
 		name,
 		createdAt: new Date().toISOString(),
 		templateId,
+		template: templateId,
 		harnessVersion,
+		folders: [],
 	};
 	ensureExternalWorkspaceLayout(workspaceDir, {
 		workspace: info as unknown as Record<string, unknown>,
