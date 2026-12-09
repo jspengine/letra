@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { resolveSessionExecutor } from "../identity/session-executor.js";
 import { Command } from "commander";
+import { withWorkspaceOf } from "../workspace/entry.js";
 
 export default function resumeCommand(): Command {
 	return new Command("resume")
@@ -11,6 +12,6 @@ export default function resumeCommand(): Command {
 		.action(async (options: { json?: boolean }) => {
 			const { buildResume, renderResume } = await import("../agent-direction/resume.js");
 			const resume = buildResume(resolve(process.cwd()), Date.now(), resolveSessionExecutor()?.id ?? null);
-			console.log(options.json ? JSON.stringify(resume, null, 2) : renderResume(resume));
+			console.log(options.json ? JSON.stringify(withWorkspaceOf(resume), null, 2) : renderResume(resume));
 		});
 }

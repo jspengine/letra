@@ -10,6 +10,7 @@ import { generateAdapters } from "../adapters/generate.js";
 import { getLetraDir } from "./../workspace/resolver.js";
 import { completeAcOperation } from "../domain-operations/service.js";
 import { resolveAgentDirection } from "../agent-direction/service.js";
+import { withWorkspaceOf } from "../workspace/entry.js";
 
 function explicitItemDirection(root: string, itemId?: string): ReturnType<typeof resolveAgentDirection> {
 	if (!itemId) throw new Error("Item alvo explícito obrigatório (--item ITEM-ID) quando não há Run selecionada.");
@@ -180,7 +181,7 @@ export default function acCommand() {
 				idempotencyKey: options.idempotencyKey,
 			});
 			if (result.outcome !== "accepted") throw new Error(`${result.reasonCode}: ${result.reason}`);
-			console.log(JSON.stringify(surfacePayload(result), null, 2));
+			console.log(JSON.stringify(withWorkspaceOf(surfacePayload(result)), null, 2));
 		});
 
 	cmd.command("list")
@@ -208,7 +209,7 @@ export default function acCommand() {
 					const content = readFileSync(specFile, "utf-8");
 					const lines = content.split("\n");
 					const pendings = listPendingACs(lines);
-					console.log(JSON.stringify({ spec, pending: pendings }, null, 2));
+					console.log(JSON.stringify(withWorkspaceOf({ spec, pending: pendings }), null, 2));
 					return;
 				}
 				listPendingAction(root, options.spec, options.item);

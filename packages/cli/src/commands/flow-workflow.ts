@@ -20,6 +20,7 @@ import {
 import { loadHarness, resolveHarnessRoot } from "../harness/loader.js";
 import { signWithHumanPresence } from "../identity/presence.js";
 import { printPublicationPreview, publicationRefusal, quoteArg, reportPublicationRefusal } from "../workflow-versions/publication-guidance.js";
+import { withWorkspaceOf } from "../workspace/entry.js";
 
 function section(title: string): void {
 	console.log(`\n${chalk.bold(title)}`);
@@ -27,7 +28,7 @@ function section(title: string): void {
 }
 
 function printJson(data: unknown): void {
-	console.log(JSON.stringify(data, null, 2));
+	console.log(JSON.stringify(withWorkspaceOf(data), null, 2));
 }
 
 /**

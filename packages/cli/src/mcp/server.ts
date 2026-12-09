@@ -57,6 +57,7 @@ import { getLetraDir, resolveWorkspaceRoot } from "./../workspace/resolver.js";
 import { signLocalOperation } from "../identity/signing.js";
 import { assertOperationLevel } from "../identity/guard.js";
 import { invalidWorkspaceDiagnostic } from "../workspace/integrity.js";
+import { withWorkspace, workspaceContextOf, type WorkspaceContext } from "../workspace/entry.js";
 
 interface ActiveSpecPayload {
 	name: string | null;
@@ -64,10 +65,12 @@ interface ActiveSpecPayload {
 	content: string | null;
 }
 
-function jsonText(value: unknown, executorId?: string | null) {
+function jsonText(value: unknown, executorId?: string | null, workspace?: WorkspaceContext) {
+	// ITEM-137: every answer says which workspace it came from and how it was chosen.
+	const payload = surfacePayload(value, executorId);
 	return {
 		// ITEM-92: an operation result is printed compact; `get_direction` has the direction.
-		content: [{ type: "text" as const, text: JSON.stringify(surfacePayload(value, executorId), null, 2) }],
+		content: [{ type: "text" as const, text: JSON.stringify(workspace ? withWorkspace(payload, workspace) : payload, null, 2) }],
 	};
 }
 
@@ -235,7 +238,8 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 	// ITEM-96: the executor of the session on the other end: the runtime, and the id of its session when the environment names one (else this server's pid).
 	const sessionExecutor = (): string | null =>
 		resolveSessionExecutor(process.env, { pid: process.pid, clientName: server.server.getClientVersion()?.name })?.id ?? null;
-	const reply = (value: unknown) => jsonText(value, sessionExecutor());
+	const workspaceInfo = workspaceContextOf(resolution);
+	const reply = (value: unknown) => jsonText(value, sessionExecutor(), workspaceInfo);
 	// ITEM-105: a client the executor registry does not know is accepted as `<name>:<session>`; this server says so once.
 	let unknownExecutorNoticed = false;
 	const withUnknownExecutorNotice = <T extends { warnings?: unknown }>(lean: T): T => {

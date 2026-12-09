@@ -3,6 +3,7 @@ import { Command } from "commander";
 import { inspectWorkspaceIntegrity } from "../workspace/integrity.js";
 import { type GovernanceNotFilled, detectGovernanceNotFilled } from "../workspace/governance-skeleton.js";
 import { detectStageDivergence, type StageDivergence } from "../workspace/stage-divergence.js";
+import { withWorkspaceOf } from "../workspace/entry.js";
 
 export type DoctorReport = ReturnType<typeof inspectWorkspaceIntegrity> & {
 	/** ITEM-73: things worth knowing that do not make the workspace invalid (they never change the exit code). */
@@ -26,7 +27,7 @@ export default function doctorCommand(): Command {
 		.action((options: { json?: boolean }) => {
 			const report = doctor();
 			if (options.json) {
-				process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+				process.stdout.write(`${JSON.stringify(withWorkspaceOf(report), null, 2)}\n`);
 				if (!report.ok) process.exitCode = 2;
 				return;
 			}

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, statSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, isAbsolute, resolve, dirname, delimiter } from "node:path";
 import { getWorkspacePath, detectManifest, ensureLetraDirs } from "./index.js";
+import { findWorkspacesForFolder } from "./find.js";
 
 export interface WorkspaceResolution {
 	dataDir: string;
@@ -11,7 +12,7 @@ export interface WorkspaceResolution {
 	workspaceRoot: string;
 	/** @deprecated use workspaceRoot */
 	projectRoot: string;
-	type: "local" | "manifest" | "env" | "flag" | "linked" | "direct";
+	type: "local" | "manifest" | "env" | "flag" | "linked" | "direct" | "suggested";
 	errorCode?: "WORKSPACE_LINK_INVALID";
 	errorMessage?: string;
 	linkPath?: string;
@@ -166,6 +167,18 @@ function resolution(
 export function resolveWorkspaceRoot(cwd?: string): WorkspaceResolution {
 	const start = resolve(cwd ?? process.cwd());
 	if (workspaceRootCache.has(start)) return workspaceRootCache.get(start)!;
+
+	// ITEM-137: a folder registered in exactly one workspace.json points at that workspace
+	// (130.1 `folders`). An explicit --workspace or LETRA_WORKSPACE always wins.
+	if (!getEnvWorkspace() && !getFlagWorkspace()) {
+		const found = findWorkspacesForFolder(start).matches;
+		if (found.length === 1) {
+			const wsDir = getWorkspacePath(found[0].workspaceName);
+			const suggested = resolution({ workspaceDir: wsDir, targetDir: start, workspaceRoot: dirname(wsDir), type: "suggested" });
+			workspaceRootCache.set(start, suggested);
+			return suggested;
+		}
+	}
 
 	let dir = start;
 	const originalCwd = start; // targetDir is the directory resolution started from
@@ -398,6 +411,7 @@ export function isWorkspaceMode(resolution: WorkspaceResolution): boolean {
 		resolution.type === "linked" ||
 		resolution.type === "env" ||
 		resolution.type === "flag" ||
+		resolution.type === "suggested" ||
 		resolution.type === "direct"
 	);
 }

@@ -20,6 +20,7 @@ import activityContextCommand from "./commands/activity-context.js";
 import directionCommand from "./commands/direction.js";
 import resumeCommand from "./commands/resume.js";
 import folderCommand from "./commands/folder.js";
+import { ambiguityMessage, findAmbiguity } from "./workspace/entry.js";
 import hookCommand from "./commands/hook.js";
 import mcpCommand from "./commands/mcp.js";
 import operationCommand from "./commands/operation.js";
@@ -218,4 +219,17 @@ program.addCommand(specMigrateFrontmatterCommand());
 program.addCommand(securityCommand());
 
 installWorkspaceBusyHandler();
+// ITEM-137: a folder in several workspaces has no workspace of its own. Stops before the command writes anything.
+const WORKSPACE_FREE_COMMANDS = new Set(["init", "open", "list", "folder", "help"]);
+program.hook("preAction", (_program, actionCommand) => {
+	let top = actionCommand;
+	while (top.parent && top.parent !== program) top = top.parent;
+	if (WORKSPACE_FREE_COMMANDS.has(top.name())) return;
+	const found = findAmbiguity();
+	if (found) {
+		console.error(ambiguityMessage(found));
+		process.exit(1);
+	}
+});
+
 program.parse();
