@@ -6,7 +6,7 @@ import { loadWorkflow } from "./flow-init.js";
 import { applyClaudeSessionHooks } from "../adapters/claude-session-hooks.js";
 import { regenerateLocationAdapters } from "../adapters/regenerate.js";
 import { applyUsageHook, type UsageHookResult } from "../adapters/claude-settings.js";
-import { clearWorkspaceCache, getLetraDir, LETRA_FOLDER, resolveWorkspaceRoot } from "./../workspace/resolver.js";
+import { clearWorkspaceCache, getLetraDir, resolveWorkspaceRoot } from "./../workspace/resolver.js";
 import { inspectWorkspaceIntegrity } from "../workspace/integrity.js";
 import { logEntry } from "../session-log.js";
 
@@ -125,7 +125,7 @@ export function syncMirror(rootPath: string, options: MirrorOptions) {
 	const root = resolve(rootPath);
 	const report = inspectWorkspaceIntegrity(root);
 		const canonicalWorkflow = join(report.resolution.workspaceDir, "workflow.json");
-	const projectedWorkflow = join(report.resolution.locationPath, LETRA_FOLDER, "workflow.json");
+	const projectedWorkflow = join(report.resolution.locationPath, ".letra", "workflow.json");
 	const filesUpdated: string[] = [];
 	const warnings: string[] = [];
 	const sameFile = (left: string, right: string) =>
@@ -153,9 +153,6 @@ export function syncMirror(rootPath: string, options: MirrorOptions) {
 		}
 	};
 
-	if (report.code === "WORKSPACE_LINK_INVALID") {
-		return { ok: false, code: "WORKSPACE_LINK_INVALID", filesUpdated, warnings: ["O .letra-link é inválido; corrija o destino antes de sincronizar dados."], report };
-	}
 	if (options.direction === "location-to-workspace" && report.drifts.some((drift) => drift.code === "WORKSPACE_PROJECTION_DRIFT")) {
 		return { ok: false, code: "WORKSPACE_SYNC_CONFLICT", filesUpdated, warnings: ["A projeção local diverge do workflow canônico; escolha uma direção explícita de recuperação antes de sobrescrever estado operacional."], report };
 	}

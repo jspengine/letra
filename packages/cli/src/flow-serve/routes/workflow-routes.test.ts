@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { UpdateWorkflowConfigOptions, Workflow } from "../../commands/flow-init.js";
 import { createRequestContext } from "../request-context.js";
 import { createWorkflowRoutes, type WorkflowRouteDependencies } from "./workflow-routes.js";
+import { fixtureDir, useWorkspaceFixture } from "../../test/workspace-fixture.js";
 
 function workflow(): Workflow {
 	return {
@@ -95,9 +96,9 @@ describe("workflow routes", () => {
 
 	it("exposes the canonical draft, validation, publication and rollback lifecycle", async () => {
 		tmpRoot = join(tmpdir(), `letra-workflow-versions-route-${Date.now()}`);
-		mkdirSync(join(tmpRoot, ".letra"), { recursive: true });
-		mkdirSync(join(tmpRoot, ".letra", "identity"), { recursive: true });
-		writeFileSync(join(tmpRoot, ".letra", "identity", "local.json"), JSON.stringify({ id: "human:test-session", osUser: "test-session", hostname: "test-host", createdAt: new Date().toISOString() }));
+		useWorkspaceFixture(tmpRoot);
+		mkdirSync(join(fixtureDir(tmpRoot), "identity"), { recursive: true });
+		writeFileSync(join(fixtureDir(tmpRoot), "identity", "local.json"), JSON.stringify({ id: "human:test-session", osUser: "test-session", hostname: "test-host", createdAt: new Date().toISOString() }));
 		const dependencies = deps();
 		const route = createWorkflowRoutes(dependencies);
 		const call = async (method: string, path: string, body?: unknown) => {
@@ -127,7 +128,7 @@ describe("workflow routes", () => {
 
 	it("rejects workflow mutations when no server-side human actor is resolved", async () => {
 		tmpRoot = join(tmpdir(), `letra-workflow-human-actor-route-${Date.now()}`);
-		mkdirSync(join(tmpRoot, ".letra"), { recursive: true });
+		useWorkspaceFixture(tmpRoot);
 		const dependencies = deps();
 		const route = createWorkflowRoutes(dependencies);
 		const call = async (method: string, path: string, body?: unknown) => {

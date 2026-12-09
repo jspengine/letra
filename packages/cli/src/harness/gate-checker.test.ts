@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { logEntry } from "../session-log.js";
 import { GateChecker } from "./gate-checker.js";
 import type { Gate, HarnessManifest } from "./types.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 
@@ -16,7 +17,7 @@ function fixture(): string {
 }
 
 function writeGateFile(root: string, gateId: string, content: string) {
-	const dir = join(root, ".letra", "harness", "gates");
+	const dir = join(fixtureDir(root), "harness", "gates");
 	mkdirSync(dir, { recursive: true });
 	writeFileSync(join(dir, `${gateId}.yaml`), content);
 }
@@ -46,7 +47,7 @@ describe("GateChecker", () => {
 	describe("checkHasSpecFile", () => {
 		it("returns allowed when item has linked spec dir", () => {
 			const root = fixture();
-			mkdirSync(join(root, ".letra", "specs", "spec-1"), { recursive: true });
+			mkdirSync(join(fixtureDir(root), "specs", "spec-1"), { recursive: true });
 
 			const checker = new GateChecker(root, declarativeBuiltins());
 			const result = checker.check("has-spec-file", {
@@ -93,9 +94,9 @@ describe("GateChecker", () => {
 	describe("checkAllAcsPassing", () => {
 		it("returns blocked when spec has pending ACs", () => {
 			const root = fixture();
-			mkdirSync(join(root, ".letra", "specs", "spec-1"), { recursive: true });
+			mkdirSync(join(fixtureDir(root), "specs", "spec-1"), { recursive: true });
 			writeFileSync(
-				join(root, ".letra", "specs", "spec-1", "spec.md"),
+				join(fixtureDir(root), "specs", "spec-1", "spec.md"),
 				"# Spec\n\n## Acceptance Criteria\n- [ ] **AC1**: pending\n- [x] **AC2**: done\n",
 			);
 
@@ -114,9 +115,9 @@ describe("GateChecker", () => {
 
 		it("returns blocked when done AC count exceeds logged ac_done entries", () => {
 			const root = fixture();
-			mkdirSync(join(root, ".letra", "specs", "spec-1"), { recursive: true });
+			mkdirSync(join(fixtureDir(root), "specs", "spec-1"), { recursive: true });
 			writeFileSync(
-				join(root, ".letra", "specs", "spec-1", "spec.md"),
+				join(fixtureDir(root), "specs", "spec-1", "spec.md"),
 				"# Spec\n\n## Acceptance Criteria\n- [x] **AC1**: done\n- [x] **AC2**: done without log\n",
 			);
 
@@ -135,9 +136,9 @@ describe("GateChecker", () => {
 
 		it("returns allowed when all ACs done and logged", () => {
 			const root = fixture();
-			mkdirSync(join(root, ".letra", "specs", "spec-1"), { recursive: true });
+			mkdirSync(join(fixtureDir(root), "specs", "spec-1"), { recursive: true });
 			writeFileSync(
-				join(root, ".letra", "specs", "spec-1", "spec.md"),
+				join(fixtureDir(root), "specs", "spec-1", "spec.md"),
 				"# Spec\n\n## Acceptance Criteria\n- [x] **AC1**: done\n- [x] **AC2**: done\n",
 			);
 			const item = {
@@ -595,7 +596,7 @@ describe("GateChecker", () => {
 
 	it("resolves versioned gate runtime in an externalized workspace", () => {
 		const root = fixture();
-		const dir = join(root, ".letra", "harness", "v0.2.0", "gates");
+		const dir = join(fixtureDir(root), "harness", "v0.2.0", "gates");
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(join(dir, "code-reviewed.yaml"), "id: code-reviewed\ntype: automated\nblocking: true\ncheck_type: validation\n");
 		const manifest = makeManifest({ "code-reviewed": { id: "code-reviewed", name: "Code Reviewed", type: "automated", blocking: true, blocksHandoff: false, description: "Test", check_type: "validation" } });

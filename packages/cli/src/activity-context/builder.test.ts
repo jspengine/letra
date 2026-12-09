@@ -7,13 +7,14 @@ import { buildActivityContext } from "./builder.js";
 import { createExecutionRun } from "../execution-runs/store.js";
 import { createWorkflowDefinition } from "../workflow-versions/service.js";
 import type { RunEntity } from "@letra/types";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 function createTestDir(): string {
 	const dir = join(
 		tmpdir(),
 		`letra-activity-context-${Date.now()}-${Math.random().toString(36).slice(2)}`,
 	);
-	mkdirSync(join(dir, ".letra", "specs"), { recursive: true });
+	mkdirSync(join(fixtureDir(dir), "specs"), { recursive: true });
 	return dir;
 }
 
@@ -43,11 +44,11 @@ function writeWorkflow(dir: string, overrides?: Record<string, unknown>) {
 		tools: ["opencode"],
 		...overrides,
 	};
-	writeFileSync(join(dir, ".letra", "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
+	writeFileSync(join(fixtureDir(dir), "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
 }
 
 function writeHarness(dir: string) {
-	const harnessRoot = join(dir, ".letra", "harness", "v0.2.0");
+	const harnessRoot = join(fixtureDir(dir), "harness", "v0.2.0");
 	mkdirSync(join(harnessRoot, "flows"), { recursive: true });
 	mkdirSync(join(harnessRoot, "gates"), { recursive: true });
 	mkdirSync(join(harnessRoot, "roles"), { recursive: true });
@@ -197,7 +198,7 @@ function writeHarness(dir: string) {
 }
 
 function writeSpec(dir: string, specName: string) {
-	const specDir = join(dir, ".letra", "specs", specName);
+	const specDir = join(fixtureDir(dir), "specs", specName);
 	mkdirSync(specDir, { recursive: true });
 	writeFileSync(
 		join(specDir, "spec.md"),
@@ -222,7 +223,7 @@ function writeFocus(
 	outcome = "Entregar contexto situacional por atividade.",
 ) {
 	writeFileSync(
-		join(dir, ".letra", "focus.md"),
+		join(fixtureDir(dir), "focus.md"),
 		[
 			`# Focus: ${specName}`,
 			"",
@@ -236,7 +237,7 @@ function writeFocus(
 
 function writeHealth(dir: string, entries: Record<string, unknown>[]) {
 	writeFileSync(
-		join(dir, ".letra", "health-record.json"),
+		join(fixtureDir(dir), "health-record.json"),
 		JSON.stringify(
 			{
 				schemaVersion: 1,
@@ -255,8 +256,8 @@ describe("buildActivityContext", () => {
 
 	beforeEach(() => {
 		dir = createTestDir();
-		writeFileSync(join(dir, ".letra", "context.md"), "# Context\n", "utf-8");
-		writeFileSync(join(dir, ".letra", "constitution.md"), "# Constitution\n", "utf-8");
+		writeFileSync(join(fixtureDir(dir), "context.md"), "# Context\n", "utf-8");
+		writeFileSync(join(fixtureDir(dir), "constitution.md"), "# Constitution\n", "utf-8");
 		writeHarness(dir);
 	});
 
@@ -308,7 +309,7 @@ describe("buildActivityContext", () => {
 	it("binds activity context to a selected Run and ignores workspace attention", () => {
 		writeWorkflow(dir);
 		writeSpec(dir, "activity-context");
-		const identityDir = join(dir, ".letra", "identity");
+		const identityDir = join(fixtureDir(dir), "identity");
 		mkdirSync(identityDir, { recursive: true });
 		writeFileSync(join(identityDir, "local.json"), JSON.stringify({ id: "human:test", osUser: "test", hostname: "test-host", createdAt: new Date().toISOString() }));
 		const created = createWorkflowDefinition(dir, {
@@ -319,7 +320,7 @@ describe("buildActivityContext", () => {
 		const version = publishSigned(dir, created.definition.id, { expectedRevision: 1, actor: "human:test", reason: "test Activity Context Run binding" });
 		const now = new Date().toISOString();
 		const run: RunEntity = {
-			id: "RUN-47", workspaceId: dir, itemId: "ITEM-47",
+			id: "RUN-47", workspaceId: fixtureDir(dir), itemId: "ITEM-47",
 			binding: { actorId: "agent-a:builder:executor-a", identityId: "agent-a", roleId: "builder", executorId: "executor-a" },
 			authorization: { kind: "manual", actorId: "human:test", referenceId: "grant-47", grantedAt: now, revision: "grant-rev" },
 			workflowVersionId: version.id, cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1,
@@ -540,7 +541,7 @@ describe("buildActivityContext", () => {
 			],
 		});
 
-	const harnessRoot = join(dir, ".letra", "harness", "v0.2.0");
+	const harnessRoot = join(fixtureDir(dir), "harness", "v0.2.0");
 		writeFileSync(
 			join(harnessRoot, "flows", "test-flow.yaml"),
 			[

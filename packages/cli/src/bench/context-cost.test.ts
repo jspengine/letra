@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { getLetraDir } from "../workspace/resolver.js";
 import { AGENT_PROFILE_TOOLS } from "../mcp/server.js";
 import { runBenchCli } from "./cli.js";
 import {
@@ -21,6 +22,7 @@ import {
 	type ContextCostReport,
 } from "./context-cost.js";
 import { createBenchFixture } from "./fixture.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // Each run builds a workspace, publishes a workflow and talks to an MCP server.
 const SLOW = 120_000;
@@ -28,6 +30,7 @@ const temp: string[] = [];
 
 function scratch(): string {
 	const dir = mkdtempSync(join(tmpdir(), "letra-bench-test-"));
+	useWorkspaceFixture(dir);
 	temp.push(dir);
 	return dir;
 }
@@ -193,8 +196,9 @@ describe("context-cost benchmark", () => {
 	it(
 		"AC8: --workspace measures a copy and never writes to the original",
 		async () => {
-			const workspace = createBenchFixture();
-			temp.push(workspace);
+			const folder = createBenchFixture();
+			temp.push(folder);
+			const workspace = getLetraDir(folder);
 			const before = treeSignature(workspace);
 			const base = scratch();
 			const result = await runBenchCli(

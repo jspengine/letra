@@ -21,6 +21,7 @@ import resumeCommand from "./commands/resume.js";
 import folderCommand from "./commands/folder.js";
 import openCommand from "./commands/open.js";
 import { ambiguityMessage, findAmbiguity } from "./workspace/entry.js";
+import { WorkspaceRequiredError, requireWorkspace } from "./workspace/required.js";
 import hookCommand from "./commands/hook.js";
 import mcpCommand from "./commands/mcp.js";
 import operationCommand from "./commands/operation.js";
@@ -217,8 +218,9 @@ program.addCommand(specMigrateFrontmatterCommand());
 program.addCommand(securityCommand());
 
 installWorkspaceBusyHandler();
-// ITEM-137: a folder in several workspaces has no workspace of its own. Stops before the command writes anything.
-const WORKSPACE_FREE_COMMANDS = new Set(["init", "open", "list", "folder", "help"]);
+// ITEM-137/138: a folder in several workspaces, or in none, has no workspace of its own. Stops before the command writes anything.
+// `mcp` waits for select_workspace (ITEM-137), `hook` must never break an agent session, `setup` is the board's init.
+const WORKSPACE_FREE_COMMANDS = new Set(["init", "open", "list", "folder", "help", "mcp", "hook", "setup"]);
 program.hook("preAction", (_program, actionCommand) => {
 	let top = actionCommand;
 	while (top.parent && top.parent !== program) top = top.parent;
@@ -226,6 +228,13 @@ program.hook("preAction", (_program, actionCommand) => {
 	const found = findAmbiguity();
 	if (found) {
 		console.error(ambiguityMessage(found));
+		process.exit(1);
+	}
+	try {
+		requireWorkspace();
+	} catch (error) {
+		if (!(error instanceof WorkspaceRequiredError)) throw error;
+		console.error(error.message);
 		process.exit(1);
 	}
 });

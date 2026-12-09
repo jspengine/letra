@@ -8,6 +8,7 @@ import { parseSimpleYaml } from "../harness/parse.js";
 import { createLetraMcpServer } from "../mcp/server.js";
 import { adversaryWorkspace, cleanupAdversaryWorkspaces } from "../test/adversary-workspace.js";
 import { executorForClientName, executorForTool, preferredExecutorForTools } from "./executor-ids.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // ITEM-105 (spec executor-neutro): the executor follows the tool, with no fixed default.
 
@@ -57,6 +58,7 @@ describe("the preferred executor comes from the chosen tools (AC2)", () => {
 
 		beforeEach(() => {
 			tmpRoot = mkdtempSync(join(tmpdir(), "letra-executor-neutro-"));
+			useWorkspaceFixture(tmpRoot);
 			homeDir = join(tmpRoot, "home");
 			vi.spyOn(console, "log").mockImplementation(() => undefined);
 			for (const variable of AGENT_VARIABLES) vi.stubEnv(variable, "");

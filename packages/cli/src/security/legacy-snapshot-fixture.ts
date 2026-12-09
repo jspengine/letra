@@ -11,6 +11,7 @@ import {
 	securityScopeFingerprint,
 	securityWorkspaceFingerprint,
 } from "./scoped-review.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 /**
  * Test support (ITEM-88): a workspace in the format before the snapshots moved
@@ -54,6 +55,7 @@ export const scannerEvidence = [
 
 export function legacyWorkspace() {
 	const root = mkdtempSync(join(tmpdir(), "letra-snapshot-refs-"));
+	useWorkspaceFixture(root);
 	roots.push(root);
 	mkdirSync(join(root, "src"), { recursive: true });
 	writeFileSync(join(root, "src", "changed.ts"), "import 'changed-package';\n", "utf8");
@@ -91,7 +93,7 @@ export function legacyWorkspace() {
 	// The old format: the report carried a full copy of the baseline in its context, sealed over it.
 	const legacyReport = { ...evaluated, context: { ...evaluated.context, baseline } };
 	legacyReport.reportFingerprint = securityReportFingerprint(legacyReport as never);
-	const dataDir = join(root, ".letra");
+	const dataDir = fixtureDir(root);
 	mkdirSync(dataDir, { recursive: true });
 	const workflow = {
 		version: "1.0",

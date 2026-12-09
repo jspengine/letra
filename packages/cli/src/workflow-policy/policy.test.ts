@@ -11,6 +11,7 @@ import {
 	type WorkflowDefinitionContent,
 } from "../workflow-versions/service.js";
 import { effectivePolicy, gateDecisionPolicy, stageActionPolicy } from "./policy.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 // ITEM-69 (spec zonas-e-politica-por-acao): zones, declared policy and the
 // commitment transition, as validated on publication and read by the resolver.
@@ -63,9 +64,9 @@ describe("AC1 — valid zones", () => {
 	it("resolves doing as flow and todo as preparation, without rewriting the published version", () => {
 		const root = mkdtempSync(join(tmpdir(), "letra-zones-"));
 		roots.push(root);
-		mkdirSync(join(root, ".letra", "identity"), { recursive: true });
+		mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
 		writeFileSync(
-			join(root, ".letra", "identity", "local.json"),
+			join(fixtureDir(root), "identity", "local.json"),
 			JSON.stringify({
 				id: "human:owner",
 				osUser: "owner",
@@ -74,7 +75,7 @@ describe("AC1 — valid zones", () => {
 			}),
 		);
 		writeFileSync(
-			join(root, ".letra", "workflow.json"),
+			join(fixtureDir(root), "workflow.json"),
 			JSON.stringify({
 				version: "1.0",
 				name: "Zones",
@@ -114,9 +115,9 @@ describe("AC1 — valid zones", () => {
 	it("never infers ready", () => {
 		const root = mkdtempSync(join(tmpdir(), "letra-zones-"));
 		roots.push(root);
-		mkdirSync(join(root, ".letra", "identity"), { recursive: true });
+		mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
 		writeFileSync(
-			join(root, ".letra", "identity", "local.json"),
+			join(fixtureDir(root), "identity", "local.json"),
 			JSON.stringify({
 				id: "human:owner",
 				osUser: "owner",
@@ -125,7 +126,7 @@ describe("AC1 — valid zones", () => {
 			}),
 		);
 		writeFileSync(
-			join(root, ".letra", "workflow.json"),
+			join(fixtureDir(root), "workflow.json"),
 			JSON.stringify({
 				version: "1.0",
 				name: "Zones",

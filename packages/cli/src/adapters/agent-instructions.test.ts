@@ -25,6 +25,7 @@ import { appendCodexLiveContextInstructions, renderLetraHarnessSkill } from "./c
 import { renderAdapterFiles, supportedAdapterTools } from "./generate.js";
 import { ADAPTER_ARTIFACTS } from "./registry.js";
 import { REFUSAL_RULE_LINES } from "./refusal-rule.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -34,14 +35,15 @@ afterEach(() => {
 
 function tempDir(prefix: string): string {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
+	useWorkspaceFixture(dir);
 	roots.push(dir);
 	return dir;
 }
 
-/** A project linked (`.letra-link`) to an external data dir, as `letra init` creates it. */
+/** A project folder registered in a workspace, as `letra init` creates it. */
 function linkedWorkspace(tools: string[]): { project: string; data: string; workflow: string } {
-	const data = tempDir("letra-instr-data-");
 	const project = tempDir("letra-instr-project-");
+	const data = fixtureDir(project);
 	const workflow = JSON.stringify({
 		version: "1.0",
 		name: "Instr",
@@ -125,7 +127,7 @@ describe("AC3 — each location gets CLAUDE.md, AGENTS.md and .mcp.json", () => 
 		expect(readFileSync(join(project, "CLAUDE.md"), "utf8")).toContain(CLAUDE_IMPORT_LINE);
 		expect(JSON.parse(readFileSync(join(project, ".mcp.json"), "utf8")).mcpServers.letra).toMatchObject({
 			command: "letra",
-			args: ["mcp", "serve", "--stdio"],
+			args: expect.arrayContaining(["mcp", "serve", "--stdio"]),
 		});
 	});
 

@@ -7,6 +7,7 @@ import operationCommand from "../commands/operation.js";
 import { directionForOperation } from "../domain-operations/service.js";
 import { closeSessionLogHandles, loadSessionLog } from "../session-log.js";
 import { detectAgentRuntime, resolveCliActor } from "./agent-runtime.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 // ITEM-51 (spec actor-real-na-auditoria): inside an agent, the CLI records the
 // agent, never the local human, and human operations are refused.
@@ -39,9 +40,9 @@ const asAgent = () => {
 function workspace(item: Record<string, unknown>): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-agent-actor-"));
 	roots.push(root);
-	mkdirSync(join(root, ".letra", "identity"), { recursive: true });
-	writeFileSync(join(root, ".letra", "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test-host", createdAt: new Date().toISOString() }));
-	writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify({
+	mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
+	writeFileSync(join(fixtureDir(root), "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test-host", createdAt: new Date().toISOString() }));
+	writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify({
 		version: "1.0", name: "Actors", createdAt: "2026-11-25T00:00:00.000Z", updatedAt: "2026-11-25T00:00:00.000Z",
 		stages: [{ id: "backlog", name: "Backlog", order: 0, zone: "todo" }, { id: "design", name: "Design", order: 1, zone: "doing" }],
 		items: [{ id: "ITEM-1", description: "Actor subject", createdAt: "2026-11-25T00:00:00.000Z", ...item }],
@@ -119,7 +120,7 @@ describe("AC3 — human operations are refused inside an agent", () => {
 		expect(process.exitCode).toBe(1);
 		const refusal = loadSessionLog(root).entries.find((entry) => entry.details?.reasonCode === "NO_INITIAL_STAGE");
 		expect(refusal?.details?.by).toBe("agent:claude-code");
-		expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0].stage).toBe("backlog");
+		expect(JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).items[0].stage).toBe("backlog");
 	});
 
 	it("a gate decision is refused instead of crashing on the signature", async () => {

@@ -12,6 +12,7 @@ import { buildSpecCatalog, readSpecCatalog, writeSpecCatalog } from "../spec-cat
 import { hasSubstantiveContent } from "../workspace/substantive.js";
 import { createRenamedWorkspace } from "../test/renamed-workspace.js";
 import { resolveDirection } from "../agent-direction/service.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -19,6 +20,7 @@ afterEach(() => {
 });
 function temp(): string {
 	const dir = mkdtempSync(join(tmpdir(), "letra-uma-resposta-"));
+	useWorkspaceFixture(dir);
 	roots.push(dir);
 	return dir;
 }
@@ -48,7 +50,7 @@ describe("AC2 — no fixed recommended command in a generated file", () => {
 describe("AC4 — derived files leave the root of the workspace", () => {
 	it("the catalog is written under derived/, never at the root", () => {
 		const root = temp();
-		const dir = join(root, ".letra");
+		const dir = fixtureDir(root);
 		mkdirSync(join(dir, "specs", "a"), { recursive: true });
 		writeFileSync(join(dir, "specs", "a", "spec.md"), "# Spec\n## Acceptance Criteria\n- [ ] **AC1**: x\n");
 		writeSpecCatalog(root, null);
@@ -60,7 +62,7 @@ describe("AC4 — derived files leave the root of the workspace", () => {
 
 	it("a catalog an older version left at the root is still read, then moved on the next write", () => {
 		const root = temp();
-		const dir = join(root, ".letra");
+		const dir = fixtureDir(root);
 		mkdirSync(join(dir, "specs", "a"), { recursive: true });
 		writeFileSync(join(dir, "specs", "a", "spec.md"), "# Spec\n## Acceptance Criteria\n- [ ] **AC1**: x\n");
 		writeSpecCatalog(root, null);
@@ -75,10 +77,10 @@ describe("AC4 — derived files leave the root of the workspace", () => {
 
 	it("building the catalog on demand writes nothing", () => {
 		const root = temp();
-		mkdirSync(join(root, ".letra", "specs"), { recursive: true });
+		mkdirSync(join(fixtureDir(root), "specs"), { recursive: true });
 		buildSpecCatalog(root, null);
-		expect(existsSync(join(root, ".letra", "spec-catalog.json"))).toBe(false);
-		expect(existsSync(join(root, ".letra", "derived"))).toBe(false);
+		expect(existsSync(join(fixtureDir(root), "spec-catalog.json"))).toBe(false);
+		expect(existsSync(join(fixtureDir(root), "derived"))).toBe(false);
 	});
 });
 
@@ -100,9 +102,9 @@ describe("AC5 — references with no content are not required reading", () => {
 		const root = createRenamedWorkspace();
 		roots.push(root);
 		const listed = () => JSON.stringify(resolveDirection(root, {}).references ?? resolveDirection(root, {})).includes("constitution.md");
-		writeFileSync(join(root, "constitution.md"), "# Constitution\n");
+		writeFileSync(join(fixtureDir(root), "constitution.md"), "# Constitution\n");
 		const emptyListed = listed();
-		writeFileSync(join(root, "constitution.md"), "# Constitution\n\nNo secrets in the repository.\n");
+		writeFileSync(join(fixtureDir(root), "constitution.md"), "# Constitution\n\nNo secrets in the repository.\n");
 		const filledListed = listed();
 		expect(emptyListed).toBe(false);
 		expect(filledListed).toBe(true);

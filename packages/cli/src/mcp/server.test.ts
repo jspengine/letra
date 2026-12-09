@@ -10,15 +10,17 @@ import { resolveAgentDirection } from "../agent-direction/service.js";
 import { resolveLocalIdentity } from "../identity/service.js";
 import { listWorkflowVersions } from "../workflow-versions/service.js";
 import { publishSigned } from "../test/publish-signed.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 
 function fixture(): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-mcp-"));
+	useWorkspaceFixture(root);
 	roots.push(root);
-	mkdirSync(join(root, ".letra", "specs", "live-direction"), { recursive: true });
+	mkdirSync(join(fixtureDir(root), "specs", "live-direction"), { recursive: true });
 	writeFileSync(
-		join(root, ".letra", "workflow.json"),
+		join(fixtureDir(root), "workflow.json"),
 		JSON.stringify(
 			{
 				version: "1.0",
@@ -50,18 +52,18 @@ function fixture(): string {
 		),
 	);
 	writeFileSync(
-		join(root, ".letra", "specs", "live-direction", "spec.md"),
+		join(fixtureDir(root), "specs", "live-direction", "spec.md"),
 		"# Spec\n\n## Acceptance Criteria\n- [ ] **AC1 — Live**: expose current direction\n",
 	);
 	writeFileSync(
-		join(root, ".letra", "constitution.md"),
+		join(fixtureDir(root), "constitution.md"),
 		"# Constitution\n\nHarness is authority.\n",
 	);
 	return root;
 }
 
 function configureCodeReviewGate(root: string): void {
-	const workflowPath = join(root, ".letra", "workflow.json");
+	const workflowPath = join(fixtureDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(workflowPath, "utf-8"));
 	workflow.template = "controlled-flow";
 	workflow.harnessVersion = "v0.2.0";
@@ -71,7 +73,7 @@ function configureCodeReviewGate(root: string): void {
 	];
 	workflow.items[0].stage = "code";
 	writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-	const harness = join(root, ".letra", "harness", "v0.2.0");
+	const harness = join(fixtureDir(root), "harness", "v0.2.0");
 	mkdirSync(join(harness, "flows"), { recursive: true });
 	mkdirSync(join(harness, "gates"), { recursive: true });
 	// The loader only accepts a harness with flows/, gates/ and roles/; without
@@ -116,7 +118,7 @@ describe("Letra MCP read-only server", () => {
 				.callTool({ name: "workflow_create_definition", arguments: { name: "Forged", actor: "human:admin" } })
 				.catch((error: unknown) => ({ isError: true, content: String(error) }));
 			expect(result.isError).toBe(true);
-			expect(existsSync(join(root, ".letra", "identity", "local.json"))).toBe(false);
+			expect(existsSync(join(fixtureDir(root), "identity", "local.json"))).toBe(false);
 		} finally {
 			await client.close();
 			await server.close();
@@ -323,36 +325,6 @@ describe("Letra MCP read-only server", () => {
 		}
 	});
 
-	it("reads active spec from canonical workspace before stale nested .letra projection", async () => {
-		const root = fixture();
-		const canonicalRoot = join(root, "canonical-data");
-		mkdirSync(canonicalRoot, { recursive: true });
-		writeFileSync(join(canonicalRoot, "workflow.json"), readFileSync(join(root, ".letra", "workflow.json"), "utf8"));
-		const link = join(root, ".letra-link");
-		writeFileSync(link, canonicalRoot);
-		const workflowPath = join(root, ".letra", "workflow.json");
-		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
-		workflow.items[0].stage = "review";
-		workflow.stages = [{ id: "build", name: "Build", order: 0, zone: "doing" }, { id: "review", name: "Review", order: 1, zone: "doing" }];
-		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-		mkdirSync(join(canonicalRoot, "specs", "live-direction"), { recursive: true });
-		writeFileSync(join(canonicalRoot, "specs", "live-direction", "spec.md"), "# Canonical\n- [x] **AC1 — Done**: complete\n- [ ] **AC2 — Next**: canonical content\n");
-		const server = createLetraMcpServer(root);
-		const client = new Client({ name: "letra-test", version: "1.0.0" });
-		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-		await server.connect(serverTransport);
-		await client.connect(clientTransport);
-		try {
-			const spec = toolJson(await client.callTool({ name: "get_active_spec", arguments: { itemId: "ITEM-1" } }));
-			expect(spec.path).toContain("/specs/live-direction/spec.md");
-			expect(spec.content).toContain("AC2 — Next");
-			expect(spec.content).not.toContain("AC1 — Live");
-		} finally {
-			await client.close();
-			await server.close();
-		}
-	});
-
 	it("loads direction references and detects content drift by SHA-256", async () => {
 		const root = fixture();
 		const server = createLetraMcpServer(root);
@@ -371,7 +343,7 @@ describe("Letra MCP read-only server", () => {
 			expect(reference).toBeDefined();
 			const loaded = toolJson(await client.callTool({ name: "load_reference", arguments: { id: reference!.id, itemId: "ITEM-1" } }));
 			expect(loaded).toMatchObject({ status: "current", verified: true, path: reference!.path });
-			writeFileSync(join(root, ".letra", reference!.path), "# Changed after snapshot\n");
+			writeFileSync(join(fixtureDir(root), reference!.path), "# Changed after snapshot\n");
 			const drifted = toolJson(await client.callTool({ name: "load_reference", arguments: { id: reference!.id, itemId: "ITEM-1", expectedSha256: loaded.sha256 } }));
 			expect(drifted).toMatchObject({ status: "stale", reasonCode: "REFERENCE_STALE", verified: false });
 		} finally {
@@ -467,75 +439,6 @@ describe("Letra MCP read-only server", () => {
 		}
 	});
 
-	it("blocks MCP mutations before a broken link can fall back to a local projection", async () => {
-		const root = mkdtempSync(join(tmpdir(), "letra-mcp-invalid-link-"));
-		roots.push(root);
-		mkdirSync(join(root, ".letra"), { recursive: true });
-		writeFileSync(join(root, ".letra-link"), "missing-canonical-workspace\n", "utf8");
-		writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify({ version: "local", items: [] }), "utf8");
-
-		const server = createLetraMcpServer(root);
-		const client = new Client({ name: "letra-invalid-link-test", version: "1.0.0" });
-		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-		await server.connect(serverTransport);
-		await client.connect(clientTransport);
-		try {
-			const expectedRevision = resolveAgentDirection(root).revision;
-			const expectedDiagnostic = {
-				code: "WORKSPACE_LINK_INVALID",
-				recovery: expect.stringContaining("letra sync --mirror link-to-workspace"),
-			};
-			for (const [name, args] of [
-				["get_direction", {}],
-				["get_active_spec", {}],
-				["get_health", {}],
-				["get_context", {}],
-				["get_activity", {}],
-				["list_gates", {}],
-				["list_roles", {}],
-			] as const) {
-				const payload = toolJson(await client.callTool({ name, arguments: args }));
-				expect(payload).toMatchObject({ reasonCode: "WORKSPACE_LINK_INVALID", workspace: expectedDiagnostic });
-			}
-			const validation = toolJson(await client.callTool({ name: "validate", arguments: {
-				expectedRevision,
-				reason: "Validate through MCP with invalid link.",
-			} }));
-			expect(validation).toMatchObject({
-				outcome: "rejected",
-				reasonCode: "WORKSPACE_LINK_INVALID",
-				workspace: {
-					code: "WORKSPACE_LINK_INVALID",
-					recovery: expect.stringContaining("letra sync --mirror link-to-workspace"),
-				},
-			});
-			expect((validation.workspace as { paths: string[] }).paths).toContain(join(root, ".letra-link"));
-			const readResourceJson = async (uri: string) => {
-				const response = await client.readResource({ uri });
-				const content = response.contents[0];
-				if (!("text" in content) || typeof content.text !== "string") throw new Error(`Expected text resource for ${uri}`);
-				return JSON.parse(content.text) as Record<string, unknown>;
-			};
-			for (const uri of [
-				"letra://direction",
-				"letra://spec/active",
-				"letra://constitution",
-				"letra://health",
-				"letra://harness/templates",
-				"letra://harness/templates/flow-main",
-				"letra://harness/gates",
-				"letra://harness/roles",
-			]) {
-				const payload = await readResourceJson(uri);
-				expect(payload).toMatchObject({ reasonCode: "WORKSPACE_LINK_INVALID", workspace: expectedDiagnostic });
-			}
-			expect(existsSync(join(root, ".letra", "operations"))).toBe(false);
-		} finally {
-			await client.close();
-			await server.close();
-		}
-	});
-
 	it("requires canonical passage after MCP Code to Review validation", async () => {
 		const root = fixture();
 		configureCodeReviewGate(root);
@@ -580,7 +483,7 @@ describe("Letra MCP read-only server", () => {
 			const before = toolJson(
 				await client.callTool({ name: "get_direction", arguments: { itemId: "ITEM-1" } }),
 			);
-			const workflowPath = join(root, ".letra", "workflow.json");
+			const workflowPath = join(fixtureDir(root), "workflow.json");
 			const workflow = JSON.parse(readFileSync(workflowPath, "utf-8"));
 			workflow.items[0].stage = "review";
 			workflow.updatedAt = "2026-07-04T01:00:00.000Z";
@@ -633,10 +536,11 @@ describe("Letra MCP read-only server", () => {
 
 	it("returns empty constitution when file does not exist", async () => {
 		const root = mkdtempSync(join(tmpdir(), "letra-mcp-no-constitution-"));
+		useWorkspaceFixture(root);
 		roots.push(root);
-		mkdirSync(join(root, ".letra", "specs", "live-direction"), { recursive: true });
+		mkdirSync(join(fixtureDir(root), "specs", "live-direction"), { recursive: true });
 		writeFileSync(
-			join(root, ".letra", "workflow.json"),
+			join(fixtureDir(root), "workflow.json"),
 			JSON.stringify(
 				{
 					version: "1.0",
@@ -662,7 +566,7 @@ describe("Letra MCP read-only server", () => {
 			),
 		);
 		writeFileSync(
-			join(root, ".letra", "specs", "live-direction", "spec.md"),
+			join(fixtureDir(root), "specs", "live-direction", "spec.md"),
 			"# Spec\n\n## Acceptance Criteria\n- [ ] **AC1 — Live**: expose current direction\n",
 		);
 
@@ -711,10 +615,11 @@ describe("Letra MCP read-only server", () => {
 
 	it("reads constitution version from file with version header", async () => {
 		const root = mkdtempSync(join(tmpdir(), "letra-mcp-version-"));
+		useWorkspaceFixture(root);
 		roots.push(root);
-		mkdirSync(join(root, ".letra", "specs", "live-direction"), { recursive: true });
+		mkdirSync(join(fixtureDir(root), "specs", "live-direction"), { recursive: true });
 		writeFileSync(
-			join(root, ".letra", "workflow.json"),
+			join(fixtureDir(root), "workflow.json"),
 			JSON.stringify(
 				{
 					version: "1.0",
@@ -740,11 +645,11 @@ describe("Letra MCP read-only server", () => {
 			),
 		);
 		writeFileSync(
-			join(root, ".letra", "specs", "live-direction", "spec.md"),
+			join(fixtureDir(root), "specs", "live-direction", "spec.md"),
 			"# Spec\n\n## Acceptance Criteria\n- [ ] **AC1 — Live**: expose current direction\n",
 		);
 		writeFileSync(
-			join(root, ".letra", "constitution.md"),
+			join(fixtureDir(root), "constitution.md"),
 			"# Constitution\n\n**Version:** 2.0.0\n\nHarness is authority.\n",
 		);
 
@@ -795,7 +700,7 @@ describe("Letra MCP read-only server", () => {
 					},
 				});
 				expect(response.isError).toBe(true);
-				expect(readFileSync(join(root, ".letra", "workflow.json"), "utf-8")).toContain(
+				expect(readFileSync(join(fixtureDir(root), "workflow.json"), "utf-8")).toContain(
 					'"stage": "build"',
 				);
 			} finally {

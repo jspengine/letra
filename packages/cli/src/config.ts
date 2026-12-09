@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getLetraDir } from "./workspace/resolver.js";
+import { resolveDataDir } from "./workspace/resolver.js";
 
 export interface HeuristicConfig {
 	severity: "error" | "warning" | "off";
@@ -28,14 +28,16 @@ const DEFAULT_HEURISTICS: Record<string, HeuristicConfig> = {
 };
 
 export function loadConfig(root: string): Config {
-	const configPath = join(getLetraDir(root), "config.json");
+	// With no workspace there is no config file: the defaults apply.
+	const dataDir = resolveDataDir(root);
+	const configPath = dataDir ? join(dataDir, "config.json") : null;
 	const heuristics: Record<string, HeuristicConfig> = {};
 
 	for (const [key, value] of Object.entries(DEFAULT_HEURISTICS)) {
 		heuristics[key] = { ...value };
 	}
 
-	if (existsSync(configPath)) {
+	if (configPath && existsSync(configPath)) {
 		try {
 			const raw = JSON.parse(readFileSync(configPath, "utf-8"));
 			if (raw.heuristics && typeof raw.heuristics === "object") {

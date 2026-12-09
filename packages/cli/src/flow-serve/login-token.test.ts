@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { PassThrough } from "node:stream";
 import { FlowServer, boardLinkHost, flowServeAction, printNewLinkOnEnter } from "../commands/flow-serve.js";
 import { isLoopbackAddress } from "./host-guard.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // ITEM-9 (spec sessao-humana-por-token-local): only whoever saw the terminal of
 // the process that started the board gets a human session. The client here is
@@ -75,9 +76,9 @@ describe("board login token (ITEM-9)", () => {
 
 	beforeAll(async () => {
 		root = mkdtempSync(join(tmpdir(), "letra-login-token-"));
-		mkdirSync(join(root, ".letra"), { recursive: true });
+		useWorkspaceFixture(root);
 		writeFileSync(
-			join(root, ".letra", "workflow.json"),
+			join(fixtureDir(root), "workflow.json"),
 			JSON.stringify({
 				version: "1.0",
 				name: "Login token",
@@ -95,7 +96,7 @@ describe("board login token (ITEM-9)", () => {
 		rmSync(root, { recursive: true, force: true });
 	});
 
-	const workflowBytes = () => readFileSync(join(root, ".letra", "workflow.json"), "utf8");
+	const workflowBytes = () => readFileSync(join(fixtureDir(root), "workflow.json"), "utf8");
 
 	describe("AC1 — opening the page is not enough", () => {
 		it("serves the page without a cookie when there is no token", async () => {

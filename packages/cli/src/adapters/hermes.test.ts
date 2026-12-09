@@ -5,13 +5,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildHarnessSnapshot } from "./builder.js";
 import { formatAdapterContent } from "./formatters.js";
 import { generateAdapters } from "./generate.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 describe("hermes adapter", () => {
 	let tmpDir: string;
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-hermes-test-${Date.now()}`);
-		mkdirSync(join(tmpDir, ".letra"), { recursive: true });
+		useWorkspaceFixture(tmpDir);
 	});
 
 	afterEach(() => {
@@ -87,7 +88,7 @@ describe("hermes adapter", () => {
 		generateAdapters(tmpDir, ["hermes"], options);
 		const withoutFocus = readFileSync(filePath, "utf-8");
 
-		writeFileSync(join(tmpDir, ".letra", "focus.md"), "# Focus: secret-spec\n");
+		writeFileSync(join(fixtureDir(tmpDir), "focus.md"), "# Focus: secret-spec\n");
 		generateAdapters(tmpDir, ["hermes"], options);
 		const withFocus = readFileSync(filePath, "utf-8");
 
@@ -97,7 +98,7 @@ describe("hermes adapter", () => {
 
 	it("does not embed health alerts in the persisted bootstrap", () => {
 		writeFileSync(
-			join(tmpDir, ".letra", "health-record.json"),
+			join(fixtureDir(tmpDir), "health-record.json"),
 			JSON.stringify({
 				version: 1,
 				entries: [
@@ -152,7 +153,7 @@ describe("hermes adapter", () => {
 	});
 
 	it("formatAdapterContent produces Hermes-compatible text format", () => {
-		writeFileSync(join(tmpDir, ".letra", "workflow.json"), JSON.stringify({ name: "test", stages: [{ id: "code", name: "Code", order: 0 }], items: [{ id: "ITEM-1", description: "Task A", stage: "code" }], tools: [] }));
+		writeFileSync(join(fixtureDir(tmpDir), "workflow.json"), JSON.stringify({ name: "test", stages: [{ id: "code", name: "Code", order: 0 }], items: [{ id: "ITEM-1", description: "Task A", stage: "code" }], tools: [] }));
 		const snapshot = buildHarnessSnapshot(tmpDir, {
 			source: "flow-move",
 			workflow: {

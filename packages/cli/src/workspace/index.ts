@@ -66,16 +66,6 @@ export interface WorkspaceInfo {
 	folders: Array<{ name: string; path: string; remote?: string }>;
 }
 
-export interface Manifest {
-	schemaVersion: string;
-	projectId: string;
-	workspaceId: string;
-	templateId: string;
-	harnessVersion: string;
-	repositories: Array<{ id: string; path: string }>;
-	gates: string[];
-}
-
 function copyDir(src: string, dest: string): void {
 	mkdirSync(dest, { recursive: true });
 	for (const entry of readdirSync(src, { withFileTypes: true })) {
@@ -188,51 +178,6 @@ export function initWorkspace(name: string): { workspaceDir: string; info: Works
 	});
 
 	return { workspaceDir, info };
-}
-
-export function generateManifest(workspaceName: string, projectDir: string): Manifest {
-	const workspaceDir = getWorkspacePath(workspaceName);
-	const infoPath = join(workspaceDir, "workspace.json");
-	if (!existsSync(infoPath)) {
-		throw new Error(`Workspace "${workspaceName}" not found at ${workspaceDir}`);
-	}
-	const info: WorkspaceInfo = JSON.parse(readFileSync(infoPath, "utf-8"));
-
-	const relativePath = workspaceDir.startsWith(projectDir)
-		? `.${workspaceDir.slice(projectDir.length).replace(/\\/g, "/")}`
-		: workspaceDir.replace(/\\/g, "/");
-
-	const manifest: Manifest = {
-		schemaVersion: "1.0",
-		projectId: `proj_${crypto.randomBytes(3).toString("hex")}`,
-		workspaceId: info.id,
-		templateId: info.templateId,
-		harnessVersion: info.harnessVersion,
-		repositories: [{ id: "repo_1", path: relativePath }],
-		gates: ["human-approved-spec", "human-approved-code"],
-	};
-
-	writeFileSync(
-		join(projectDir, "letra.manifest.json"),
-		JSON.stringify(manifest, null, 2),
-		"utf-8",
-	);
-	return manifest;
-}
-
-export function detectManifest(cwd: string): { manifest: Manifest; path: string } | null {
-	const candidates = [join(cwd, "letra.manifest.json"), join(cwd, ".letra", "manifest.json")];
-	for (const p of candidates) {
-		if (existsSync(p)) {
-			try {
-				const manifest: Manifest = JSON.parse(readFileSync(p, "utf-8"));
-				return { manifest, path: p };
-			} catch {
-				return null;
-			}
-		}
-	}
-	return null;
 }
 
 export function loadWorkspaceInfo(workspaceName: string): WorkspaceInfo | null {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DiagnosticEngine } from "../engine.js";
 import { missingDirDetector } from "./missing-dir.js";
+import { fixtureDir } from "../../test/workspace-fixture.js";
 
 const roots: string[] = [];
 
@@ -16,9 +17,8 @@ function tempRoot() {
 function linkedWorkspace() {
 	const root = tempRoot();
 	const projectDir = join(root, "project");
-	const dataDir = join(root, "data");
 	mkdirSync(projectDir, { recursive: true });
-	mkdirSync(dataDir, { recursive: true });
+	const dataDir = fixtureDir(projectDir);
 	writeFileSync(
 		join(dataDir, "workflow.json"),
 		JSON.stringify({
@@ -30,7 +30,6 @@ function linkedWorkspace() {
 		}),
 		"utf-8",
 	);
-	writeFileSync(join(projectDir, ".letra-link"), `${dataDir}\n`, "utf-8");
 	return { projectDir, dataDir };
 }
 

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // ITEM-102 (spec publicacao-que-ensina): publishing teaches the agent what to hand over.
 
@@ -54,6 +55,7 @@ describe("publication guidance (ITEM-102)", () => {
 
 	beforeEach(() => {
 		tmpRoot = mkdtempSync(join(tmpdir(), "letra-publicacao-"));
+		useWorkspaceFixture(tmpRoot);
 		homeDir = join(tmpRoot, "home");
 		output = [];
 		previousExitCode = process.exitCode;

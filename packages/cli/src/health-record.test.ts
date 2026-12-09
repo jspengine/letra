@@ -13,6 +13,7 @@ import {
 	saveHealthRecord,
 } from "./health-record.js";
 import type { HealthEntry, HealthRecord } from "./health-record.js";
+import { fixtureDir, useWorkspaceFixture } from "./test/workspace-fixture.js";
 
 function makeResult(
 	overrides: Partial<DiagnosticResult> & { id?: string; title: string },
@@ -32,6 +33,7 @@ describe("health-record", () => {
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-health-test-${Date.now()}`);
+		useWorkspaceFixture(tmpDir);
 		mkdirSync(tmpDir, { recursive: true });
 	});
 
@@ -49,7 +51,7 @@ describe("health-record", () => {
 		});
 
 		it("should load existing record", () => {
-			const dir = join(tmpDir, ".letra");
+			const dir = fixtureDir(tmpDir);
 			mkdirSync(dir, { recursive: true });
 			writeFileSync(
 				join(dir, "health-record.json"),
@@ -65,7 +67,7 @@ describe("health-record", () => {
 		});
 
 		it("should handle corrupt JSON gracefully", () => {
-			const dir = join(tmpDir, ".letra");
+			const dir = fixtureDir(tmpDir);
 			mkdirSync(dir, { recursive: true });
 			writeFileSync(join(dir, "health-record.json"), "{invalid");
 			const record = loadHealthRecord(tmpDir);
@@ -77,7 +79,7 @@ describe("health-record", () => {
 		it("should persist record to disk", () => {
 			const record: HealthRecord = { schemaVersion: 1, lastScanAt: "", entries: [] };
 			saveHealthRecord(tmpDir, record);
-			const filePath = join(tmpDir, ".letra", "health-record.json");
+			const filePath = join(fixtureDir(tmpDir), "health-record.json");
 			expect(existsSync(filePath)).toBe(true);
 			const loaded = loadHealthRecord(tmpDir);
 			expect(loaded.schemaVersion).toBe(1);

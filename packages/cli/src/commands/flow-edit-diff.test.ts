@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flowDiff } from "./flow-edit-diff.js";
 import { type Workflow, saveWorkflow } from "./flow-init.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 function createTestWorkflow(overrides?: Partial<Workflow>): Workflow {
 	return {
@@ -34,8 +35,8 @@ function createTestWorkflow(overrides?: Partial<Workflow>): Workflow {
 // `flow edit` used to write these snapshots; it was removed (ITEM-11), and
 // `flow diff` keeps reading the ones that exist, so the tests write them.
 function writeSnapshot(root: string, workflow: Workflow, version: string): void {
-	mkdirSync(join(root, ".letra"), { recursive: true });
-	writeFileSync(join(root, ".letra", `workflow.v${version}.json`), JSON.stringify(workflow, null, 2));
+	useWorkspaceFixture(root);
+	writeFileSync(join(fixtureDir(root), `workflow.v${version}.json`), JSON.stringify(workflow, null, 2));
 }
 
 describe("flow-edit-diff", () => {
@@ -43,6 +44,7 @@ describe("flow-edit-diff", () => {
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-flow-edit-diff-test-${Date.now()}`);
+		useWorkspaceFixture(tmpDir);
 		mkdirSync(tmpDir, { recursive: true });
 		vi.spyOn(console, "log").mockImplementation(() => {});
 	});

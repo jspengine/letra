@@ -18,6 +18,7 @@ import { loadWorkflow } from "../commands/flow-init.js";
 import { createRenamedWorkspace, RENAMED, RENAMED_ITEM_ID } from "../test/renamed-workspace.js";
 import { detectStageDivergence, WORKFLOW_STAGES_DIVERGED } from "../workspace/stage-divergence.js";
 import { missingSpecLinkDetector } from "../diagnostics/detectors/missing-spec-link.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -141,7 +142,7 @@ describe("AC3 — default personas follow the workflow, not a name in the code",
 	it("a registry saved with the old factory bindings is rebound to the renamed stages", () => {
 		const root = workspace();
 		writeFileSync(
-			join(root, "agents.json"),
+			join(fixtureDir(root), "agents.json"),
 			JSON.stringify({
 				version: "1",
 				updatedAt: "2026-07-04T00:00:00.000Z",
@@ -159,7 +160,7 @@ describe("AC3 — default personas follow the workflow, not a name in the code",
 	it("a persona the owner customized keeps its own bindings", () => {
 		const root = workspace();
 		writeFileSync(
-			join(root, "agents.json"),
+			join(fixtureDir(root), "agents.json"),
 			JSON.stringify({
 				version: "1",
 				updatedAt: "2026-07-04T00:00:00.000Z",
@@ -173,7 +174,7 @@ describe("AC3 — default personas follow the workflow, not a name in the code",
 
 describe("AC4 — only the published version counts", () => {
 	function mangleCopy(root: string): void {
-		const path = join(root, "workflow.json");
+		const path = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(path, "utf8")) as { stages: Array<Record<string, unknown>> };
 		workflow.stages = [
 			{ id: "qualquer-coisa", name: "Qualquer coisa", order: 0, zone: "done" },
@@ -254,11 +255,11 @@ describe("AC6 — the kind of a stage is its zone", () => {
 
 	it("the missing-spec-link detector skips an item in a preparation stage with another name", async () => {
 		const root = workspace({ itemStage: RENAMED.entry });
-		const path = join(root, "workflow.json");
+		const path = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(path, "utf8")) as { items: Array<Record<string, unknown>> };
 		delete workflow.items[0]?.spec;
 		writeFileSync(path, JSON.stringify(workflow, null, 2));
-		mkdirSync(join(root, "specs"), { recursive: true });
+		mkdirSync(join(fixtureDir(root), "specs"), { recursive: true });
 		const results = await missingSpecLinkDetector.run(root);
 		expect(results.filter((result) => result.id.startsWith("missing-spec-link_ITEM-1"))).toEqual([]);
 	});

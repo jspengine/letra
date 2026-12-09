@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { harnessStaleDetector } from "./harness-stale.js";
+import { fixtureDir } from "../../test/workspace-fixture.js";
 
 describe("harness-stale detector", () => {
 	let tmpDir: string;
@@ -19,7 +20,7 @@ describe("harness-stale detector", () => {
 	});
 
 	function writeWorkflow(tools: string[]) {
-		const wfDir = join(tmpDir, ".letra");
+		const wfDir = fixtureDir(tmpDir);
 		mkdirSync(wfDir, { recursive: true });
 		writeFileSync(
 			join(wfDir, "workflow.json"),

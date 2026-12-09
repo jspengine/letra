@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readdirSync, readFileSyn
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 function tempRoot(): string {
 	return mkdtempSync(join(tmpdir(), "letra-flow-serve-test-"));
@@ -13,7 +14,7 @@ function tempRoot(): string {
 
 function createWorkflow(root: string): void {
 	execFileSync("git", ["init", root], { stdio: "ignore" });
-	const harnessDir = join(root, ".letra", "harness", "v0.2.0");
+	const harnessDir = join(fixtureDir(root), "harness", "v0.2.0");
 	mkdirSync(join(harnessDir, "flows"), { recursive: true });
 	mkdirSync(join(harnessDir, "roles"), { recursive: true });
 	mkdirSync(join(harnessDir, "gates"), { recursive: true });
@@ -28,7 +29,7 @@ function createWorkflow(root: string): void {
 	}
 	writeFileSync(join(harnessDir, "executors", "registry.yaml"), "executors:\n  - id: codex\n    label: Codex\n    capabilities:\n      - write_code\n      - review_code\n      - security_scan\n    notification:\n      - polling\n    heartbeat: true\n    maxExecutionTime: 1800\n    priority: 1\nstageExecutorPreferences:\n  code:\n    - codex\n  review:\n    - codex\n  security:\n    - codex\n");
 
-	const letraDir = join(root, ".letra");
+	const letraDir = fixtureDir(root);
 	mkdirSync(letraDir, { recursive: true });
 	mkdirSync(join(letraDir, "specs", "auth"), { recursive: true });
 	writeFileSync(join(letraDir, "specs", "auth", "spec.md"), "# Auth\n\n## Outcome\n\nTest flow.\n\n## Acceptance Criteria\n\n- [x] **AC1**: ready\n");
@@ -163,8 +164,8 @@ describe("FlowServer SSE + Orchestrator Integration", () => {
 		expect(updated.items[0].activityStatus).toBe("succeeded");
 		expect(updated.items[0].handoff?.to).toBe("human");
 		expect(updated.items[0].handoff?.evidence).toContain("simulated:review:ITEM-1");
-		const logFiles = readdirSync(join(root, ".letra", "session-log"), { recursive: true }) as string[];
-		const logContent = logFiles.filter((file) => file.endsWith(".jsonl")).map((file) => readFileSync(join(root, ".letra", "session-log", file), "utf8")).join("\n");
+		const logFiles = readdirSync(join(fixtureDir(root), "session-log"), { recursive: true }) as string[];
+		const logContent = logFiles.filter((file) => file.endsWith(".jsonl")).map((file) => readFileSync(join(fixtureDir(root), "session-log", file), "utf8")).join("\n");
 		expect(logContent).toContain("Autonomous dispatcher: dispatched");
 	});
 });

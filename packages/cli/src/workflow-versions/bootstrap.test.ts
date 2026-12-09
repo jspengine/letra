@@ -17,6 +17,7 @@ import { clearWorkspaceCache } from "../workspace/resolver.js";
 import { PUBLISH_INITIAL_VERSION_COMMAND, publishInitialWorkflowVersion } from "./bootstrap.js";
 import { listWorkflowDefinitions } from "./service.js";
 import { setHumanPresenceConfirmerForTests } from "../identity/presence.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 // ITEM-35 (spec init-publica-workflow): a new workspace can run the agent flow.
 
@@ -92,7 +93,7 @@ describe("AC4 — refusal names the unpublished workflow", () => {
 	it("ACTIVE_RUN_REQUIRED points to publish-initial with humanRequired", async () => {
 		const root = mkdtempSync(join(tmpdir(), "letra-unversioned-"));
 		roots.push(root);
-		mkdirSync(join(root, ".letra", "identity"), { recursive: true });
+		mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
 		saveWorkflow(root, {
 			version: "1.0", name: "Unversioned", createdAt: "2026-11-25T00:00:00.000Z", updatedAt: "2026-11-25T00:00:00.000Z",
 			stages: [{ id: "design", name: "Design", order: 0 }],

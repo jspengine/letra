@@ -14,7 +14,7 @@ describe("harness resolution", () => {
 		sandbox = mkdtempSync(join(tmpdir(), "letra-harness-resolve-"));
 		home = join(sandbox, "home");
 		project = join(sandbox, "project");
-		mkdirSync(join(project, ".letra", "harness"), { recursive: true });
+		mkdirSync(project, { recursive: true });
 		vi.resetModules();
 		vi.doMock("node:os", async (importOriginal) => {
 			const actual = await importOriginal<typeof import("node:os")>();
@@ -41,7 +41,9 @@ describe("harness resolution", () => {
 
 	describe("resolveHarnessRoot", () => {
 		it("prefers the workspace-local harness when it exists", async () => {
-			const local = harnessAt(project, ".letra", "harness", VERSION);
+			// The fixture must be created after the mocked home is in place: dynamic import.
+			const { fixtureDir } = await import("../test/workspace-fixture.js");
+			const local = harnessAt(fixtureDir(project), "harness", VERSION);
 			harnessAt(home, ".letra", "shared-harness", VERSION);
 
 			expect((await loadResolver())(project, VERSION)).toBe(local);
@@ -74,9 +76,9 @@ describe("harness resolution", () => {
 		});
 
 		it("keeps returning the local candidate when no harness exists anywhere", async () => {
-			expect((await loadResolver())(project, VERSION)).toBe(
-				join(project, ".letra", "harness", VERSION),
-			);
+			const { fixtureDir } = await import("../test/workspace-fixture.js");
+			const expected = join(fixtureDir(project), "harness", VERSION);
+			expect((await loadResolver())(project, VERSION)).toBe(expected);
 		});
 	});
 

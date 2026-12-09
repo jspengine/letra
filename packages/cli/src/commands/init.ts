@@ -314,7 +314,7 @@ export async function init(targetPath?: string, options: InitOptions = {}) {
 	}
 
 	// An initialized project is left as it is: a folder already registered in a workspace.json
-	// (130.1) is initialized. Old markers (.letra-link, .letra/) are no longer read.
+	// (130.1) is initialized. The old link file and local .letra/ are no longer read.
 	const registered = findWorkspacesForFolder(root).matches;
 	if (registered.length > 0) {
 		const names = registered.map((match) => match.workspaceName).join(", ");

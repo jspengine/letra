@@ -512,11 +512,9 @@ export function writeWorkspaceTargetAdapters(
 	targets: WorkspaceSetupTargetInput[],
 	workflow: Workflow,
 ): void {
-	const workspaceRootNormalized = workspaceRoot.replace(/\\/g, "/");
 	for (const target of targets) {
 		const targetPath = resolve(target.path);
 		if (!existsSync(targetPath)) continue;
-		writeFileSync(join(targetPath, ".letra-link"), `${workspaceRootNormalized}\n`, "utf-8");
 		generateAdapters(targetPath, target.adapters, {
 			source: "init",
 			quiet: true,

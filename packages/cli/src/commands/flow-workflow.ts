@@ -1,3 +1,4 @@
+import { getLetraDir } from "../workspace/resolver.js";
 import chalk from "chalk";
 import { join, resolve } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -295,7 +296,7 @@ export function workflowAdaptersCommand(
 	options: { tools?: string; list?: boolean },
 ): void {
 	try {
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(getLetraDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 
 		if (options.list || !options.tools) {
@@ -321,7 +322,7 @@ export function workflowLocationsCommand(
 	options: { add?: string; remove?: string; list?: boolean },
 ): void {
 	try {
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(getLetraDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 
 		if (options.list || (!options.add && !options.remove)) {

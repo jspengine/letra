@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listWorkflowDefinitions, getWorkflowDraft } from "../workflow-versions/service.js";
 import { workflowTemplateCommand } from "./flow-workflow.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 const HARNESS_SOURCE = join(__dirname, "..", "harness", "default", "v0.2.0");
 
@@ -12,7 +13,7 @@ describe("letra flow workflow template", () => {
 
 	beforeEach(() => {
 		root = mkdtempSync(join(tmpdir(), "letra-workflow-template-"));
-		const harness = join(root, ".letra", "harness", "v0.2.0");
+		const harness = join(fixtureDir(root), "harness", "v0.2.0");
 		mkdirSync(harness, { recursive: true });
 		cpSync(HARNESS_SOURCE, harness, { recursive: true });
 		vi.spyOn(console, "log").mockImplementation(() => undefined);

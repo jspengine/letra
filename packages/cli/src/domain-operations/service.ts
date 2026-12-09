@@ -102,10 +102,6 @@ import {
   type EffectivePolicy,
 } from "../workflow-policy/policy.js";
 import {
-  invalidWorkspaceDiagnostic,
-  type WorkspaceIntegrityDiagnostic,
-} from "../workspace/integrity.js";
-import {
   captureSecurityBaseline,
   runScopedSecurityReview,
   resolveSecurityExecutionRoot,
@@ -236,7 +232,6 @@ export interface OperationResult {
   /** ITEM-92: what is pending after the operation; the compact response and the idempotency store keep this instead of the direction. */
   next?: OperationNext;
   validation?: ValidationSummary;
-  workspace?: WorkspaceIntegrityDiagnostic;
   securityReview?: SecurityReviewReport;
   /** ITEM-88: what audit and the idempotency store keep of a security review; the report is in its file. */
   securitySummary?: SecurityReviewSummary;
@@ -677,10 +672,6 @@ export async function createItemOperation(
   root: string,
   input: CreateItemInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    operation: "create_item",
-  });
-  if (invalid) return invalid;
   return withWorkspaceWriteLock(root, () =>
     createItemOperationLocked(root, input),
   );
@@ -690,10 +681,6 @@ async function createItemOperationLocked(
   root: string,
   input: CreateItemInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    operation: "create_item",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
@@ -959,11 +946,6 @@ export async function linkItemSpecOperation(
   root: string,
   input: LinkItemSpecInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "link_item_spec",
-  });
-  if (invalid) return invalid;
   return withWorkspaceWriteLock(root, () =>
     linkItemSpecOperationLocked(root, input),
   );
@@ -973,11 +955,6 @@ async function linkItemSpecOperationLocked(
   root: string,
   input: LinkItemSpecInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "link_item_spec",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
@@ -1153,11 +1130,6 @@ export async function updateItemOperation(
   root: string,
   input: UpdateItemInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "update_item",
-  });
-  if (invalid) return invalid;
   return withWorkspaceWriteLock(root, () =>
     updateItemOperationLocked(root, input),
   );
@@ -1167,11 +1139,6 @@ async function updateItemOperationLocked(
   root: string,
   input: UpdateItemInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "update_item",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
@@ -1288,11 +1255,6 @@ export async function deleteItemOperation(
   root: string,
   input: DeleteItemInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "delete_item",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
@@ -1385,11 +1347,6 @@ export async function submitEvidenceOperation(
   root: string,
   input: EvidenceInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "submit_evidence",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
@@ -1531,7 +1488,7 @@ function result(
   nextDirection = direction,
   extra: Pick<
     OperationResult,
-    "validation" | "workspace" | "securityReview" | "securitySummary"
+    "validation" | "securityReview" | "securitySummary"
   > = {},
 ): OperationResult {
   return {
@@ -1618,22 +1575,6 @@ function rejected(
   subject: { itemId?: string; acId?: string; operation: string },
   guidance: RefusalGuidance = {},
 ): OperationResult {
-  const workspace = invalidWorkspaceDiagnostic(root);
-  if (workspace) {
-    return {
-      ...result(
-        direction,
-        "audit-unavailable:workspace-link-invalid",
-        "rejected",
-        "WORKSPACE_LINK_INVALID",
-        "O .letra-link não aponta para um workspace canônico válido; nenhuma operação foi executada.",
-        direction,
-        { workspace },
-      ),
-      nextCommand: "letra doctor",
-      humanRequired: false,
-    };
-  }
   // ITEM-58 AC3: a refusal must reach the caller even when it cannot be
   // audited (e.g. the workspace lock is still busy); a second throw here used
   // to kill the process with no answer at all.
@@ -2056,32 +1997,6 @@ function recoveryActionsFor(reasonCode: string): string[] {
   );
 }
 
-/**
- * Every mutating operation must fail closed before replay, workflow loading or
- * any write when the caller is inside a project with a broken .letra-link.
- * Keeping this check in the operation gateway gives CLI, HTTP and MCP the
- * same diagnostic envelope and prevents a local projection from becoming an
- * accidental second authority.
- */
-function guardInvalidWorkspace(
-  root: string,
-  context: OperationContext,
-  subject: { itemId?: string; acId?: string; operation: string },
-): OperationResult | null {
-  const workspace = invalidWorkspaceDiagnostic(root);
-  if (!workspace) return null;
-  const direction = resolveAgentDirection(root);
-  return result(
-    direction,
-    "audit-unavailable:workspace-link-invalid",
-    "rejected",
-    "WORKSPACE_LINK_INVALID",
-    "O .letra-link não aponta para um workspace canônico válido; nenhuma operação foi executada.",
-    direction,
-    { workspace },
-  );
-}
-
 function checkRevision(
   root: string,
   direction: AgentDirectionSnapshot,
@@ -2174,11 +2089,6 @@ async function claimOperationLocked(
   root: string,
   input: ClaimOperationInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "claim",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
@@ -2812,8 +2722,6 @@ export async function nextWorkOperation(
     ...extra,
   });
 
-  const invalid = guardInvalidWorkspace(workspaceRoot, context, subject);
-  if (invalid) return invalid;
   if (roles.length === 0)
     return refuse("ROLE_REQUIRED", "next_work exige o papel de quem pede trabalho (--role).");
   const flow = resolveActiveFlow(workspaceRoot).flow;
@@ -2928,11 +2836,6 @@ export async function recordExecutionEvent(
   root: string,
   input: ExecutionEventInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: input.status,
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
@@ -3176,10 +3079,6 @@ export async function runValidationOperation(
   root: string,
   context: RunValidationInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, context, {
-    operation: "validate",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, context);
   if (replay) return replay;
@@ -3395,11 +3294,6 @@ export async function runSecurityReviewOperation(
   root: string,
   input: SecurityReviewInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "security_review",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
@@ -3566,12 +3460,6 @@ export function completeAcOperation(
   root: string,
   input: CompleteAcInput,
 ): OperationResult {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    acId: input.acId,
-    operation: "complete_ac",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
@@ -3757,11 +3645,6 @@ export async function requestTransitionOperation(
   root: string,
   input: RequestTransitionInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "request_transition",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
@@ -4175,11 +4058,6 @@ export function requestPassageOperation(
   root: string,
   input: RequestPassageInput,
 ): OperationResult {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "request_passage",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const subject = { itemId: input.itemId, operation: "request_passage" };
   const replay = replayIdempotent(workspaceRoot, input);
@@ -4941,11 +4819,6 @@ export async function activateWorkOperation(
   root: string,
   input: ActivateWorkInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "activate_work",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const before = directionForOperation(workspaceRoot, input);
   const subject = { itemId: input.itemId, operation: "activate_work" };
@@ -5141,11 +5014,6 @@ export async function releaseClaimOperation(
   root: string,
   input: ReleaseClaimInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "release_claim",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
@@ -5282,10 +5150,6 @@ export async function reclaimExpiredClaimsOperation(
   root: string,
   input: ReclaimExpiredClaimsInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    operation: "reclaim_expired_claims",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
@@ -5435,11 +5299,6 @@ export async function rollbackHandoffOperation(
   root: string,
   input: RollbackHandoffInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "rollback_handoff",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const before = directionForOperation(workspaceRoot, input);
   const subject = { itemId: input.itemId, operation: "rollback_handoff" };
@@ -5602,11 +5461,6 @@ export async function requestReworkOperation(
   root: string,
   input: RequestReworkInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "request_rework",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   const replay = replayIdempotent(workspaceRoot, input);
   if (replay) return replay;
@@ -6109,11 +5963,6 @@ export async function decideGateOperation(
   root: string,
   input: GateDecisionInput,
 ): Promise<OperationResult> {
-  const invalid = guardInvalidWorkspace(root, input, {
-    itemId: input.itemId,
-    operation: "gate_decision",
-  });
-  if (invalid) return invalid;
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
   // ITEM-69 (ADR D6 as confirmed on 29/11): the code no longer fixes the
   // signature of a gate decision; it interprets the decision's effective

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { HumanSessionGateway, LOGIN_TOKEN_TTL_MS } from "./human-session.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 function response(): ServerResponse {
 	return { statusCode: 200, setHeader: vi.fn(), end: vi.fn() } as unknown as ServerResponse;
@@ -31,7 +32,7 @@ describe("HumanSessionGateway", () => {
 	const workspaceRoot = join(tmpdir(), `letra-human-session-test-${Date.now()}`);
 	beforeAll(() => {
 		mkdirSync(workspaceRoot, { recursive: true });
-		writeFileSync(join(workspaceRoot, "workflow.json"), "{}", "utf8");
+		writeFileSync(join(fixtureDir(workspaceRoot), "workflow.json"), "{}", "utf8");
 	});
 	afterAll(() => rmSync(workspaceRoot, { recursive: true, force: true }));
 
@@ -41,7 +42,7 @@ describe("HumanSessionGateway", () => {
 		const setCookie = headerOf(res, "Set-Cookie") as string;
 		const actor = gateway.resolveHumanActor(request({ method: "POST", headers: { ...base, cookie } }));
 		expect(actor).toMatch(/^human:local:.+/);
-		const identity = JSON.parse(readFileSync(join(workspaceRoot, "identity", "local.json"), "utf8"));
+		const identity = JSON.parse(readFileSync(join(fixtureDir(workspaceRoot), "identity", "local.json"), "utf8"));
 		expect(actor).toBe(identity.id);
 		expect(setCookie).toContain("HttpOnly");
 		expect(setCookie).toContain("SameSite=Strict");

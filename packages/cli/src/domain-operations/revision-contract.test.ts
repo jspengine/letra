@@ -31,6 +31,7 @@ import {
 	submitEvidenceOperation,
 	updateItemOperation,
 } from "./service.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 const STALE = "sha256:stale-revision";
 let root: string;
@@ -38,14 +39,14 @@ let root: string;
 beforeAll(async () => {
 	ensureSharedHarness("v0.2.0");
 	root = mkdtempSync(join(tmpdir(), "letra-revision-contract-"));
-	mkdirSync(join(root, "specs", "contract"), { recursive: true });
-	mkdirSync(join(root, "identity"), { recursive: true });
-	writeFileSync(join(root, "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test", createdAt: new Date().toISOString() }));
-	writeFileSync(join(root, "specs", "contract", "spec.md"), "# Spec\n\n## Acceptance Criteria\n- [ ] **AC1**: contract\n");
-	mkdirSync(join(root, "specs", "chain"), { recursive: true });
-	writeFileSync(join(root, "specs", "chain", "spec.md"), "# Spec\n\n## Acceptance Criteria\n- [ ] **AC1**: chain\n");
+	mkdirSync(join(fixtureDir(root), "specs", "contract"), { recursive: true });
+	mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
+	writeFileSync(join(fixtureDir(root), "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test", createdAt: new Date().toISOString() }));
+	writeFileSync(join(fixtureDir(root), "specs", "contract", "spec.md"), "# Spec\n\n## Acceptance Criteria\n- [ ] **AC1**: contract\n");
+	mkdirSync(join(fixtureDir(root), "specs", "chain"), { recursive: true });
+	writeFileSync(join(fixtureDir(root), "specs", "chain", "spec.md"), "# Spec\n\n## Acceptance Criteria\n- [ ] **AC1**: chain\n");
 	writeFileSync(
-		join(root, "workflow.json"),
+		join(fixtureDir(root), "workflow.json"),
 		JSON.stringify({
 			version: "1.0",
 			name: "Contract",

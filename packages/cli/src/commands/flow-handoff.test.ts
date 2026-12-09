@@ -6,6 +6,7 @@ import { claimCanonically } from "../test/canonical-claim.js";
 import { ensureSharedHarness } from "../workspace/resolution.js";
 import { handoffItem } from "./flow-handoff.js";
 import { loadWorkflow } from "./flow-init.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 
@@ -18,8 +19,8 @@ beforeAll(() => {
 
 function tempRoot(): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-handoff-"));
+	useWorkspaceFixture(root);
 	roots.push(root);
-	mkdirSync(join(root, ".letra"), { recursive: true });
 	return root;
 }
 
@@ -53,7 +54,7 @@ function createWorkflow(root: string, overrides?: Partial<Parameters<typeof hand
 		tools: [],
 		...overrides,
 	};
-	writeFileSync(join(root, "workflow.json"), JSON.stringify(workflow, null, 2));
+	writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(workflow, null, 2));
 	return workflow;
 }
 
@@ -76,7 +77,7 @@ describe("FlowHandoff", () => {
 
 		// Current contract: file evidence must live inside the workspace data
 		// dir. Project-relative paths (e.g. "src/test.ts") are ITEM-34.
-		const evidenceFile = join(root, "evidence.md");
+		const evidenceFile = join(fixtureDir(root), "evidence.md");
 		writeFileSync(evidenceFile, "# Evidence\n");
 
 		await handoffItem(root, "ITEM-1", {
@@ -159,7 +160,7 @@ describe("FlowHandoff", () => {
 		const root = tempRoot();
 		createWorkflow(root);
 
-		const harnessDir = join(root, "harness");
+		const harnessDir = join(fixtureDir(root), "harness");
 		mkdirSync(join(harnessDir, "gates"), { recursive: true });
 		writeFileSync(
 			join(harnessDir, "gates", "code-reviewed.yaml"),
@@ -187,9 +188,9 @@ describe("FlowHandoff", () => {
 		createWorkflow(root);
 		await claimAsImplementer(root);
 
-		mkdirSync(join(root, ".letra", "harness", "gates"), { recursive: true });
+		mkdirSync(join(fixtureDir(root), "harness", "gates"), { recursive: true });
 		writeFileSync(
-			join(root, ".letra", "harness", "gates", "code-reviewed.yaml"),
+			join(fixtureDir(root), "harness", "gates", "code-reviewed.yaml"),
 			"id: code-reviewed\nname: Code Reviewed\ntype: automated\nblocking: true\nblocksHandoff: false\nstatus: pending\n",
 		);
 

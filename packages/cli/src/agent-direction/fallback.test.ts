@@ -5,15 +5,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveFallbackDirection } from "./fallback.js";
 import { resolveAgentDirection, resolveDirection } from "./service.js";
 import * as sessionLog from "../session-log.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 
 function fixture(): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-direction-fallback-"));
 	roots.push(root);
-	mkdirSync(join(root, ".letra", "specs", "fallback"), { recursive: true });
+	mkdirSync(join(fixtureDir(root), "specs", "fallback"), { recursive: true });
 	writeFileSync(
-		join(root, ".letra", "workflow.json"),
+		join(fixtureDir(root), "workflow.json"),
 		JSON.stringify(
 			{
 				version: "1.0",
@@ -38,7 +39,7 @@ function fixture(): string {
 		),
 	);
 	writeFileSync(
-		join(root, ".letra", "specs", "fallback", "spec.md"),
+		join(fixtureDir(root), "specs", "fallback", "spec.md"),
 		"# Spec\n\n## Acceptance Criteria\n- [ ] **AC1**: fallback remains safe\n",
 	);
 	return root;

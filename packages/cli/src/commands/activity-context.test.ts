@@ -3,19 +3,20 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import activityContextCommand from "./activity-context.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 function createTestDir(): string {
 	const dir = join(
 		tmpdir(),
 		`letra-activity-context-cmd-${Date.now()}-${Math.random().toString(36).slice(2)}`,
 	);
-	mkdirSync(join(dir, ".letra", "specs"), { recursive: true });
+	mkdirSync(join(fixtureDir(dir), "specs"), { recursive: true });
 	return dir;
 }
 
 function writeWorkflow(dir: string) {
 	writeFileSync(
-		join(dir, ".letra", "workflow.json"),
+		join(fixtureDir(dir), "workflow.json"),
 		JSON.stringify(
 			{
 				version: "1.0",
@@ -40,7 +41,7 @@ function writeWorkflow(dir: string) {
 }
 
 function writeSpec(dir: string) {
-	const specDir = join(dir, ".letra", "specs", "activity-context");
+	const specDir = join(fixtureDir(dir), "specs", "activity-context");
 	mkdirSync(specDir, { recursive: true });
 	writeFileSync(
 		join(specDir, "spec.md"),
@@ -64,8 +65,8 @@ describe("activity-context command", () => {
 
 	beforeEach(() => {
 		dir = createTestDir();
-		writeFileSync(join(dir, ".letra", "context.md"), "# Context\n", "utf-8");
-		writeFileSync(join(dir, ".letra", "constitution.md"), "# Constitution\n", "utf-8");
+		writeFileSync(join(fixtureDir(dir), "context.md"), "# Context\n", "utf-8");
+		writeFileSync(join(fixtureDir(dir), "constitution.md"), "# Constitution\n", "utf-8");
 		writeWorkflow(dir);
 		writeSpec(dir);
 		logSpy = vi.spyOn(console, "log").mockImplementation(() => {});

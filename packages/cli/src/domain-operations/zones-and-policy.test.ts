@@ -36,6 +36,7 @@ import {
 	requestTransitionOperation,
 	updateItemOperation,
 } from "./service.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 // ITEM-69 (spec zonas-e-politica-por-acao): who may create, change, activate,
 // remove and move an item, and with what supervision, is decided by the
@@ -74,7 +75,7 @@ function workspace(
 ): { root: string; workflowId: string } {
 	const root = mkdtempSync(join(tmpdir(), "letra-zones-policy-"));
 	roots.push(root);
-	const letra = join(root, ".letra");
+	const letra = fixtureDir(root);
 	mkdirSync(join(letra, "identity"), { recursive: true });
 	writeFileSync(
 		join(letra, "identity", "local.json"),
@@ -145,7 +146,7 @@ function flow(extra: Record<string, unknown> = {}): Stages {
 
 /** A version edited outside the domain (or published before ITEM-69) that enters `ready` without commitment. */
 function dropCommitment(root: string, workflowId: string): void {
-	const dir = join(root, ".letra", "workflow-definitions", workflowId, "versions");
+	const dir = join(fixtureDir(root), "workflow-definitions", workflowId, "versions");
 	for (const file of readdirSync(dir)) {
 		const path = join(dir, file);
 		const version = JSON.parse(readFileSync(path, "utf8"));
@@ -156,7 +157,7 @@ function dropCommitment(root: string, workflowId: string): void {
 }
 
 const items = (root: string) =>
-	JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items as Array<{
+	JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).items as Array<{
 		id: string;
 		stage: string;
 		description: string;

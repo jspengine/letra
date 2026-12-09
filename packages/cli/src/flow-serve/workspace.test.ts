@@ -10,11 +10,13 @@ import {
 	rollbackWorkspaceSetup,
 	saveWorkspaceSetupManifest,
 } from "./workspace.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 
 function tempRoot() {
 	const root = mkdtempSync(join(tmpdir(), "letra-smart-setup-"));
+	useWorkspaceFixture(root);
 	roots.push(root);
 	return root;
 }

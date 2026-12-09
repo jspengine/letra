@@ -20,6 +20,7 @@ import {
 	publishWorkflowDraft,
 	workflowPublicationDetails,
 } from "../workflow-versions/service.js";
+import { fixtureDir, useWorkspaceFixture } from "./workspace-fixture.js";
 
 export const QUEUE = { prep: "ideia", ready: "pronto", work: "fazer", review: "revisar", done: "fim" } as const;
 const DATE = "2026-07-04T00:00:00.000Z";
@@ -76,9 +77,10 @@ function flowYaml(): string {
 
 export function createQueueWorkspace(options: QueueOptions): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-queue-"));
-	mkdirSync(join(root, "identity"), { recursive: true });
+	useWorkspaceFixture(root);
+	mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
 	writeFileSync(
-		join(root, "identity", "local.json"),
+		join(fixtureDir(root), "identity", "local.json"),
 		JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "queue-host", createdAt: DATE }),
 	);
 	const stages = [
@@ -89,7 +91,7 @@ export function createQueueWorkspace(options: QueueOptions): string {
 		{ id: QUEUE.done, name: "Fim", order: 4, zone: "done" },
 	];
 	writeFileSync(
-		join(root, "workflow.json"),
+		join(fixtureDir(root), "workflow.json"),
 		JSON.stringify(
 			{
 				version: "1.0",
@@ -106,7 +108,7 @@ export function createQueueWorkspace(options: QueueOptions): string {
 			2,
 		),
 	);
-	const harness = join(root, "harness", "v0.2.0");
+	const harness = join(fixtureDir(root), "harness", "v0.2.0");
 	for (const dir of ["flows", "gates", "roles"]) mkdirSync(join(harness, dir), { recursive: true });
 	writeFileSync(join(harness, "flows", "queue-flow.yaml"), flowYaml());
 	writeFileSync(
@@ -159,7 +161,7 @@ export function createQueueWorkspace(options: QueueOptions): string {
 		reason,
 		proof,
 	});
-	const path = join(root, "workflow.json");
+	const path = join(fixtureDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(path, "utf8")) as { items: Array<Record<string, unknown>> };
 	for (const item of workflow.items) {
 		item.workflowVersionId = published.id;

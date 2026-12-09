@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ResolvedFlowDefinition } from "@letra/types";
 import type { Workflow } from "../commands/flow-init.js";
 import { createAgentDirectionSnapshot, sealRevision } from "./service.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // Spec recusas-que-ensinam AC5: direction commands are ready to run.
 
@@ -16,7 +17,7 @@ afterEach(() => {
 function root(): string {
 	const dir = mkdtempSync(join(tmpdir(), "letra-direction-commands-"));
 	roots.push(dir);
-	mkdirSync(join(dir, ".letra"), { recursive: true });
+	useWorkspaceFixture(dir);
 	return dir;
 }
 

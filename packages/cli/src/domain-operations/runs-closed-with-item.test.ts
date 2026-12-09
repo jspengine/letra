@@ -27,6 +27,7 @@ import {
 	requestPassageOperation,
 	requestTransitionOperation,
 } from "./service.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 /**
  * ITEM-87 / ITEM-52: an item that reaches a final stage (zone `done` of the
@@ -51,7 +52,7 @@ interface Gated {
 function gatedFixture(): Gated {
 	const root = createBenchFixture();
 	roots.push(root);
-	const gates = join(root, "harness", "v0.2.0", "gates");
+	const gates = join(fixtureDir(root), "harness", "v0.2.0", "gates");
 	mkdirSync(gates, { recursive: true });
 	writeFileSync(
 		join(gates, "human-review.yaml"),
@@ -104,7 +105,7 @@ function gatedFixture(): Gated {
 		actor: "human:owner",
 		reason: "Publish the gated workflow.",
 	});
-	const workflowPath = join(root, "workflow.json");
+	const workflowPath = join(fixtureDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 	for (const item of workflow.items) {
 		if (item.id === "ITEM-1" || item.id === "ITEM-2") {
@@ -118,7 +119,7 @@ function gatedFixture(): Gated {
 }
 
 function setItem(root: string, itemId: string, patch: Record<string, unknown>): void {
-	const workflowPath = join(root, "workflow.json");
+	const workflowPath = join(fixtureDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 	Object.assign(
 		workflow.items.find((item: { id: string }) => item.id === itemId),
@@ -190,7 +191,7 @@ describe("ITEM-87 AC1: approving the final gate closes the Run", () => {
 			outcome: "accepted",
 			reasonCode: "GATE_DECISION_RECORDED",
 		});
-		expect(JSON.parse(readFileSync(join(g.root, "workflow.json"), "utf8")).items[0].stage).toBe(
+		expect(JSON.parse(readFileSync(join(fixtureDir(g.root), "workflow.json"), "utf8")).items[0].stage).toBe(
 			"done",
 		);
 		expect(runOf(g.root, "run-1")).toMatchObject({
@@ -334,7 +335,7 @@ describe("ITEM-87 AC2: passage and transition into a done zone close the active 
 			reason: "Finish the item.",
 		});
 		expect(passage).toMatchObject({ outcome: "accepted" });
-		expect(JSON.parse(readFileSync(join(g.root, "workflow.json"), "utf8")).items[0].stage).toBe(
+		expect(JSON.parse(readFileSync(join(fixtureDir(g.root), "workflow.json"), "utf8")).items[0].stage).toBe(
 			"done",
 		);
 		expect(runOf(g.root, "run-pass")).toMatchObject({
@@ -517,7 +518,7 @@ describe("ITEM-87 AC5: close-orphan-runs", () => {
 	it("--dry-run lists what it would close and changes nothing", () => {
 		const g = gatedFixture();
 		seedOrphans(g);
-		const before = readFileSync(join(g.root, "runtime", "runs.json"), "utf8");
+		const before = readFileSync(join(fixtureDir(g.root), "runtime", "runs.json"), "utf8");
 		const dry = closeOrphanRunsOperation(g.root, {
 			dryRun: true,
 			actor: "human:owner",
@@ -529,7 +530,7 @@ describe("ITEM-87 AC5: close-orphan-runs", () => {
 			"orphan-2",
 			"orphan-3",
 		]);
-		expect(readFileSync(join(g.root, "runtime", "runs.json"), "utf8")).toBe(before);
+		expect(readFileSync(join(fixtureDir(g.root), "runtime", "runs.json"), "utf8")).toBe(before);
 	});
 
 	it("closes them, audits the reason, deletes nothing, and a second run changes nothing", () => {
@@ -547,10 +548,10 @@ describe("ITEM-87 AC5: close-orphan-runs", () => {
 				cycle: { endedAt: expect.any(String) },
 			});
 		}
-		const afterFirst = readFileSync(join(g.root, "runtime", "runs.json"), "utf8");
+		const afterFirst = readFileSync(join(fixtureDir(g.root), "runtime", "runs.json"), "utf8");
 		const second = closeOrphanRunsOperation(g.root, { actor: "human:owner", reason });
 		expect(second).toMatchObject({ outcome: "accepted", closed: 0, runs: [] });
-		expect(readFileSync(join(g.root, "runtime", "runs.json"), "utf8")).toBe(afterFirst);
+		expect(readFileSync(join(fixtureDir(g.root), "runtime", "runs.json"), "utf8")).toBe(afterFirst);
 		expect(resolveDirection(g.root).assignment).toMatchObject({ status: "unassigned" });
 	});
 
@@ -610,13 +611,13 @@ describe("ITEM-87 AC6: what is active stays active", () => {
 				workflowStageId: "done",
 			}),
 		);
-		const before = readFileSync(join(g.root, "runtime", "runs.json"), "utf8");
+		const before = readFileSync(join(fixtureDir(g.root), "runtime", "runs.json"), "utf8");
 		const result = closeOrphanRunsOperation(g.root, {
 			actor: "human:owner",
 			reason: "Nothing to close.",
 		});
 		expect(result).toMatchObject({ closed: 0, runs: [] });
-		expect(readFileSync(join(g.root, "runtime", "runs.json"), "utf8")).toBe(before);
+		expect(readFileSync(join(fixtureDir(g.root), "runtime", "runs.json"), "utf8")).toBe(before);
 	});
 
 	it("approving a gate leaves the Runs of other items alone", async () => {

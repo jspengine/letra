@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { specCodeDriftDetector } from "./spec-code-drift.js";
+import { fixtureDir } from "../../test/workspace-fixture.js";
 
 describe("spec-code-drift detector", () => {
 	let tmpDir: string;
@@ -19,7 +20,7 @@ describe("spec-code-drift detector", () => {
 	});
 
 	function writeWorkflow(items: { stage: string; spec?: string }[]) {
-		const dir = join(tmpDir, ".letra");
+		const dir = fixtureDir(tmpDir);
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(
 			join(dir, "workflow.json"),
@@ -43,7 +44,7 @@ describe("spec-code-drift detector", () => {
 	}
 
 	function createSpec(name: string, accs: string[]) {
-		const specDir = join(tmpDir, ".letra", "specs", name);
+		const specDir = join(fixtureDir(tmpDir), "specs", name);
 		mkdirSync(specDir, { recursive: true });
 		const spec = `# Spec: ${name}
 

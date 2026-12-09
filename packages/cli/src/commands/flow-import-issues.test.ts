@@ -7,6 +7,7 @@ import { loadSessionLog } from "../session-log.js";
 import { createWorkflowDefinition, createWorkflowDraft } from "../workflow-versions/service.js";
 import { backlogImportGitHub, backlogImportLinear } from "./flow-import-issues.js";
 import { type Workflow, saveWorkflow } from "./flow-init.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 function createTestWorkflow(): Workflow {
 	return {
@@ -38,6 +39,7 @@ describe("flow-import-issues", () => {
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-flow-import-test-${Date.now()}`);
+		useWorkspaceFixture(tmpDir);
 		mkdirSync(tmpDir, { recursive: true });
 	});
 
@@ -76,7 +78,7 @@ describe("flow-import-issues", () => {
 			expect(result.total).toBe(2);
 
 			const loaded = JSON.parse(
-				readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8"),
+				readFileSync(join(fixtureDir(tmpDir), "workflow.json"), "utf-8"),
 			);
 			expect(loaded.items).toHaveLength(2);
 			expect(loaded.items[0].description).toContain("[1] Fix login bug");
@@ -176,7 +178,7 @@ describe("flow-import-issues", () => {
 			expect(result.imported).toBe(2);
 
 			const loaded = JSON.parse(
-				readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8"),
+				readFileSync(join(fixtureDir(tmpDir), "workflow.json"), "utf-8"),
 			);
 			expect(loaded.items).toHaveLength(2);
 			expect(loaded.items[0].description).toBe("CI-1 Setup CI pipeline");
@@ -206,9 +208,9 @@ describe("flow-import-issues", () => {
 		/** Publishes a version whose first stage has the given `actors`. */
 		function publishFirstStage(actors: "any" | "human-only"): void {
 			saveWorkflow(tmpDir, createTestWorkflow());
-			mkdirSync(join(tmpDir, ".letra", "identity"), { recursive: true });
+			mkdirSync(join(fixtureDir(tmpDir), "identity"), { recursive: true });
 			writeFileSync(
-				join(tmpDir, ".letra", "identity", "local.json"),
+				join(fixtureDir(tmpDir), "identity", "local.json"),
 				JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test-host", createdAt: new Date().toISOString() }),
 			);
 			const created = createWorkflowDefinition(tmpDir, {
@@ -244,7 +246,7 @@ describe("flow-import-issues", () => {
 			vi.stubGlobal("fetch", mockFetch(200, issues));
 			const result = await backlogImportGitHub(tmpDir, "owner/repo");
 			expect(result).toEqual({ imported: 2, total: 2 });
-			const items = JSON.parse(readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf8")).items;
+			const items = JSON.parse(readFileSync(join(fixtureDir(tmpDir), "workflow.json"), "utf8")).items;
 			expect(items.map((item: { sourceUrl?: string }) => item.sourceUrl)).toEqual(issues.map((issue) => issue.html_url));
 			const audits = loadSessionLog(tmpDir).entries.filter((entry) => entry.details?.reasonCode === "ITEM_CREATED");
 			expect(audits).toHaveLength(2);
@@ -257,7 +259,7 @@ describe("flow-import-issues", () => {
 			vi.stubGlobal("fetch", mockFetch(200, issues));
 			const result = await backlogImportGitHub(tmpDir, "owner/repo");
 			expect(result).toEqual({ imported: 0, total: 2 });
-			expect(JSON.parse(readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf8")).items).toEqual([]);
+			expect(JSON.parse(readFileSync(join(fixtureDir(tmpDir), "workflow.json"), "utf8")).items).toEqual([]);
 			expect(console.log).toHaveBeenCalledWith(expect.stringContaining("STAGE_HUMAN_ONLY"));
 			expect(process.exitCode).toBe(1);
 		});

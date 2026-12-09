@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import chalk from "chalk";
-import { resolveWorkspaceRoot, isWorkspaceMode, LINK_FILE } from "../workspace/resolver.js";
+import { resolveWorkspaceRoot, isWorkspaceMode } from "../workspace/resolver.js";
 import { loadWorkflow } from "./flow-init.js";
 import { generateAdapters } from "../adapters/generate.js";
 

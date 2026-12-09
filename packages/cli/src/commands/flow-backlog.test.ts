@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { backlogAdd, backlogList } from "./flow-backlog.js";
 import { type Workflow, saveWorkflow } from "./flow-init.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 function createTestWorkflow(): Workflow {
 	return {
@@ -26,6 +27,7 @@ describe("flow-backlog", () => {
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-flow-backlog-test-${Date.now()}`);
+		useWorkspaceFixture(tmpDir);
 		mkdirSync(tmpDir, { recursive: true });
 	});
 
@@ -41,7 +43,7 @@ describe("flow-backlog", () => {
 			await backlogAdd(tmpDir, "My first task");
 
 			const loaded = JSON.parse(
-				readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8"),
+				readFileSync(join(fixtureDir(tmpDir), "workflow.json"), "utf-8"),
 			);
 			expect(loaded.items).toHaveLength(1);
 			expect(loaded.items[0].description).toBe("My first task");
@@ -62,7 +64,7 @@ describe("flow-backlog", () => {
 			await backlogAdd(tmpDir, "Second task");
 
 			const loaded = JSON.parse(
-				readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8"),
+				readFileSync(join(fixtureDir(tmpDir), "workflow.json"), "utf-8"),
 			);
 			expect(loaded.items).toHaveLength(2);
 			expect(loaded.items[1].id).toBe("ITEM-2");
@@ -73,12 +75,12 @@ describe("flow-backlog", () => {
 			saveWorkflow(tmpDir, workflow);
 
 			const before = JSON.parse(
-				readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8"),
+				readFileSync(join(fixtureDir(tmpDir), "workflow.json"), "utf-8"),
 			);
 			await backlogAdd(tmpDir, "Task");
 
 			const after = JSON.parse(
-				readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8"),
+				readFileSync(join(fixtureDir(tmpDir), "workflow.json"), "utf-8"),
 			);
 			expect(after.updatedAt).not.toBe(before.updatedAt);
 		});

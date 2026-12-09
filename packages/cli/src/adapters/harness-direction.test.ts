@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildHarnessSnapshot } from "./builder.js";
 import { formatAdapterContent } from "./formatters.js";
 import type { GenerateOptions } from "./types.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 describe("harness-direction", () => {
 	let tmpDir: string;
-	const harnessDir = ".letra/harness/v0.1.3";
+	const harnessDir = "harness/v0.1.3";
 	const flowYaml = `
 id: flow-main
 version: "0.1.3"
@@ -74,13 +75,13 @@ stages:
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-harness-dir-test-${Date.now()}`);
-		mkdirSync(join(tmpDir, ".letra"), { recursive: true });
-		mkdirSync(join(tmpDir, harnessDir, "flows"), { recursive: true });
-		mkdirSync(join(tmpDir, harnessDir, "gates"), { recursive: true });
-		mkdirSync(join(tmpDir, harnessDir, "roles"), { recursive: true });
-		writeFileSync(join(tmpDir, harnessDir, "flows", "flow-main.yaml"), flowYaml);
+		useWorkspaceFixture(tmpDir);
+		mkdirSync(join(fixtureDir(tmpDir), harnessDir, "flows"), { recursive: true });
+		mkdirSync(join(fixtureDir(tmpDir), harnessDir, "gates"), { recursive: true });
+		mkdirSync(join(fixtureDir(tmpDir), harnessDir, "roles"), { recursive: true });
+		writeFileSync(join(fixtureDir(tmpDir), harnessDir, "flows", "flow-main.yaml"), flowYaml);
 		writeFileSync(
-			join(tmpDir, ".letra", "workflow.json"),
+			join(fixtureDir(tmpDir), "workflow.json"),
 			JSON.stringify({
 				name: "Test",
 				harnessVersion: "v0.1.3",
@@ -97,10 +98,10 @@ stages:
 				],
 			}),
 		);
-		writeFileSync(join(tmpDir, ".letra", "context.md"), "# Context");
-		writeFileSync(join(tmpDir, ".letra", "constitution.md"), "# Constitution");
-		writeFileSync(join(tmpDir, ".letra", "glossary.md"), "# Glossary");
-		writeFileSync(join(tmpDir, ".letra", "constraints.md"), "# Constraints");
+		writeFileSync(join(fixtureDir(tmpDir), "context.md"), "# Context");
+		writeFileSync(join(fixtureDir(tmpDir), "constitution.md"), "# Constitution");
+		writeFileSync(join(fixtureDir(tmpDir), "glossary.md"), "# Glossary");
+		writeFileSync(join(fixtureDir(tmpDir), "constraints.md"), "# Constraints");
 	});
 
 	afterEach(() => {
@@ -230,7 +231,7 @@ stages:
 	});
 
 	it("resolves <AC-ID> when pending ACs exist", () => {
-		const specDir = join(tmpDir, ".letra", "specs", "test-spec");
+		const specDir = join(fixtureDir(tmpDir), "specs", "test-spec");
 		mkdirSync(specDir, { recursive: true });
 		writeFileSync(
 			join(specDir, "spec.md"),
@@ -245,7 +246,7 @@ stages:
 	});
 
 	it("resolves <ITEM-ID> in commands", () => {
-		const specDir = join(tmpDir, ".letra", "specs", "test-spec");
+		const specDir = join(fixtureDir(tmpDir), "specs", "test-spec");
 		mkdirSync(specDir, { recursive: true });
 		writeFileSync(
 			join(specDir, "spec.md"),
@@ -282,7 +283,7 @@ stages:
 	});
 
 	it("omits <AC-ID> command when no pending ACs exist", () => {
-		const specDir = join(tmpDir, ".letra", "specs", "test-spec");
+		const specDir = join(fixtureDir(tmpDir), "specs", "test-spec");
 		mkdirSync(specDir, { recursive: true });
 		writeFileSync(
 			join(specDir, "spec.md"),
@@ -301,7 +302,7 @@ stages:
 	});
 
 	it("shows gate sub-section when gate activity has unique objective", () => {
-		const specDir = join(tmpDir, ".letra", "specs", "test-spec");
+		const specDir = join(fixtureDir(tmpDir), "specs", "test-spec");
 		mkdirSync(specDir, { recursive: true });
 		writeFileSync(
 			join(specDir, "spec.md"),
@@ -353,7 +354,7 @@ stages:
 	});
 
 	it("does not use the first item as direction when primaryItemId is null", () => {
-		const specDir = join(tmpDir, ".letra", "specs", "test-spec");
+		const specDir = join(fixtureDir(tmpDir), "specs", "test-spec");
 		mkdirSync(specDir, { recursive: true });
 		writeFileSync(
 			join(specDir, "spec.md"),
@@ -390,7 +391,7 @@ stages:
 	});
 
 	it("produces valid harness-direction for all adapter sources", () => {
-		const specDir = join(tmpDir, ".letra", "specs", "test-spec");
+		const specDir = join(fixtureDir(tmpDir), "specs", "test-spec");
 		mkdirSync(specDir, { recursive: true });
 		writeFileSync(
 			join(specDir, "spec.md"),
@@ -417,7 +418,7 @@ stages:
 	});
 
 	it("updates direction when item moves to a different stage", () => {
-		const specDir = join(tmpDir, ".letra", "specs", "test-spec");
+		const specDir = join(fixtureDir(tmpDir), "specs", "test-spec");
 		mkdirSync(specDir, { recursive: true });
 		writeFileSync(
 			join(specDir, "spec.md"),
@@ -487,7 +488,7 @@ stages:
 	});
 
 	it("resolves <AC-ID> to one line per pending AC", () => {
-		const specDir = join(tmpDir, ".letra", "specs", "test-spec");
+		const specDir = join(fixtureDir(tmpDir), "specs", "test-spec");
 		mkdirSync(specDir, { recursive: true });
 		writeFileSync(
 			join(specDir, "spec.md"),
