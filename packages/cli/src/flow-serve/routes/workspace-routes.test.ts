@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../request-context.js";
 import { createWorkspaceRoutes, type WorkspaceRouteDependencies } from "./workspace-routes.js";
+import { fixtureDir, useWorkspaceFixture } from "../../test/workspace-fixture.js";
 
 function request(method: string, body = ""): IncomingMessage {
 	const req = Readable.from(body ? [body] : []) as IncomingMessage;
@@ -24,9 +25,9 @@ function response() {
 describe("workspace routes", () => {
 	it("enriches lightweight workspace indexes with directories from workflow locations", async () => {
 		const workspaceRoot = join(tmpdir(), `letra-workspace-routes-${Date.now()}`);
-		mkdirSync(join(workspaceRoot, ".letra"), { recursive: true });
+		useWorkspaceFixture(workspaceRoot);
 		writeFileSync(
-			join(workspaceRoot, ".letra", "workflow.json"),
+			join(fixtureDir(workspaceRoot), "workflow.json"),
 			JSON.stringify({
 				version: "1.0",
 				name: "anotei aqui",
@@ -56,7 +57,7 @@ describe("workspace routes", () => {
 		} as unknown as WorkspaceRouteDependencies;
 		const context = createRequestContext(req, res, new URL("http://localhost/api/workspaces"), {
 			workspaceRoot,
-			workspaceDir: join(workspaceRoot, ".letra"),
+			workspaceDir: fixtureDir(workspaceRoot),
 			workflow: null,
 		});
 
@@ -77,9 +78,9 @@ describe("workspace routes", () => {
 
 	it("returns dataDir when switching workspace", async () => {
 		const workspaceRoot = join(tmpdir(), `letra-workspace-switch-${Date.now()}`);
-		mkdirSync(join(workspaceRoot, ".letra"), { recursive: true });
+		useWorkspaceFixture(workspaceRoot);
 		writeFileSync(
-			join(workspaceRoot, ".letra", "workflow.json"),
+			join(fixtureDir(workspaceRoot), "workflow.json"),
 			JSON.stringify({
 				version: "1.0",
 				name: "Switch",
@@ -99,7 +100,7 @@ describe("workspace routes", () => {
 			req,
 			res,
 			new URL("http://localhost/api/workspace/switch"),
-			{ workspaceRoot, workspaceDir: join(workspaceRoot, ".letra"), workflow: null },
+			{ workspaceRoot, workspaceDir: fixtureDir(workspaceRoot), workflow: null },
 		);
 
 		await expect(createWorkspaceRoutes(deps)(context)).resolves.toBe(true);
@@ -110,7 +111,7 @@ describe("workspace routes", () => {
 			expect.objectContaining({
 				ok: true,
 				workspaceRoot,
-				dataDir: join(workspaceRoot, ".letra"),
+				dataDir: fixtureDir(workspaceRoot),
 				locationPath: workspaceRoot,
 			}),
 		);
@@ -252,7 +253,7 @@ describe("workspace routes", () => {
 			req,
 			res,
 			new URL("http://localhost/api/workflow/setup"),
-			{ workspaceRoot, workspaceDir: join(workspaceRoot, ".letra"), workflow: null },
+			{ workspaceRoot, workspaceDir: fixtureDir(workspaceRoot), workflow: null },
 		);
 
 		await expect(createWorkspaceRoutes(deps)(context)).resolves.toBe(true);

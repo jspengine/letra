@@ -6,10 +6,11 @@ import { assertOperationLevel, OPERATION_REQUIRED_LEVELS, requireLocalHumanSafe,
 import { signLocalOperation } from "./signing.js";
 import { resolveLocalIdentity } from "./service.js";
 import { getLetraDir } from "../workspace/resolver.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 function tmpWorkspace(): string {
 	const root = join(tmpdir(), `letra-guard-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-	mkdirSync(join(root, ".letra", "identity"), { recursive: true });
+	mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
 	return root;
 }
 

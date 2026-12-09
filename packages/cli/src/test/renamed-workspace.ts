@@ -21,6 +21,7 @@ import {
 	publishWorkflowDraft,
 	workflowPublicationDetails,
 } from "../workflow-versions/service.js";
+import { fixtureDir, useWorkspaceFixture } from "./workspace-fixture.js";
 
 export const RENAMED = {
 	entry: "triagem",
@@ -86,12 +87,13 @@ function flowYaml(): string {
 /** Builds the workspace in a fresh temp directory (direct layout) and returns its root. */
 export function createRenamedWorkspace(options: { itemStage?: string } = {}): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-renamed-"));
-	mkdirSync(join(root, "identity"), { recursive: true });
+	useWorkspaceFixture(root);
+	mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
 	writeFileSync(
-		join(root, "identity", "local.json"),
+		join(fixtureDir(root), "identity", "local.json"),
 		JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "renamed-host", createdAt: FIXED_DATE }),
 	);
-	const specDir = join(root, "specs", RENAMED_SPEC);
+	const specDir = join(fixtureDir(root), "specs", RENAMED_SPEC);
 	mkdirSync(specDir, { recursive: true });
 	writeFileSync(
 		join(specDir, "spec.md"),
@@ -107,7 +109,7 @@ export function createRenamedWorkspace(options: { itemStage?: string } = {}): st
 		{ id: RENAMED.extraEnd, name: "Arquivo", order: 5, zone: "done" },
 	];
 	writeFileSync(
-		join(root, "workflow.json"),
+		join(fixtureDir(root), "workflow.json"),
 		JSON.stringify(
 			{
 				version: "1.0",
@@ -133,7 +135,7 @@ export function createRenamedWorkspace(options: { itemStage?: string } = {}): st
 		),
 	);
 
-	const harness = join(root, "harness", "v0.2.0");
+	const harness = join(fixtureDir(root), "harness", "v0.2.0");
 	for (const dir of ["flows", "gates", "roles"]) mkdirSync(join(harness, dir), { recursive: true });
 	writeFileSync(join(harness, "flows", "renamed-flow.yaml"), flowYaml());
 	writeFileSync(
@@ -178,7 +180,7 @@ function publishRenamedWorkflow(root: string): void {
 		reason,
 		proof,
 	});
-	const workflowPath = join(root, "workflow.json");
+	const workflowPath = join(fixtureDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(workflowPath, "utf8")) as { items: Array<Record<string, unknown>> };
 	for (const item of workflow.items) {
 		item.workflowVersionId = published.id;

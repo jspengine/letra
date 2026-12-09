@@ -25,6 +25,7 @@ import { appendCodexLiveContextInstructions, renderLetraHarnessSkill } from "./c
 import { renderAdapterFiles, supportedAdapterTools } from "./generate.js";
 import { ADAPTER_ARTIFACTS } from "./registry.js";
 import { REFUSAL_RULE_LINES } from "./refusal-rule.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -34,6 +35,7 @@ afterEach(() => {
 
 function tempDir(prefix: string): string {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
+	useWorkspaceFixture(dir);
 	roots.push(dir);
 	return dir;
 }
@@ -51,7 +53,7 @@ function linkedWorkspace(tools: string[]): { project: string; data: string; work
 		items: [],
 		tools,
 	});
-	writeFileSync(join(data, "workflow.json"), workflow);
+	writeFileSync(join(fixtureDir(data), "workflow.json"), workflow);
 	writeFileSync(join(project, ".letra-link"), `${data}\n`);
 	return { project, data, workflow };
 }
@@ -94,7 +96,7 @@ describe("AC2 — the data dir gets the orientation", () => {
 		const agents = readFileSync(join(data, "AGENTS.md"), "utf8");
 		for (const step of BOOTSTRAP_STEPS) expect(agents).toContain(step);
 		expect(existsSync(join(data, ".mcp.json"))).toBe(false);
-		expect(readFileSync(join(data, "workflow.json"), "utf8")).toBe(workflow);
+		expect(readFileSync(join(fixtureDir(data), "workflow.json"), "utf8")).toBe(workflow);
 	});
 
 	it("dry-run lists the data dir files and writes nothing; a second sync changes nothing", async () => {

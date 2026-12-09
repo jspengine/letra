@@ -10,6 +10,8 @@ import {
 	publishWorkflowDraft,
 	workflowPublicationDetails,
 } from "../workflow-versions/service.js";
+import { getLetraDir } from "../workspace/resolver.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 /**
  * Deterministic workspace used by the context-cost benchmark (ITEM-49).
@@ -121,9 +123,9 @@ function writeSpec(root: string, name: string, acs: string[]): void {
 /** Builds the fixture workspace in a fresh temp directory and returns its root. */
 export function createBenchFixture(): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-bench-"));
-	// Direct layout, like the externalized workspaces `letra init` creates: the
-	// workspace root is the data directory (workflow.json at its top level).
-	const letra = root;
+	// The workspace lives in ~/.letra/workspaces (the home of the process, isolated by
+	// the caller) and `root` is its registered folder; `letra` is the data directory.
+	const letra = useWorkspaceFixture(root).dir;
 	mkdirSync(join(letra, "identity"), { recursive: true });
 	writeFileSync(
 		join(letra, "identity", "local.json"),
@@ -135,11 +137,11 @@ export function createBenchFixture(): string {
 		}),
 	);
 
-	writeSpec(root, "bench-primary", [
+	writeSpec(letra, "bench-primary", [
 		"the primary item reports its context",
 		"the report is written to disk",
 	]);
-	writeSpec(root, "bench-refusal", ["the refusal item has a pending criterion"]);
+	writeSpec(letra, "bench-refusal", ["the refusal item has a pending criterion"]);
 
 	// ITEM-88: the snapshots live in `reports/security/`; the item keeps references.
 	mkdirSync(join(letra, "reports", "security"), { recursive: true });
@@ -263,7 +265,7 @@ function publishFixtureWorkflow(root: string): void {
 		proof,
 	});
 
-	const workflowPath = join(root, "workflow.json");
+	const workflowPath = join(getLetraDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(workflowPath, "utf8")) as {
 		items: Array<Record<string, unknown>>;
 	};

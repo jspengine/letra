@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { getRecurringSystemActions, logSystemAction } from "./system-actions.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const dirs: string[] = [];
 
@@ -11,7 +12,7 @@ function makeRoot(): string {
 		tmpdir(),
 		`letra-system-actions-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 	);
-	mkdirSync(join(root, ".letra"), { recursive: true });
+	useWorkspaceFixture(root);
 	dirs.push(root);
 	return root;
 }

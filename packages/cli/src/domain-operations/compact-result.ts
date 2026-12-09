@@ -75,7 +75,6 @@ export function compactOperationResult(result: OperationResult, executorId?: str
 	if (result.recoveryActions !== undefined) compact.recoveryActions = result.recoveryActions;
 	if (next) compact.next = next;
 	if (result.validation !== undefined) compact.validation = result.validation;
-	if (result.workspace !== undefined) compact.workspace = result.workspace;
 	if (result.createdItem !== undefined) compact.createdItem = result.createdItem;
 	if (result.linkedSpec !== undefined) compact.linkedSpec = result.linkedSpec;
 	if (result.work !== undefined) compact.work = result.work;

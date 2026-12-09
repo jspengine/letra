@@ -9,15 +9,16 @@ import {
 	setHumanPresenceConfirmerForTests,
 	signWithHumanPresence,
 } from "./presence.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 
 function workspace(): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-presence-"));
 	roots.push(root);
-	mkdirSync(join(root, ".letra", "identity"), { recursive: true });
+	mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
 	writeFileSync(
-		join(root, ".letra", "identity", "local.json"),
+		join(fixtureDir(root), "identity", "local.json"),
 		JSON.stringify({
 			id: "human:owner",
 			osUser: "owner",

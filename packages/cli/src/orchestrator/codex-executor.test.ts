@@ -5,11 +5,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createCodexExecutor } from "./codex-executor.js";
 import { PersistentDispatcher, type DispatcherOperations } from "./dispatcher.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 
 function gitWorkspace(): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-codex-process-"));
+	useWorkspaceFixture(root);
 	roots.push(root);
 	execFileSync("git", ["init", root], { stdio: "ignore" });
 	return root;

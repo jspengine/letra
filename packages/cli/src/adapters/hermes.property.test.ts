@@ -7,13 +7,14 @@ import { buildHarnessSnapshot } from "./builder.js";
 import { formatAdapterContent } from "./formatters.js";
 import { generateAdapters } from "./generate.js";
 import type { AdapterSource, HarnessSnapshot } from "./types.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 describe("hermes adapter invariants (property-based)", () => {
 	let tmpDir: string;
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-hermes-prop-${Date.now()}`);
-		mkdirSync(join(tmpDir, ".letra"), { recursive: true });
+		useWorkspaceFixture(tmpDir);
 	});
 
 	afterEach(() => {
@@ -66,7 +67,7 @@ describe("hermes adapter invariants (property-based)", () => {
 
 	it("alerts only include status novo", () => {
 		writeFileSync(
-			join(tmpDir, ".letra", "health-record.json"),
+			join(fixtureDir(tmpDir), "health-record.json"),
 			JSON.stringify({
 				version: 1,
 				entries: [

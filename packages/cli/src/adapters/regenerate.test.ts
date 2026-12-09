@@ -6,10 +6,12 @@ import { loadWorkflow, saveWorkflow } from "../commands/flow-init.js";
 import { syncMirror, syncNow } from "../commands/sync.js";
 import { clearWorkspaceCache } from "../workspace/resolver.js";
 import { detectGeneratedArtifacts, regenerateLocationAdapters } from "./regenerate.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 function tempDir(prefix: string): string {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
+	useWorkspaceFixture(dir);
 	roots.push(dir);
 	return dir;
 }
@@ -77,7 +79,7 @@ describe("adapter regeneration (ITEM-19/27)", () => {
 
 	it("AC2: letra sync regenerates the location without writing workflow state, and dry-run is faithful", async () => {
 		const root = tempDir("letra-regen-sync-");
-		const workflowPath = join(root, "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		writeFileSync(workflowPath, JSON.stringify({ version: "1.0", name: "Sync", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", stages: [{ id: "code", name: "Code", order: 0 }], items: [], tools: [] }));
 		mkdirSync(join(root, ".github"), { recursive: true });
 		writeFileSync(join(root, "AGENTS.md"), STALE_SESSION);
@@ -101,7 +103,7 @@ describe("adapter regeneration (ITEM-19/27)", () => {
 
 	it("ITEM-78 AC5: an old workflow with primaryItemId and a focus.md opens, the field is ignored, and sync removes focus.md", async () => {
 		const root = tempDir("letra-regen-focus-");
-		const workflowPath = join(root, "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		writeFileSync(
 			workflowPath,
 			JSON.stringify({
@@ -115,17 +117,17 @@ describe("adapter regeneration (ITEM-19/27)", () => {
 				primaryItemId: "ITEM-1",
 			}),
 		);
-		writeFileSync(join(root, "focus.md"), "# Focus: old-spec\n**Item**: ITEM-1\n");
+		writeFileSync(join(fixtureDir(root), "focus.md"), "# Focus: old-spec\n**Item**: ITEM-1\n");
 
 		const dryRun = await syncNow(root, { dryRun: true });
 		expect(dryRun.ok).toBe(true);
-		expect(dryRun.filesUpdated).toContain(join(root, "focus.md"));
-		expect(existsSync(join(root, "focus.md"))).toBe(true);
+		expect(dryRun.filesUpdated).toContain(join(fixtureDir(root), "focus.md"));
+		expect(existsSync(join(fixtureDir(root), "focus.md"))).toBe(true);
 
 		const synced = await syncNow(root);
 		expect(synced.ok).toBe(true);
-		expect(synced.filesUpdated).toContain(join(root, "focus.md"));
-		expect(existsSync(join(root, "focus.md"))).toBe(false);
+		expect(synced.filesUpdated).toContain(join(fixtureDir(root), "focus.md"));
+		expect(existsSync(join(fixtureDir(root), "focus.md"))).toBe(false);
 
 		const loaded = loadWorkflow(root);
 		expect(loaded?.items.map((item) => item.id)).toEqual(["ITEM-1"]);

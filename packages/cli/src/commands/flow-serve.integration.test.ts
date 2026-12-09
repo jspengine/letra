@@ -14,6 +14,7 @@ import { resolveAgentDirection, resolveDirection } from "../agent-direction/serv
 import { resolveLocalIdentity } from "../identity/service.js";
 import { createWorkflowDefinition } from "../workflow-versions/service.js";
 import * as syncCommand from "./sync.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -186,9 +187,9 @@ describe("FlowServer HTTP API integration", () => {
 
 	beforeAll(async () => {
 		tmpDir = join(tmpdir(), `letra-flow-serve-int-${Date.now()}`);
-		mkdirSync(join(tmpDir, ".letra", "specs", "auth"), { recursive: true });
+		mkdirSync(join(fixtureDir(tmpDir), "specs", "auth"), { recursive: true });
 		writeFileSync(
-			join(tmpDir, ".letra", "specs", "auth", "spec.md"),
+			join(fixtureDir(tmpDir), "specs", "auth", "spec.md"),
 			["# Spec: Auth", "", "## Outcome", "User authentication flow.", ""].join("\n"),
 		);
 
@@ -241,8 +242,9 @@ describe("FlowServer HTTP API integration", () => {
 
 	it("keeps two agent Runs isolated when workspace attention changes and adapter sync fails", async () => {
 		const root = mkdtempSync(join(tmpdir(), "letra-multiagent-e2e-"));
-		mkdirSync(join(root, ".letra", "specs", "auth"), { recursive: true });
-		writeFileSync(join(root, ".letra", "specs", "auth", "spec.md"), "# Auth\n\n## Outcome\nParallel run fixture.\n");
+		useWorkspaceFixture(root);
+		mkdirSync(join(fixtureDir(root), "specs", "auth"), { recursive: true });
+		writeFileSync(join(fixtureDir(root), "specs", "auth", "spec.md"), "# Auth\n\n## Outcome\nParallel run fixture.\n");
 		const isolatedServerPort = await findFreePort();
 		const isolatedServer = new FlowServer(root, isolatedServerPort);
 		const isolatedUrl = `http://localhost:${isolatedServerPort}`;
@@ -313,7 +315,7 @@ describe("FlowServer HTTP API integration", () => {
 		it("answers 404 to POST /api/items/:id/focus and writes no focus.md", async () => {
 			const { status } = await api("POST", `${baseUrl}/api/items/ITEM-1/focus`);
 			expect(status).toBe(404);
-			expect(existsSync(join(tmpDir, ".letra", "focus.md"))).toBe(false);
+			expect(existsSync(join(fixtureDir(tmpDir), "focus.md"))).toBe(false);
 		});
 
 		it("answers 404 to GET, POST and DELETE /api/focus", async () => {
@@ -362,7 +364,7 @@ describe("FlowServer HTTP API integration", () => {
 
 	describe("GET /api/workflow/active-flow", () => {
 		it("loads the harness version declared by the workflow", async () => {
-			const harnessRoot = join(tmpDir, ".letra", "harness", "v9.9.9");
+			const harnessRoot = join(fixtureDir(tmpDir), "harness", "v9.9.9");
 			mkdirSync(join(harnessRoot, "flows"), { recursive: true });
 			mkdirSync(join(harnessRoot, "gates"), { recursive: true });
 			mkdirSync(join(harnessRoot, "roles"), { recursive: true });
@@ -406,7 +408,7 @@ describe("FlowServer HTTP API integration", () => {
 
 		it("resolves the harness from the workspace that supplied the workflow", async () => {
 			const secondaryRoot = join(tmpDir, "secondary-workspace");
-			const harnessRoot = join(secondaryRoot, ".letra", "harness", "v2.0.0");
+			const harnessRoot = join(fixtureDir(secondaryRoot), "harness", "v2.0.0");
 			mkdirSync(join(harnessRoot, "flows"), { recursive: true });
 			mkdirSync(join(harnessRoot, "gates"), { recursive: true });
 			mkdirSync(join(harnessRoot, "roles"), { recursive: true });
@@ -461,10 +463,10 @@ describe("FlowServer HTTP API integration", () => {
 			// mutação no workspace secundário selecionado apenas pela query string.
 			expect(update.status).toBe(422);
 			const secondaryWorkflow = JSON.parse(
-				readFileSync(join(secondaryRoot, ".letra", "workflow.json"), "utf-8"),
+				readFileSync(join(fixtureDir(secondaryRoot), "workflow.json"), "utf-8"),
 			) as Workflow;
 			const primaryWorkflow = JSON.parse(
-				readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8"),
+				readFileSync(join(fixtureDir(tmpDir), "workflow.json"), "utf-8"),
 			) as Workflow;
 			expect(secondaryWorkflow.items.find((item) => item.id === "ITEM-1")?.stage).toBe("secondary-stage");
 			expect(secondaryWorkflow.items.find((item) => item.id === "ITEM-1")?.description).toBe("Secondary item");
@@ -541,9 +543,9 @@ describe("CLI integration (ITEM-78 — letra focus is refused)", () => {
 
 	beforeAll(() => {
 		tmpDir = join(tmpdir(), `letra-cli-focus-int-${Date.now()}`);
-		mkdirSync(join(tmpDir, ".letra", "specs", "auth"), { recursive: true });
+		mkdirSync(join(fixtureDir(tmpDir), "specs", "auth"), { recursive: true });
 		writeFileSync(
-			join(tmpDir, ".letra", "specs", "auth", "spec.md"),
+			join(fixtureDir(tmpDir), "specs", "auth", "spec.md"),
 			["# Spec: Auth", "", "## Outcome", "User auth.", ""].join("\n"),
 		);
 
@@ -574,19 +576,19 @@ describe("CLI integration (ITEM-78 — letra focus is refused)", () => {
 	});
 
 	it("focus <spec> is refused with the path to the direction, and changes nothing", () => {
-		const before = readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8");
+		const before = readFileSync(join(fixtureDir(tmpDir), "workflow.json"), "utf-8");
 		const result = runCLI(["focus", "auth"], tmpDir);
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain("FOCUS_COMMAND_REMOVED");
 		expect(result.stderr).toContain("letra direction --item <ITEM-ID> --json");
-		expect(readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8")).toBe(before);
-		expect(existsSync(join(tmpDir, ".letra", "focus.md"))).toBe(false);
+		expect(readFileSync(join(fixtureDir(tmpDir), "workflow.json"), "utf-8")).toBe(before);
+		expect(existsSync(join(fixtureDir(tmpDir), "focus.md"))).toBe(false);
 	}, 20000);
 
 	it("focus <spec> --claim is refused too and claims nothing", () => {
 		const result = runCLI(["focus", "auth", "--claim"], tmpDir);
 		expect(result.status).toBe(1);
-		const wf = JSON.parse(readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8"));
+		const wf = JSON.parse(readFileSync(join(fixtureDir(tmpDir), "workflow.json"), "utf-8"));
 		expect(wf.items[0].claimedBy).toBeUndefined();
 	}, 20000);});
 
@@ -600,9 +602,9 @@ describe("CLI integration (AC1.6 — flow move syncs focus)", () => {
 	beforeAll(async () => {
 		ensureSharedHarness("v0.2.0");
 		tmpDir = join(tmpdir(), `letra-cli-move-int-${Date.now()}`);
-		mkdirSync(join(tmpDir, ".letra", "specs", "auth"), { recursive: true });
+		mkdirSync(join(fixtureDir(tmpDir), "specs", "auth"), { recursive: true });
 		writeFileSync(
-			join(tmpDir, ".letra", "specs", "auth", "spec.md"),
+			join(fixtureDir(tmpDir), "specs", "auth", "spec.md"),
 			["# Spec: Auth", "", "## Outcome", "User auth.", ""].join("\n"),
 		);
 
@@ -654,11 +656,11 @@ describe("CLI integration (AC1.6 — flow move syncs focus)", () => {
 		expect(result.stdout).toContain("ITEM-1");
 		expect(result.stdout).toContain("moved");
 
-		const wf = JSON.parse(readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8"));
+		const wf = JSON.parse(readFileSync(join(fixtureDir(tmpDir), "workflow.json"), "utf-8"));
 		const item = wf.items.find((i: Item) => i.id === "ITEM-1");
 		expect(item.stage).toBe("review");
 		expect(item.handoff?.to).toBe("reviewer");
 
-		expect(existsSync(join(tmpDir, ".letra", "focus.md"))).toBe(false);
+		expect(existsSync(join(fixtureDir(tmpDir), "focus.md"))).toBe(false);
 	}, 20000);
 });

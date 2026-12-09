@@ -4,12 +4,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { snapshotBloatDetector } from "./snapshot-bloat.js";
 import { SnapshotStore } from "../snapshot.js";
+import { fixtureDir, useWorkspaceFixture } from "../../test/workspace-fixture.js";
 
 describe("snapshot-bloat detector", () => {
 	let tmpDir: string;
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-snapshot-bloat-test-${Date.now()}`);
+		useWorkspaceFixture(tmpDir);
 		mkdirSync(tmpDir, { recursive: true });
 	});
 
@@ -33,7 +35,7 @@ describe("snapshot-bloat detector", () => {
 	});
 
 	it("should warn when snapshot payload > 50KB", async () => {
-		const snapshotsDir = join(tmpDir, ".letra", "snapshots");
+		const snapshotsDir = join(fixtureDir(tmpDir), "snapshots");
 		mkdirSync(snapshotsDir, { recursive: true });
 
 		const bigFile = "x".repeat(30 * 1024);
@@ -72,7 +74,7 @@ describe("snapshot-bloat detector", () => {
 \t\t}`;
 		writeFileSync(join(srcDir, "flow-serve.ts"), oldEndpoint);
 
-		const snapshotsDir = join(tmpDir, ".letra", "snapshots");
+		const snapshotsDir = join(fixtureDir(tmpDir), "snapshots");
 		mkdirSync(snapshotsDir, { recursive: true });
 		writeFileSync(
 			join(snapshotsDir, "big.json"),
@@ -101,6 +103,7 @@ describe("snapshot pagination (via SnapshotStore)", () => {
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-pagination-test-${Date.now()}`);
+		useWorkspaceFixture(tmpDir);
 		mkdirSync(tmpDir, { recursive: true });
 	});
 

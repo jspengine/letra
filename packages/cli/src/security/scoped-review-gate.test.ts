@@ -10,8 +10,10 @@ import type { Item } from "../commands/flow-init.js";
 import { getLetraDir } from "../workspace/resolver.js";
 import { buildBaselineSnapshot, buildReviewSnapshot } from "./snapshot-store.js";
 import { evaluateSecurityReview, createSecurityContext, captureSecurityBaseline, securityScopeFingerprint, securityWorkspaceFingerprint } from "./scoped-review.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const root = mkdtempSync(join(tmpdir(), "letra-security-gate-"));
+useWorkspaceFixture(root);
 mkdirSync(join(root, "src"));
 writeFileSync(join(root, "src", "changed.ts"), "import 'changed-package';\n", "utf8");
 const beforeHash = createHash("sha256").update("before\n").digest("hex");
@@ -134,6 +136,7 @@ describe("security-clear scoped gate", () => {
 
 	it("uses the linked project as execution root while reading the canonical report", () => {
 		const project = mkdtempSync(join(tmpdir(), "letra-linked-project-"));
+		useWorkspaceFixture(project);
 		const canonical = mkdtempSync(join(tmpdir(), "letra-linked-data-"));
 		mkdirSync(join(project, "src"), { recursive: true });
 		writeFileSync(join(project, ".letra-link"), `${canonical}\n`, "utf8");

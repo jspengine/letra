@@ -29,6 +29,7 @@ import {
 	submitEvidenceOperation,
 	type OperationResult,
 } from "./service.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -53,11 +54,12 @@ interface FlowFixtureOptions {
 /** A workspace with design, code, review and security stages, the default roles and one item. */
 function flowFixture({ stage, preferredExecutor }: FlowFixtureOptions): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-next-command-"));
+	useWorkspaceFixture(root);
 	roots.push(root);
-	const data = join(root, ".letra");
-	mkdirSync(join(data, "identity"), { recursive: true });
+	const data = fixtureDir(root);
+	mkdirSync(join(fixtureDir(data), "identity"), { recursive: true });
 	writeFileSync(
-		join(data, "identity", "local.json"),
+		join(fixtureDir(data), "identity", "local.json"),
 		JSON.stringify({
 			id: "human:owner",
 			osUser: "owner",
@@ -65,14 +67,14 @@ function flowFixture({ stage, preferredExecutor }: FlowFixtureOptions): string {
 			createdAt: NOW,
 		}),
 	);
-	mkdirSync(join(data, "specs", "next-command"), { recursive: true });
+	mkdirSync(join(fixtureDir(data), "specs", "next-command"), { recursive: true });
 	writeFileSync(
-		join(data, "specs", "next-command", "spec.md"),
+		join(fixtureDir(data), "specs", "next-command", "spec.md"),
 		"# Spec\n\n## Acceptance Criteria\n- [ ] **AC1**: first criterion\n- [ ] **AC2**: second criterion\n",
 	);
 	const names = ["design", "code", "review", "security"];
 	writeFileSync(
-		join(data, "workflow.json"),
+		join(fixtureDir(data), "workflow.json"),
 		JSON.stringify(
 			{
 				version: "1.0",
@@ -97,7 +99,7 @@ function flowFixture({ stage, preferredExecutor }: FlowFixtureOptions): string {
 			2,
 		),
 	);
-	const harness = join(data, "harness", "v0.2.0");
+	const harness = join(fixtureDir(data), "harness", "v0.2.0");
 	for (const dir of ["flows", "roles", "gates"])
 		mkdirSync(join(harness, dir), { recursive: true });
 	const roles: Record<string, { stage: string; capabilities: string[] }> = {
@@ -183,7 +185,7 @@ async function execute(
 
 /** A handoff of the bench item once its criteria are done, so the claim is the first thing it checks. */
 function handoff(root: string): Promise<OperationResult> | OperationResult {
-	const spec = join(root, "specs", "bench-primary", "spec.md");
+	const spec = join(fixtureDir(root), "specs", "bench-primary", "spec.md");
 	writeFileSync(spec, readFileSync(spec, "utf8").replaceAll("- [ ]", "- [x]"));
 	return requestHandoffOperation(root, {
 		itemId: FIXTURE_ITEM_ID,
@@ -393,12 +395,12 @@ describe("AC2 — the stage names the capability of the claim", () => {
 describe("AC3 — no guess", () => {
 	it("ITEM-73: a stage the old template never had gets its capability from the roles that staff it", async () => {
 		const root = flowFixture({ stage: "code" });
-		const path = join(root, ".letra", "workflow.json");
+		const path = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(path, "utf8"));
 		workflow.items[0].stage = "nebula";
 		workflow.stages.push({ id: "nebula", name: "Nebula", order: 9, zone: "doing" });
 		writeFileSync(path, JSON.stringify(workflow));
-		const flowPath = join(root, ".letra", "harness", "v0.2.0", "flows", "controlled-flow.yaml");
+		const flowPath = join(fixtureDir(root), "harness", "v0.2.0", "flows", "controlled-flow.yaml");
 		writeFileSync(
 			flowPath,
 			`${readFileSync(flowPath, "utf8")}  - id: nebula\n    name: nebula\n    order: 9\n    zone: doing\n    agents: [\"implementer\"]\n`,
@@ -449,7 +451,7 @@ describe("AC3 — no guess", () => {
 			const capability = flag(refusal.nextCommand, "capability");
 			expect(role).toBe(actor);
 			const yaml = readFileSync(
-				join(root, ".letra", "harness", "v0.2.0", "roles", `${role}.yaml`),
+				join(fixtureDir(root), "harness", "v0.2.0", "roles", `${role}.yaml`),
 				"utf8",
 			);
 			expect(yaml).toContain(`- ${capability}`);
@@ -566,7 +568,7 @@ describe("AC4 — a suggested command runs as it is", () => {
 			expectedRevision: revisionOf(root, FIXTURE_ITEM_ID),
 		});
 		expect(claim.outcome).toBe("accepted");
-		const path = join(root, "workflow.json");
+		const path = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(path, "utf8"));
 		workflow.items.find((item: { id: string }) => item.id === FIXTURE_ITEM_ID).claimExpiresAt =
 			new Date(Date.now() - 60_000).toISOString();
@@ -610,7 +612,7 @@ describe("AC5 — special codes carry the real CLI command", () => {
 			expectedRevision: revisionOf(root),
 		});
 		expect(claim.outcome).toBe("accepted");
-		const path = join(root, ".letra", "workflow.json");
+		const path = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(path, "utf8"));
 		workflow.items[0].claimExpiresAt = new Date(Date.now() - 60_000).toISOString();
 		writeFileSync(path, JSON.stringify(workflow));
@@ -645,7 +647,7 @@ describe("AC5 — special codes carry the real CLI command", () => {
 
 	it("HANDOFF_EXPIRED waits on a human, so it carries no command (AC8 wins)", async () => {
 		const root = flowFixture({ stage: "design" });
-		const path = join(root, ".letra", "workflow.json");
+		const path = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(path, "utf8"));
 		workflow.items[0].handoff = {
 			from: "analyst",
@@ -850,7 +852,7 @@ describe("AC7 — direction", () => {
 describe("AC8 — a human decision carries no executable command", () => {
 	it("a refusal with humanRequired: true has no nextCommand, and the reason stays", async () => {
 		const root = flowFixture({ stage: "design" });
-		const path = join(root, ".letra", "workflow.json");
+		const path = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(path, "utf8"));
 		workflow.items[0].handoff = {
 			from: "analyst",

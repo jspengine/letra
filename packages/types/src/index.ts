@@ -342,17 +342,11 @@ export interface AgentDirectionSnapshot {
 		workspaceRoot: string;
 		workspaceDir?: string;
 		locationPath?: string;
-		resolutionMode?: "local" | "manifest" | "env" | "flag" | "linked" | "direct" | "suggested" | "selected";
+		resolutionMode?: "none" | "env" | "flag" | "suggested" | "selected";
 		workflowVersionId?: string | null;
 		workflowVersionNumber?: number | null;
 	};
 	mode: "active" | "degraded" | "unconfigured";
-	/** Resolution failure details; present only when the workspace authority is invalid. */
-	workspace?: {
-		code: "WORKSPACE_LINK_INVALID";
-		paths: string[];
-		recovery: string;
-	};
 	item: {
 		id: string;
 		description: string;
@@ -560,7 +554,6 @@ export type FlowDefinitionWarningCode =
 	| "INSTANCE_STAGE_NOT_IN_TEMPLATE"
 	| "TEMPLATE_STAGE_NOT_IN_INSTANCE"
 	| "CONSTITUTION_MISSING"
-	| "WORKSPACE_LINK_INVALID"
 	| "HOOK_OPERATION_NOT_DECLARED"
 	| "REWORK_OPERATION_NOT_DECLARED"
 	| "AUTO_TRANSITION_GATE_NOT_DECLARED"

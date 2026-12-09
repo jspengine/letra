@@ -19,6 +19,7 @@ import { createLetraMcpServer } from "../mcp/server.js";
 import { jsonlPathForDate, logEntry, queryLog } from "../session-log.js";
 import { resolveFallbackDirection } from "./fallback.js";
 import { buildResume, renderResume, RESUME_MAX_CHARS } from "./resume.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -47,7 +48,7 @@ async function claim(root: string, itemId: string, executorId = "bench"): Promis
 
 type RawWorkflow = { items: Array<Record<string, unknown>> };
 function editWorkflow(root: string, edit: (workflow: RawWorkflow) => void): void {
-	const path = join(root, "workflow.json");
+	const path = join(fixtureDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(path, "utf8")) as RawWorkflow;
 	edit(workflow);
 	writeFileSync(path, JSON.stringify(workflow, null, 2));

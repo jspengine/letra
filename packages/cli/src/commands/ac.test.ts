@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { markAcById, listPendingACs, findAcByPattern } from "./ac.js";
 import { type Workflow, saveWorkflow } from "./flow-init.js";
 import { loadSessionLog, closeSessionLogHandles } from "../session-log.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 function createTestDir(): string {
 	const dir = join(
@@ -12,7 +13,7 @@ function createTestDir(): string {
 		`letra-ac-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
 	);
 	mkdirSync(dir, { recursive: true });
-	mkdirSync(join(dir, ".letra", "specs", "test-spec"), { recursive: true });
+	mkdirSync(join(fixtureDir(dir), "specs", "test-spec"), { recursive: true });
 	return dir;
 }
 
@@ -127,7 +128,7 @@ describe("ac command", () => {
 
 	describe("markAcById", () => {
 		it("should mark an AC as done by ID", () => {
-			const specFile = join(tmpDir, ".letra", "specs", "test-spec", "spec.md");
+			const specFile = join(fixtureDir(tmpDir), "specs", "test-spec", "spec.md");
 			writeFileSync(specFile, specContent, "utf-8");
 			saveWorkflow(tmpDir, createWorkflow());
 
@@ -139,7 +140,7 @@ describe("ac command", () => {
 		});
 
 		it("should not modify other ACs", () => {
-			const specFile = join(tmpDir, ".letra", "specs", "test-spec", "spec.md");
+			const specFile = join(fixtureDir(tmpDir), "specs", "test-spec", "spec.md");
 			writeFileSync(specFile, specContent, "utf-8");
 			saveWorkflow(tmpDir, createWorkflow());
 
@@ -152,7 +153,7 @@ describe("ac command", () => {
 		});
 
 		it("should reject non-existent AC ID", () => {
-			const specFile = join(tmpDir, ".letra", "specs", "test-spec", "spec.md");
+			const specFile = join(fixtureDir(tmpDir), "specs", "test-spec", "spec.md");
 			writeFileSync(specFile, specContent, "utf-8");
 			saveWorkflow(tmpDir, createWorkflow());
 
@@ -160,7 +161,7 @@ describe("ac command", () => {
 		});
 
 		it("should reject already-done AC", () => {
-			const specFile = join(tmpDir, ".letra", "specs", "test-spec", "spec.md");
+			const specFile = join(fixtureDir(tmpDir), "specs", "test-spec", "spec.md");
 			writeFileSync(specFile, specContent, "utf-8");
 			saveWorkflow(tmpDir, createWorkflow());
 
@@ -168,7 +169,7 @@ describe("ac command", () => {
 		});
 
 		it("should register ac_done entry in session-log (AC2.4)", () => {
-			const specFile = join(tmpDir, ".letra", "specs", "test-spec", "spec.md");
+			const specFile = join(fixtureDir(tmpDir), "specs", "test-spec", "spec.md");
 			writeFileSync(specFile, specContent, "utf-8");
 			saveWorkflow(tmpDir, createWorkflow());
 

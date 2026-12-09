@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const VERSION = "v0.2.0";
 
@@ -12,9 +13,10 @@ describe("harness resolution", () => {
 
 	beforeEach(() => {
 		sandbox = mkdtempSync(join(tmpdir(), "letra-harness-resolve-"));
+		useWorkspaceFixture(sandbox);
 		home = join(sandbox, "home");
 		project = join(sandbox, "project");
-		mkdirSync(join(project, ".letra", "harness"), { recursive: true });
+		mkdirSync(join(fixtureDir(project), "harness"), { recursive: true });
 		vi.resetModules();
 		vi.doMock("node:os", async (importOriginal) => {
 			const actual = await importOriginal<typeof import("node:os")>();
@@ -75,7 +77,7 @@ describe("harness resolution", () => {
 
 		it("keeps returning the local candidate when no harness exists anywhere", async () => {
 			expect((await loadResolver())(project, VERSION)).toBe(
-				join(project, ".letra", "harness", VERSION),
+				join(fixtureDir(project), "harness", VERSION),
 			);
 		});
 	});

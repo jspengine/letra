@@ -19,12 +19,14 @@ import {
 	saveWorkflow,
 	stagesFromInput,
 } from "./flow-init.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 describe("flow-init", () => {
 	let tmpDir: string;
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-flow-test-${Date.now()}`);
+		useWorkspaceFixture(tmpDir);
 		mkdirSync(tmpDir, { recursive: true });
 	});
 
@@ -133,14 +135,14 @@ describe("flow-init", () => {
 			};
 
 			saveWorkflow(tmpDir, workflow);
-			expect(existsSync(join(tmpDir, ".letra"))).toBe(true);
-			expect(existsSync(join(tmpDir, ".letra", "workflow.json"))).toBe(true);
+			expect(existsSync(fixtureDir(tmpDir))).toBe(true);
+			expect(existsSync(join(fixtureDir(tmpDir), "workflow.json"))).toBe(true);
 		});
 
 		it("migrates legacy targets into locations when loading workflow", () => {
-			mkdirSync(join(tmpDir, ".letra"), { recursive: true });
+			useWorkspaceFixture(tmpDir);
 			writeFileSync(
-				join(tmpDir, ".letra", "workflow.json"),
+				join(fixtureDir(tmpDir), "workflow.json"),
 				JSON.stringify({
 					version: "1.0",
 					name: "legacy",
@@ -184,7 +186,7 @@ describe("flow-init", () => {
 			]);
 
 			const persisted = JSON.parse(
-				readFileSync(join(tmpDir, ".letra", "workflow.json"), "utf-8"),
+				readFileSync(join(fixtureDir(tmpDir), "workflow.json"), "utf-8"),
 			);
 			expect(persisted.targets).toBeUndefined();
 			expect(persisted.locations).toEqual(loaded?.locations);

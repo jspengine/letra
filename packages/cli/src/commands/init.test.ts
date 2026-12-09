@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { init } from "./init.js";
 import { getWorkspacePath, slugifyWorkspaceName } from "../workspace/index.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 describe("init command", () => {
 	let tmpDir: string;
@@ -12,6 +13,7 @@ describe("init command", () => {
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-init-test-${Date.now()}`);
+		useWorkspaceFixture(tmpDir);
 		mkdirSync(tmpDir, { recursive: true });
 	});
 
@@ -25,7 +27,7 @@ describe("init command", () => {
 	it("should create the workspace with the required files and leave no marker in the project", async () => {
 		await init(tmpDir, { yes: true });
 
-		expect(existsSync(join(tmpDir, ".letra"))).toBe(false);
+		expect(existsSync(fixtureDir(tmpDir))).toBe(false);
 		expect(existsSync(join(tmpDir, ".letra-link"))).toBe(false);
 		for (const file of ["context.md", "constitution.md", "glossary.md", "constraints.md"]) {
 			expect(existsSync(join(dataDir(), file)), file).toBe(true);

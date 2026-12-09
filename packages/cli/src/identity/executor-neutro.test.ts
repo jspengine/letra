@@ -8,6 +8,7 @@ import { parseSimpleYaml } from "../harness/parse.js";
 import { createLetraMcpServer } from "../mcp/server.js";
 import { adversaryWorkspace, cleanupAdversaryWorkspaces } from "../test/adversary-workspace.js";
 import { executorForClientName, executorForTool, preferredExecutorForTools } from "./executor-ids.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // ITEM-105 (spec executor-neutro): the executor follows the tool, with no fixed default.
 
@@ -17,7 +18,7 @@ const STATE_FILE = ["work", "flow.json"].join("");
 
 describe("the executor registry knows the three priority tools (AC1)", () => {
 	it("has vscode-copilot, with the capabilities the flow needs", () => {
-		const registry = parseSimpleYaml(readFileSync(join(SRC, "harness", "default", "v0.2.0", "executors", "registry.yaml"), "utf8")) as unknown as {
+		const registry = parseSimpleYaml(readFileSync(join(fixtureDir(SRC), "harness", "default", "v0.2.0", "executors", "registry.yaml"), "utf8")) as unknown as {
 			executors: Array<{ id: string; capabilities: string[] }>;
 			stageExecutorPreferences: Record<string, string[]>;
 		};
@@ -57,6 +58,7 @@ describe("the preferred executor comes from the chosen tools (AC2)", () => {
 
 		beforeEach(() => {
 			tmpRoot = mkdtempSync(join(tmpdir(), "letra-executor-neutro-"));
+			useWorkspaceFixture(tmpRoot);
 			homeDir = join(tmpRoot, "home");
 			vi.spyOn(console, "log").mockImplementation(() => undefined);
 			for (const variable of AGENT_VARIABLES) vi.stubEnv(variable, "");
@@ -103,7 +105,7 @@ describe("the preferred executor comes from the chosen tools (AC2)", () => {
 
 describe("no fixed default executor (AC3)", () => {
 	it("the packaged flows declare no preferredExecutor", () => {
-		const flows = join(SRC, "harness", "default", "v0.2.0", "flows");
+		const flows = join(fixtureDir(SRC), "harness", "default", "v0.2.0", "flows");
 		for (const file of readdirSync(flows).filter((name) => name.endsWith(".yaml"))) {
 			expect(readFileSync(join(flows, file), "utf8"), file).not.toMatch(/preferredExecutor:/);
 		}

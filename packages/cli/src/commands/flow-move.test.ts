@@ -6,6 +6,7 @@ import { type Workflow, saveWorkflow } from "./flow-init.js";
 import { flowMove, flowMoveAction } from "./flow-move.js";
 import { directionForRunAwareOperation, requestPassageOperation } from "../domain-operations/service.js";
 import { resolveActiveFlow } from "../flow-definition/resolve.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 vi.mock("../domain-operations/service.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../domain-operations/service.js")>()),
@@ -34,6 +35,7 @@ describe("flow-move uses canonical passage", () => {
 	let root: string;
 	beforeEach(() => {
 		root = join(tmpdir(), `letra-flow-move-test-${Date.now()}`);
+		useWorkspaceFixture(root);
 		mkdirSync(root, { recursive: true });
 		vi.clearAllMocks();
 		saveWorkflow(root, createTestWorkflow());
@@ -81,6 +83,7 @@ describe("flow move exit code", () => {
 	let previousExitCode: typeof process.exitCode;
 	beforeEach(() => {
 		root = join(tmpdir(), `letra-flow-move-exit-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+		useWorkspaceFixture(root);
 		mkdirSync(root, { recursive: true });
 		vi.clearAllMocks();
 		saveWorkflow(root, createTestWorkflow());

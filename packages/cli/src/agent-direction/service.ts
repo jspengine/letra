@@ -15,7 +15,6 @@ import type {
 import { loadWorkflow, type Item, type Workflow } from "../commands/flow-init.js";
 import { resolveActiveFlow, resolveActiveFlowFor } from "../flow-definition/resolve.js";
 import { getLetraDir, resolveWorkspaceRoot } from "./../workspace/resolver.js";
-import { invalidWorkspaceDiagnostic } from "../workspace/integrity.js";
 import { isRunActiveForDirection, readExecutionRuns } from "../execution-runs/store.js";
 import { itemsInFinalStage } from "../execution-runs/final-stage.js";
 import { createWorkspaceBoundary } from "../security/workspace-boundary.js";
@@ -258,47 +257,6 @@ export function createAgentDirectionSnapshot(
 	input: CreateAgentDirectionSnapshotInput,
 ): AgentDirectionSnapshot {
 	const workspaceResolution = resolveWorkspaceRoot(input.workspaceRoot);
-	const invalidWorkspace = workspaceResolution.errorCode === "WORKSPACE_LINK_INVALID"
-		? invalidWorkspaceDiagnostic(input.workspaceRoot)
-		: null;
-	if (invalidWorkspace) {
-		const sanitized = {
-			schemaVersion: "1" as const,
-			source: {
-				harnessVersion: null,
-				flowId: null,
-				workspaceRoot: workspaceResolution.workspaceRoot.replace(/\\/g, "/"),
-				workspaceDir: workspaceResolution.workspaceDir.replace(/\\/g, "/"),
-				locationPath: workspaceResolution.locationPath.replace(/\\/g, "/"),
-				resolutionMode: workspaceResolution.type,
-				workflowVersionId: null,
-				workflowVersionNumber: null,
-			},
-			mode: "degraded" as const,
-			workspace: invalidWorkspace,
-			item: null,
-			roleIds: [],
-			allowedStageIds: [],
-			objective: null,
-			pendingAC: null,
-			commands: [],
-		operations: [],
-		gates: [],
-		references: [],
-			prohibitions: [],
-			requiredEvidence: [],
-			nextActions: [],
-			warnings: [{
-				code: "WORKSPACE_LINK_INVALID" as const,
-				message: `O .letra-link não aponta para um workspace canônico válido${workspaceResolution.errorMessage ? `: ${workspaceResolution.errorMessage}` : "."}`,
-			}],
-		};
-		return {
-			...sanitized,
-			revision: semanticRevision(sanitized),
-			generatedAt: input.now ?? new Date().toISOString(),
-		};
-	}
 	const item = input.workflow ? findCurrentItem(input.workflow, input.currentItemId) : null;
 	const stage = item
 		? (input.flow?.stages.find((candidate) => candidate.id === item.stage) ?? null)
@@ -314,14 +272,8 @@ export function createAgentDirectionSnapshot(
 		code: warning.code,
 		message: warning.message,
 	}));
-	if (workspaceResolution.errorCode === "WORKSPACE_LINK_INVALID") {
-		warnings.push({
-			code: "WORKSPACE_LINK_INVALID",
-			message: `O .letra-link não aponta para um workspace canônico válido${workspaceResolution.errorMessage ? `: ${workspaceResolution.errorMessage}` : "."}`,
-		});
-	}
 	const mode: AgentDirectionSnapshot["mode"] = !input.workflow
-		? workspaceResolution.errorCode ? "degraded" : "unconfigured"
+		? "unconfigured"
 		: !input.flow || (input.flow.source !== "workflow-template" && input.flow.source !== "workflow-version") || warnings.length > 0
 			? "degraded"
 			: "active";

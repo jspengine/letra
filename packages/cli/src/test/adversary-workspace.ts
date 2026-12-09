@@ -5,6 +5,7 @@ import { resolveAgentDirection, resolveDirection } from "../agent-direction/serv
 import { createExecutionRun } from "../execution-runs/store.js";
 import { createWorkflowDefinition, createWorkflowDraft, updateWorkflowDraft } from "../workflow-versions/service.js";
 import { publishSigned } from "./publish-signed.js";
+import { fixtureDir, useWorkspaceFixture } from "./workspace-fixture.js";
 
 /**
  * ITEM-13: a real Letra workspace for the adversarial-agent suite, in a temp
@@ -21,12 +22,13 @@ export function cleanupAdversaryWorkspaces(): void {
 
 export function baseWorkspace(): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-domain-operation-"));
+	useWorkspaceFixture(root);
 	roots.push(root);
-	mkdirSync(join(root, ".letra", "specs", "controlled-operation"), { recursive: true });
-	mkdirSync(join(root, ".letra", "identity"), { recursive: true });
-	writeFileSync(join(root, ".letra", "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test-host", createdAt: new Date().toISOString() }));
+	mkdirSync(join(fixtureDir(root), "specs", "controlled-operation"), { recursive: true });
+	mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
+	writeFileSync(join(fixtureDir(root), "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test-host", createdAt: new Date().toISOString() }));
 	writeFileSync(
-		join(root, ".letra", "workflow.json"),
+		join(fixtureDir(root), "workflow.json"),
 		JSON.stringify(
 			{
 				version: "1.0",
@@ -54,7 +56,7 @@ export function baseWorkspace(): string {
 		),
 	);
 	writeFileSync(
-		join(root, ".letra", "specs", "controlled-operation", "spec.md"),
+		join(fixtureDir(root), "specs", "controlled-operation", "spec.md"),
 		"# Spec\n\n## Outcome\n\nControlled operation with enough detail for validation.\n\n" +
 			"## Acceptance Criteria\n\n- [ ] **AC1**: operation is controlled\n",
 	);
@@ -62,13 +64,13 @@ export function baseWorkspace(): string {
 }
 
 export function configureHarness(root: string, codeGate?: string): void {
-	const workflowPath = join(root, ".letra", "workflow.json");
+	const workflowPath = join(fixtureDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(workflowPath, "utf-8"));
 	workflow.template = "controlled-flow";
 	workflow.harnessVersion = "v0.2.0";
 	workflow.stages[0].allow = ["review"];
 	writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-	const harness = join(root, ".letra", "harness", "v0.2.0");
+	const harness = join(fixtureDir(root), "harness", "v0.2.0");
 	mkdirSync(join(harness, "flows"), { recursive: true });
 	mkdirSync(join(harness, "gates"), { recursive: true });
 	mkdirSync(join(harness, "roles"), { recursive: true });
@@ -103,7 +105,7 @@ export function configureHarness(root: string, codeGate?: string): void {
 }
 
 export function configurePassageRuntimeBindings(root: string, includeDestination = true, destinationIdentityId = "reviewer"): void {
-	const harnessRoot = join(root, ".letra", "harness", "v0.2.0");
+	const harnessRoot = join(fixtureDir(root), "harness", "v0.2.0");
 	mkdirSync(join(harnessRoot, "executors"), { recursive: true });
 	writeFileSync(join(harnessRoot, "executors", "registry.yaml"), [
 		"executors:",
@@ -126,7 +128,7 @@ export function configurePassageRuntimeBindings(root: string, includeDestination
 		"    - opencode",
 		"    - codex",
 	].join("\n"));
-	writeFileSync(join(root, ".letra", "agents.json"), JSON.stringify({
+	writeFileSync(join(fixtureDir(root), "agents.json"), JSON.stringify({
 		version: "1",
 		updatedAt: new Date().toISOString(),
 		agents: [
@@ -174,7 +176,7 @@ export const ADVERSARY_ITEM_ID = "ITEM-1";
 export function reworkWorkspace(claim: "reviewer" | "none"): { root: string; itemId: string; statePath: string; revision: () => string } {
 	const root = baseWorkspace();
 	configureHarness(root);
-	const statePath = join(root, ".letra", "workflow.json");
+	const statePath = join(fixtureDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(statePath, "utf8"));
 	const item = workflow.items[0];
 	item.stage = "review";
@@ -186,7 +188,7 @@ export function reworkWorkspace(claim: "reviewer" | "none"): { root: string; ite
 		});
 	}
 	writeFileSync(statePath, JSON.stringify(workflow, null, 2));
-	const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+	const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 	writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1", "- [x] **AC1"));
 	return { root, itemId: ADVERSARY_ITEM_ID, statePath, revision: () => resolveAgentDirection(root, ADVERSARY_ITEM_ID).revision };
 }
@@ -218,7 +220,7 @@ export function humanOnlyStageWorkspace(): { root: string; revision: () => strin
 	});
 	return {
 		root,
-		statePath: join(root, ".letra", "workflow.json"),
+		statePath: join(fixtureDir(root), "workflow.json"),
 		revision: () => resolveDirection(root).revision,
 	};
 }
@@ -255,7 +257,7 @@ export function adversaryWorkspace(options: AdversaryWorkspaceOptions = {}): Adv
 		if (!codeStage || !reviewStage) throw new Error("the adversary workflow lost its stages");
 		codeStage.gate = "human-review";
 		reviewStage.hooks = { on_enter: [{ action: "capture_baseline", auto: true, requiresClaim: false }] };
-		const gateDir = join(root, ".letra", "harness", "v0.2.0", "gates");
+		const gateDir = join(fixtureDir(root), "harness", "v0.2.0", "gates");
 		mkdirSync(gateDir, { recursive: true });
 		writeFileSync(
 			join(gateDir, "human-review.yaml"),
@@ -269,12 +271,12 @@ export function adversaryWorkspace(options: AdversaryWorkspaceOptions = {}): Adv
 		actor: "human:owner",
 		reason: "Publish the adversary workflow.",
 	});
-	const rolesRoot = join(root, ".letra", "harness", "v0.2.0", "roles");
+	const rolesRoot = join(fixtureDir(root), "harness", "v0.2.0", "roles");
 	mkdirSync(rolesRoot, { recursive: true });
 	writeFileSync(join(rolesRoot, "implementer.yaml"), "id: implementer\nlabel: Implementer\nallowedStages:\n  - code\ncapabilities:\n  - read_code\n  - write_code\n  - run_tests\n");
 	writeFileSync(join(rolesRoot, "reviewer.yaml"), "id: reviewer\nlabel: Reviewer\nallowedStages:\n  - review\n  - done\ncapabilities:\n  - read_code\n  - review_code\n  - run_tests\n");
 
-	const statePath = join(root, ".letra", "workflow.json");
+	const statePath = join(fixtureDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(statePath, "utf8"));
 	const item = workflow.items[0];
 	Object.assign(item, { workflowVersionId: published.id, workflowVersionNumber: published.number });
@@ -290,7 +292,7 @@ export function adversaryWorkspace(options: AdversaryWorkspaceOptions = {}): Adv
 	}
 	writeFileSync(statePath, JSON.stringify(workflow, null, 2));
 	if (acsDone) {
-		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1", "- [x] **AC1"));
 	}
 

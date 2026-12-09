@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { lint } from "./lint.js";
 import { getLetraDir } from "../workspace/resolver.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 describe("lint command", () => {
 	let tmpDir: string;
 
 	beforeEach(async () => {
 		tmpDir = join(tmpdir(), `letra-lint-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-		mkdirSync(join(tmpDir, ".letra", "specs"), { recursive: true });
+		mkdirSync(join(fixtureDir(tmpDir), "specs"), { recursive: true });
 	});
 
 	afterEach(() => {

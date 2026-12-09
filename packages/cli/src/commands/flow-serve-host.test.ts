@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { saveWorkflow } from "./flow-init.js";
 import { BOARD_HOST, FlowServer } from "./flow-serve.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // ITEM-8 (spec board-so-localhost): the board only accepts local connections.
 
@@ -49,7 +50,8 @@ function lanAddress(): string | undefined {
 
 async function startBoard(): Promise<number> {
 	const root = mkdtempSync(join(tmpdir(), "letra-board-host-"));
-	mkdirSync(join(root, ".letra"), { recursive: true });
+	useWorkspaceFixture(root);
+	useWorkspaceFixture(root);
 	saveWorkflow(root, { version: "1.0", name: "Host", createdAt: "", updatedAt: "", stages: [{ id: "backlog", name: "Backlog", order: 0 }], items: [], tools: [] });
 	const port = await freePort();
 	const server = new FlowServer(root, port);

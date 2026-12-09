@@ -10,6 +10,7 @@ import { formatAdapterContent } from "./formatters.js";
 import { renderAdapterFiles, supportedAdapterTools } from "./generate.js";
 import { ADAPTER_ARTIFACTS } from "./registry.js";
 import { REFUSAL_RULE_HEADING, REFUSAL_RULE_LINES } from "./refusal-rule.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // ITEM-55 (spec bootstrap-ensina-recusas): every agent instruction file tells
 // the agent what to do with a refusal, from one canonical text.
@@ -22,6 +23,7 @@ afterEach(() => {
 
 function tempDir(prefix: string): string {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
+	useWorkspaceFixture(dir);
 	roots.push(dir);
 	return dir;
 }
@@ -87,7 +89,7 @@ describe("AC2 — every generator carries the rule", () => {
 describe("AC3 — letra sync regenerates with the rule and stays task-free", () => {
 	it("rewrites a stale AGENTS.md with the rule and no item, stage or AC", async () => {
 		const root = tempDir("letra-refusal-sync-");
-		writeFileSync(join(root, "workflow.json"), JSON.stringify({ version: "1.0", name: "Sync", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", stages: [{ id: "code", name: "Code", order: 0 }], items: [], tools: [] }));
+		writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify({ version: "1.0", name: "Sync", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", stages: [{ id: "code", name: "Code", order: 0 }], items: [], tools: [] }));
 		writeFileSync(join(root, "AGENTS.md"), "# Gerado por letra flow move. Nao edite manualmente.\n# Letra Session — Letra\n\nItem: ITEM-23\n");
 		const synced = await syncNow(root);
 		expect(synced.ok).toBe(true);

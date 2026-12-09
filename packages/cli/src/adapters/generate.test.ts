@@ -5,13 +5,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildHarnessSnapshot } from "./builder.js";
 import { formatAdapterContent } from "./formatters.js";
 import { generateAdapters, renderAdapterFiles } from "./generate.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 describe("adapters", () => {
 	let tmpDir: string;
 
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-adapters-test-${Date.now()}`);
-		mkdirSync(join(tmpDir, ".letra"), { recursive: true });
+		useWorkspaceFixture(tmpDir);
 	});
 
 	afterEach(() => {
@@ -75,7 +76,7 @@ describe("adapters", () => {
 		});
 
 		it("composes L1 + Regras for flow-move", () => {
-			const specDir = join(tmpDir, ".letra", "specs", "ruler-header");
+			const specDir = join(fixtureDir(tmpDir), "specs", "ruler-header");
 			mkdirSync(specDir, { recursive: true });
 			writeFileSync(
 				join(specDir, "spec.md"),
@@ -141,7 +142,7 @@ describe("adapters", () => {
 		});
 
 		it("includes ac-source-drift alert in L3 if AC counts differ", () => {
-			const specDir = join(tmpDir, ".letra", "specs", "ruler-header");
+			const specDir = join(fixtureDir(tmpDir), "specs", "ruler-header");
 			mkdirSync(specDir, { recursive: true });
 			writeFileSync(
 				join(specDir, "spec.md"),
@@ -338,7 +339,7 @@ describe("adapters", () => {
 		});
 
 		it("buildHarnessSnapshot loads alerts from health record when novo entries exist", () => {
-			const healthDir = join(tmpDir, ".letra");
+			const healthDir = fixtureDir(tmpDir);
 			mkdirSync(healthDir, { recursive: true });
 			writeFileSync(
 				join(healthDir, "health-record.json"),
@@ -413,7 +414,7 @@ describe("adapters", () => {
 		});
 
 		it("caps alerts at 5 with overflow entry", () => {
-			const healthDir = join(tmpDir, ".letra");
+			const healthDir = fixtureDir(tmpDir);
 			mkdirSync(healthDir, { recursive: true });
 			const entries = Array.from({ length: 7 }, (_, i) => ({
 				id: `alert-${i}`,
@@ -808,10 +809,10 @@ describe("adapters", () => {
 		});
 
 		it("adds clickable file links for rules, spec and active item, and never mentions focus", () => {
-			const specDir = join(tmpDir, ".letra", "specs", "auth");
+			const specDir = join(fixtureDir(tmpDir), "specs", "auth");
 			mkdirSync(specDir, { recursive: true });
 			writeFileSync(join(specDir, "spec.md"), "# Spec: Auth\n");
-			writeFileSync(join(tmpDir, ".letra", "workflow.json"), "{}");
+			writeFileSync(join(fixtureDir(tmpDir), "workflow.json"), "{}");
 
 			generateAdapters(tmpDir, ["opencode"], {
 				source: "flow-move",

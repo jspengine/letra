@@ -4,13 +4,14 @@ import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mergeCodexProjectConfig, renderLetraHarnessSkill } from "./codex-bootstrap.js";
 import { generateAdapters, renderAdapterFiles } from "./generate.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 describe("Codex bootstrap", () => {
 	let root: string;
 
 	beforeEach(() => {
 		root = join(tmpdir(), `letra-codex-bootstrap-${Date.now()}-${Math.random()}`);
-		mkdirSync(join(root, ".letra"), { recursive: true });
+		useWorkspaceFixture(root);
 	});
 
 	afterEach(() => {

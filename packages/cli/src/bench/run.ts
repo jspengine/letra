@@ -1,3 +1,6 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runBenchCli } from "./cli.js";
 
 /**
@@ -5,6 +8,11 @@ import { runBenchCli } from "./cli.js";
  * public `letra` command, so it does not grow the CLI surface agents read.
  * See cli.ts for the arguments.
  */
+
+// The benchmark creates workspaces: it runs in a throwaway home, never in the real ~/.letra.
+const benchHome = mkdtempSync(join(tmpdir(), "letra-bench-home-"));
+process.env.HOME = benchHome;
+process.env.USERPROFILE = benchHome;
 
 // `npm -w` runs inside packages/cli; INIT_CWD is where the user typed the command.
 const base = process.env.INIT_CWD ?? process.cwd();

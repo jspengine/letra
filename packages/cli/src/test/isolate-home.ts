@@ -5,7 +5,7 @@
  *   ~/.letra path derived from it) is private to this test file.
  * - LETRA_CEILING_DIRECTORIES stops the upward workspace search at the OS
  *   temp dir. On Windows the temp dir lives under the real profile, and a
- *   stray marker there (e.g. ~/.letra-link) used to capture every test.
+ *   a stray marker there used to capture every test.
  * - LETRA_WORKSPACE from the developer's shell must not select a workspace.
  * - Agent runtime markers (ITEM-51) from the shell that runs the tests must
  *   not turn every CLI call into an agent: tests start as a human terminal,

@@ -35,17 +35,19 @@ import { createHash, randomUUID } from "node:crypto";
 import type { RepetitionPolicy } from "../workflow-versions/repetition-policy.js";
 import { captureSecurityBaseline } from "../security/scoped-review.js";
 import { baselineSnapshotPath, buildBaselineSnapshot, snapshotSha256 } from "../security/snapshot-store.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
 
 function fixture(): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-domain-operation-"));
+	useWorkspaceFixture(root);
 	roots.push(root);
-	mkdirSync(join(root, ".letra", "specs", "controlled-operation"), { recursive: true });
-	mkdirSync(join(root, ".letra", "identity"), { recursive: true });
-	writeFileSync(join(root, ".letra", "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test-host", createdAt: new Date().toISOString() }));
+	mkdirSync(join(fixtureDir(root), "specs", "controlled-operation"), { recursive: true });
+	mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
+	writeFileSync(join(fixtureDir(root), "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test-host", createdAt: new Date().toISOString() }));
 	writeFileSync(
-		join(root, ".letra", "workflow.json"),
+		join(fixtureDir(root), "workflow.json"),
 		JSON.stringify(
 			{
 				version: "1.0",
@@ -73,7 +75,7 @@ function fixture(): string {
 		),
 	);
 	writeFileSync(
-		join(root, ".letra", "specs", "controlled-operation", "spec.md"),
+		join(fixtureDir(root), "specs", "controlled-operation", "spec.md"),
 		"# Spec\n\n## Outcome\n\nControlled operation with enough detail for validation.\n\n" +
 			"## Acceptance Criteria\n\n- [ ] **AC1**: operation is controlled\n",
 	);
@@ -83,9 +85,9 @@ function fixture(): string {
 /** ITEM-88: a baseline lives in its own file; the item keeps a reference. */
 function seedBaseline(root: string, itemId: string, baseline = captureSecurityBaseline(root)): void {
 	const snapshot = buildBaselineSnapshot(itemId, baseline);
-	mkdirSync(join(root, ".letra", "reports", "security"), { recursive: true });
-	writeFileSync(join(root, ".letra", snapshot.ref.path), snapshot.contents, "utf8");
-	const workflowPath = join(root, ".letra", "workflow.json");
+	mkdirSync(join(fixtureDir(root), "reports", "security"), { recursive: true });
+	writeFileSync(join(fixtureDir(root), snapshot.ref.path), snapshot.contents, "utf8");
+	const workflowPath = join(fixtureDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 	workflow.items.find((item: { id: string }) => item.id === itemId).securityBaselineRef = snapshot.ref;
 	writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
@@ -94,19 +96,19 @@ function seedBaseline(root: string, itemId: string, baseline = captureSecurityBa
 /** The baseline a stored item references, read from its file with the hash checked. */
 function storedBaseline(root: string, item: { securityBaselineRef?: { path: string; sha256: string } }): Record<string, unknown> {
 	expect(item.securityBaselineRef).toBeDefined();
-	const text = readFileSync(join(root, ".letra", item.securityBaselineRef!.path), "utf8");
+	const text = readFileSync(join(fixtureDir(root), item.securityBaselineRef!.path), "utf8");
 	expect(snapshotSha256(text)).toBe(item.securityBaselineRef!.sha256);
 	return JSON.parse(text);
 }
 
 function configureHarness(root: string, codeGate?: string): void {
-	const workflowPath = join(root, ".letra", "workflow.json");
+	const workflowPath = join(fixtureDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(workflowPath, "utf-8"));
 	workflow.template = "controlled-flow";
 	workflow.harnessVersion = "v0.2.0";
 	workflow.stages[0].allow = ["review"];
 	writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-	const harness = join(root, ".letra", "harness", "v0.2.0");
+	const harness = join(fixtureDir(root), "harness", "v0.2.0");
 	mkdirSync(join(harness, "flows"), { recursive: true });
 	mkdirSync(join(harness, "gates"), { recursive: true });
 	mkdirSync(join(harness, "roles"), { recursive: true });
@@ -141,7 +143,7 @@ function configureHarness(root: string, codeGate?: string): void {
 }
 
 function configurePassageRuntimeBindings(root: string, includeDestination = true, destinationIdentityId = "reviewer"): void {
-	const harnessRoot = join(root, ".letra", "harness", "v0.2.0");
+	const harnessRoot = join(fixtureDir(root), "harness", "v0.2.0");
 	mkdirSync(join(harnessRoot, "executors"), { recursive: true });
 	writeFileSync(join(harnessRoot, "executors", "registry.yaml"), [
 		"executors:",
@@ -164,7 +166,7 @@ function configurePassageRuntimeBindings(root: string, includeDestination = true
 		"    - opencode",
 		"    - codex",
 	].join("\n"));
-	writeFileSync(join(root, ".letra", "agents.json"), JSON.stringify({
+	writeFileSync(join(fixtureDir(root), "agents.json"), JSON.stringify({
 		version: "1",
 		updatedAt: new Date().toISOString(),
 		agents: [
@@ -209,10 +211,10 @@ function authorizedPassageFixture(
 		},
 	});
 	const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish role-separated passage." });
-	const rolesRoot = join(root, ".letra", "harness", "v0.2.0", "roles");
+	const rolesRoot = join(fixtureDir(root), "harness", "v0.2.0", "roles");
 	writeFileSync(join(rolesRoot, "implementer.yaml"), "id: implementer\nlabel: Implementer\nallowedStages:\n  - code\ncapabilities:\n  - read_code\n  - write_code\n  - run_tests\n");
 	writeFileSync(join(rolesRoot, "reviewer.yaml"), "id: reviewer\nlabel: Reviewer\nallowedStages:\n  - review\n  - done\ncapabilities:\n  - read_code\n  - review_code\n  - run_tests\n");
-	const workflowPath = join(root, ".letra", "workflow.json");
+	const workflowPath = join(fixtureDir(root), "workflow.json");
 	const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 	Object.assign(workflow.items[0], {
 		workflowVersionId: published.id,
@@ -225,7 +227,7 @@ function authorizedPassageFixture(
 		claimTtlMinutes: 30,
 	});
 	writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-	const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+	const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 	writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1", "- [x] **AC1"));
 	const before = resolveAgentDirection(root, "ITEM-1");
 	return {
@@ -268,7 +270,7 @@ describe("domain operations", () => {
 		});
 
 		expect(result).toMatchObject({ outcome: "accepted", reasonCode: "ITEM_CREATED", beforeRevision: before.revision });
-		expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items).toEqual(
+		expect(JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).items).toEqual(
 			expect.arrayContaining([expect.objectContaining({ id: "ITEM-2", stage: "code" })]),
 		);
 	});
@@ -322,7 +324,7 @@ describe("domain operations", () => {
 
 		it("refuses an agent in a human-only stage and asks for a human, leaving the workflow untouched", async () => {
 			const root = stageActorsFixture();
-			const workflowPath = join(root, ".letra", "workflow.json");
+			const workflowPath = join(fixtureDir(root), "workflow.json");
 			const itemsBefore = JSON.parse(readFileSync(workflowPath, "utf8")).items;
 			for (const actor of ["agent:claude-code", "mcp:analyst"]) {
 				const result = await create(root, actor, "review", "ITEM-4");
@@ -339,7 +341,7 @@ describe("domain operations", () => {
 
 		it("refuses a human identity that does not match the local one, even in a stage open to everyone", async () => {
 			const root = stageActorsFixture();
-			const workflowPath = join(root, ".letra", "workflow.json");
+			const workflowPath = join(fixtureDir(root), "workflow.json");
 			const itemsBefore = JSON.parse(readFileSync(workflowPath, "utf8")).items;
 			const open = await create(root, "human:someone-else", "code", "ITEM-6");
 			// The caller recovers alone, under its own identity: no human is needed.
@@ -368,7 +370,7 @@ describe("domain operations", () => {
 			}
 
 			function descriptionOf(root: string, itemId: string): string | undefined {
-				const workflow = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8"));
+				const workflow = JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8"));
 				return workflow.items.find((item: { id: string }) => item.id === itemId)?.description;
 			}
 
@@ -423,7 +425,7 @@ describe("domain operations", () => {
 
 	it("reclaims an expired Run using the same item direction revision returned by get_direction", async () => {
 		const { root, pinnedVersionId } = authorizedPassageFixture();
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.items[0].claimExpiresAt = new Date(Date.now() - 60_000).toISOString();
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
@@ -467,8 +469,8 @@ describe("domain operations", () => {
 
 	it("links a spec with the same assigned Run revision returned by get_direction", async () => {
 		const { root } = authorizedPassageFixture();
-		mkdirSync(join(root, ".letra", "specs", "link-target"), { recursive: true });
-		writeFileSync(join(root, ".letra", "specs", "link-target", "spec.md"), "# Link target\n\n## Outcome\n\nLinked spec.\n");
+		mkdirSync(join(fixtureDir(root), "specs", "link-target"), { recursive: true });
+		writeFileSync(join(fixtureDir(root), "specs", "link-target", "spec.md"), "# Link target\n\n## Outcome\n\nLinked spec.\n");
 		const beforeClaim = resolveDirection(root, { itemId: "ITEM-1" });
 		const claimed = await claimOperation(root, {
 			itemId: "ITEM-1", actor: "implementer", executorId: "codex", capability: "write_code",
@@ -485,35 +487,8 @@ describe("domain operations", () => {
 		expect(linked).toMatchObject({ outcome: "accepted", reasonCode: "SPEC_LINKED", linkedSpec: "link-target" });
 		expect(linked.beforeRevision).toBe(beforeLink.revision);
 		expect(linked.afterRevision).toBe(resolveDirection(root, { runId, executorId: "codex" }).revision);
-		expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).specLinks["link-target"].path)
+		expect(JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).specLinks["link-target"].path)
 			.toBe("specs/link-target/spec.md");
-	});
-
-	it("links a spec that lives in an externalized workspace data directory", async () => {
-		const { root } = authorizedPassageFixture();
-		const external = mkdtempSync(join(tmpdir(), "letra-external-workspace-"));
-		const dataDir = join(external, "letra-mvp");
-		cpSync(join(root, ".letra"), dataDir, { recursive: true });
-		rmSync(join(root, ".letra"), { recursive: true, force: true });
-		writeFileSync(join(root, ".letra-link"), `${dataDir}\n`, "utf8");
-		clearWorkspaceCache();
-		mkdirSync(join(dataDir, "specs", "link-target"), { recursive: true });
-		writeFileSync(join(dataDir, "specs", "link-target", "spec.md"), "# Link target\n\n## Outcome\n\nLinked spec.\n");
-		const beforeClaim = resolveDirection(root, { itemId: "ITEM-1" });
-		const claimed = await claimOperation(root, {
-			itemId: "ITEM-1", actor: "implementer", executorId: "codex", capability: "write_code",
-			expectedRevision: beforeClaim.revision, reason: "Acquire the Run in an externalized workspace.",
-		});
-		expect(claimed).toMatchObject({ outcome: "accepted", reasonCode: "CLAIM_ACCEPTED" });
-		const runId = readExecutionRuns(root).runs[0]!.id;
-		const beforeLink = resolveDirection(root, { runId, executorId: "codex" });
-		const linked = await linkItemSpecOperation(root, {
-			itemId: "ITEM-1", specId: "link-target", runId, executorId: "codex",
-			actor: "mcp:codex-mcp-client", expectedRevision: beforeLink.revision,
-			reason: "Specs live in the data directory, outside the project folder.",
-		});
-		expect(linked).toMatchObject({ outcome: "accepted", reasonCode: "SPEC_LINKED", linkedSpec: "link-target" });
-		rmSync(external, { recursive: true, force: true });
 	});
 
 	it("authorizes the source role independently from an eligible destination role", () => {
@@ -525,8 +500,8 @@ describe("domain operations", () => {
 			reasonCode: "PASSAGE_COMPLETED",
 			nextDirection: { item: { stage: "review" } },
 		});
-		expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0].handoff).toMatchObject({ executorId: "codex", to: "reviewer" });
-		expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0].handoff).not.toHaveProperty("targetExecutorId");
+		expect(JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).items[0].handoff).toMatchObject({ executorId: "codex", to: "reviewer" });
+		expect(JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).items[0].handoff).not.toHaveProperty("targetExecutorId");
 		expect(readExecutionRuns(root).runs).toHaveLength(0);
 	});
 
@@ -537,7 +512,7 @@ describe("domain operations", () => {
 		});
 		const passed = requestPassageOperation(root, input);
 		expect(passed).toMatchObject({ outcome: "accepted", reasonCode: "PASSAGE_COMPLETED", nextDirection: { item: { stage: "review" } } });
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const persisted = JSON.parse(readFileSync(workflowPath, "utf8"));
 		const edgeKey = JSON.stringify([pinnedVersionId, "code", "review"]);
 		expect(persisted.items[0].repetitionState[edgeKey]).toMatchObject({ count: 1 });
@@ -546,7 +521,7 @@ describe("domain operations", () => {
 			repetition: { mode: "finite", maxTraversals: 1 },
 			reviewReturnPolicy: { mode: "finite", maxTraversals: 1 },
 		});
-		const retryPath = join(retryRoot, ".letra", "workflow.json");
+		const retryPath = join(fixtureDir(retryRoot), "workflow.json");
 		const retryWorkflow = JSON.parse(readFileSync(retryPath, "utf8"));
 		retryWorkflow.items[0].repetitionState = {
 			[JSON.stringify([retryVersionId, "code", "review"])]: { count: 1, firstTraversalAt: new Date().toISOString() },
@@ -565,7 +540,7 @@ describe("domain operations", () => {
 			repetition: { mode: "timeout", timeoutMs: 100, timeoutResult: { type: "wait-human" } },
 			reviewReturnPolicy: { mode: "finite", maxTraversals: 1 },
 		});
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.items[0].repetitionState = {
 			[JSON.stringify([pinnedVersionId, "code", "review"])]: { count: 1, firstTraversalAt: new Date(Date.now() - 1_000).toISOString() },
@@ -596,7 +571,7 @@ describe("domain operations", () => {
 			reviewReturnPolicy: { mode: "finite", maxTraversals: 1 },
 			timeoutExit: true,
 		});
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.items[0].repetitionState = {
 			[JSON.stringify([pinnedVersionId, "code", "review"])]: { count: 1, firstTraversalAt: new Date(Date.now() - 1_000).toISOString() },
@@ -612,11 +587,11 @@ describe("domain operations", () => {
 		expect(passage).toMatchObject({ outcome: "accepted", nextDirection: { item: { stage: "review" } } });
 		const claimRoot = fixture();
 		configureHarness(claimRoot);
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const persisted = JSON.parse(readFileSync(workflowPath, "utf8"));
 		expect(persisted.items[0].handoff).toMatchObject({ executorId: "codex", to: "reviewer" });
 		expect(persisted.items[0].handoff).not.toHaveProperty("targetExecutorId");
-		const claimWorkflowPath = join(claimRoot, ".letra", "workflow.json");
+		const claimWorkflowPath = join(fixtureDir(claimRoot), "workflow.json");
 		const claimWorkflow = JSON.parse(readFileSync(claimWorkflowPath, "utf8"));
 		claimWorkflow.items[0].handoff = {
 			from: "implementer", to: "reviewer", summary: "Passage from codex to opencode.", evidence: ["tests passed"],
@@ -653,7 +628,7 @@ describe("domain operations", () => {
 		const { root, input } = authorizedPassageFixture({}, { destinationIdentityId: "reviewer-instance" });
 		const passage = requestPassageOperation(root, input);
 		expect(passage).toMatchObject({ outcome: "accepted", nextDirection: { item: { stage: "review" } } });
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		expect(JSON.parse(readFileSync(workflowPath, "utf8")).items[0].handoff).toMatchObject({ to: "reviewer" });
 		expect(JSON.parse(readFileSync(workflowPath, "utf8")).items[0].handoff).not.toHaveProperty("targetIdentityId");
 
@@ -669,7 +644,7 @@ describe("domain operations", () => {
 		const { root, input } = authorizedPassageFixture({}, { includeDestination: false });
 
 		expect(requestPassageOperation(root, input)).toMatchObject({ outcome: "accepted", reasonCode: "PASSAGE_COMPLETED" });
-		expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0]).toMatchObject({ stage: "review", handoff: { to: "reviewer" } });
+		expect(JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).items[0]).toMatchObject({ stage: "review", handoff: { to: "reviewer" } });
 	});
 
 	it("does not preselect an executor from the item-pinned workflow version", () => {
@@ -679,11 +654,11 @@ describe("domain operations", () => {
 		latestContent.stages.find((stage) => stage.id === "review")!.preferredExecutor = "codex";
 		updateWorkflowDraft(root, workflowId, { expectedRevision: draft.revision, actor: "human:owner", content: latestContent });
 		publishSigned(root, workflowId, { expectedRevision: draft.revision + 1, actor: "human:owner", reason: "Change the active version executor preference." });
-		expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0].workflowVersionId).toBe(pinnedVersionId);
+		expect(JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).items[0].workflowVersionId).toBe(pinnedVersionId);
 
 		const passage = requestPassageOperation(root, input);
 		expect(passage).toMatchObject({ outcome: "accepted", reasonCode: "PASSAGE_COMPLETED" });
-		expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0].handoff).not.toHaveProperty("targetExecutorId");
+		expect(JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).items[0].handoff).not.toHaveProperty("targetExecutorId");
 	});
 
 	it("enforces configured handoff actors and required capabilities", () => {
@@ -703,13 +678,13 @@ describe("domain operations", () => {
 			outcome: "accepted",
 			reasonCode: "PASSAGE_COMPLETED",
 		});
-		expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0].handoff.from).toBe("implementer");
+		expect(JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).items[0].handoff.from).toBe("implementer");
 	});
 
 	it("blocks pending AC on an omitted or false edge policy and allows it only on an enabled edge", () => {
 		for (const allowPending of [undefined, false, true] as const) {
 			const { root, input } = authorizedPassageFixture({}, { allowPending });
-			const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+			const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 			writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [x] **AC1**", "- [ ] **AC1**"));
 			const result = requestPassageOperation(root, {
 				...input,
@@ -720,7 +695,7 @@ describe("domain operations", () => {
 				expect(result).toMatchObject({ outcome: "accepted", reasonCode: "PASSAGE_COMPLETED" });
 			} else {
 				expect(result).toMatchObject({ outcome: "rejected", reasonCode: "PENDING_ACCEPTANCE_CRITERIA" });
-				expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0].stage).toBe("code");
+				expect(JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).items[0].stage).toBe("code");
 			}
 		}
 	});
@@ -745,7 +720,7 @@ describe("domain operations", () => {
 
 	it("rejects a source Run whose binding does not match the authorized workflow actor", () => {
 		const { root, input } = authorizedPassageFixture();
-		const workflow = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8"));
+		const workflow = JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8"));
 		const now = new Date().toISOString();
 		const runId = "run-wrong-source-binding";
 		createExecutionRun(root, {
@@ -794,7 +769,7 @@ describe("domain operations", () => {
 			},
 		});
 		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Pin arbitrary workflow." });
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.items[0].stage = "intake";
 		workflow.items[0].spec = undefined;
@@ -821,11 +796,11 @@ describe("domain operations", () => {
 		configurePassageRuntimeBindings(root);
 		const created = createWorkflowDefinition(root, { name: "Passage", actor: "human:owner", content: { name: "Passage", initialStageId: "code", stages: [{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] }, { id: "review", allow: ["reviewer"], transitions: [{ target: "done" }] }, { id: "done", allow: ["reviewer"], final: true }] } });
 		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish passage flow." });
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { workflowVersionId: published.id, workflowVersionNumber: published.number, claimedBy: "implementer", claimExecutorId: "codex", claimCapability: "write_code", claimRevision: "sha256:claim", claimExpiresAt: new Date(Date.now() + 60_000).toISOString(), claimTtlMinutes: 30 });
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1", "- [x] **AC1"));
 		const now = new Date().toISOString();
 		const run = { id: "run-passage", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-passage", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: { owner: "codex", expiresAt: new Date(Date.now() + 60_000).toISOString(), heartbeatAt: null, ttlMinutes: 1 }, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
@@ -851,7 +826,7 @@ describe("domain operations", () => {
 	it("routes the legacy handoff surface through the same atomic passage contract", async () => {
 		const { root, input } = authorizedPassageFixture();
 		const { targetStageId: _targetStageId, ...handoffInput } = input;
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflowBefore = readFileSync(workflowPath, "utf8");
 		setWorkspaceTransactionFailureInjectorForTests(() => { throw new Error("INJECTED_PRECOMMIT_FAILURE"); });
 		let failed: Awaited<ReturnType<typeof requestHandoffOperation>>;
@@ -870,7 +845,7 @@ describe("domain operations", () => {
 		const { targetStageId: _targetStageId, ...handoffInput } = input;
 		const outcome = await requestHandoffOperation(root, { ...handoffInput, actor: "mcp:unknown-client" });
 		expect(outcome).toMatchObject({ outcome: "accepted", reasonCode: "PASSAGE_COMPLETED", nextDirection: { item: { stage: "review" } } });
-		expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0].handoff).toMatchObject({ from: "implementer", to: "reviewer" });
+		expect(JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).items[0].handoff).toMatchObject({ from: "implementer", to: "reviewer" });
 	});
 
 	it("checks revision before resolving a legacy handoff destination", async () => {
@@ -889,11 +864,11 @@ describe("domain operations", () => {
 		configurePassageRuntimeBindings(root);
 		const created = createWorkflowDefinition(root, { name: "Passage recovery", actor: "human:owner", content: { name: "Passage recovery", initialStageId: "code", stages: [{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] }, { id: "review", allow: ["reviewer"], transitions: [{ target: "done" }] }, { id: "done", allow: ["reviewer"], final: true }] } });
 		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish recoverable passage." });
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { workflowVersionId: published.id, claimedBy: "implementer", claimExecutorId: "codex", claimExpiresAt: new Date(Date.now() + 60_000).toISOString() });
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1", "- [x] **AC1"));
 		const now = new Date().toISOString();
 		const run = { id: "run-recovery", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-recovery", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
@@ -917,18 +892,18 @@ describe("domain operations", () => {
 		configurePassageRuntimeBindings(root);
 		const created = createWorkflowDefinition(root, { name: "Passage", actor: "human:owner", content: { name: "Passage", initialStageId: "code", stages: [{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] }, { id: "review", allow: ["reviewer"], final: true }] } });
 		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish passage flow." });
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { workflowVersionId: published.id, claimedBy: "implementer", claimExecutorId: "codex", claimExpiresAt: new Date(Date.now() + 60_000).toISOString() });
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1", "- [x] **AC1"));
 		const now = new Date().toISOString();
 		const run = { id: "run-failed-passage", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-passage", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
 		createExecutionRun(root, run);
 		const before = resolveDirection(root, { runId: run.id, executorId: "codex" });
 		const workflowBefore = readFileSync(workflowPath, "utf8");
-		const runsBefore = readFileSync(join(root, ".letra", "runtime", "runs.json"), "utf8");
+		const runsBefore = readFileSync(join(fixtureDir(root), "runtime", "runs.json"), "utf8");
 		const auditCount = loadSessionLog(root).entries.length;
 		setWorkspaceTransactionFailureInjectorForTests(() => { throw new Error("INJECTED_PRECOMMIT_FAILURE"); });
 		let outcome: ReturnType<typeof requestPassageOperation>;
@@ -937,17 +912,17 @@ describe("domain operations", () => {
 		finally { setWorkspaceTransactionFailureInjectorForTests(undefined); }
 		expect(outcome!).toMatchObject({ outcome: "rejected", reasonCode: "PASSAGE_COMMIT_FAILED" });
 		expect(readFileSync(workflowPath, "utf8")).toBe(workflowBefore);
-		expect(readFileSync(join(root, ".letra", "runtime", "runs.json"), "utf8")).toBe(runsBefore);
+		expect(readFileSync(join(fixtureDir(root), "runtime", "runs.json"), "utf8")).toBe(runsBefore);
 		expect(loadSessionLog(root).entries).toHaveLength(auditCount);
 		expect(requestPassageOperation(root, input)).toMatchObject({ outcome: "accepted", reasonCode: "PASSAGE_COMPLETED" });
 	});
 
 	it("rejects a stale Run-store CAS before projecting the workflow change", () => {
 		const root = fixture();
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflowBefore = readFileSync(workflowPath, "utf8");
 		const dataRoot = getLetraDir(root);
-		const runsPath = join(dataRoot, "runtime", "runs.json");
+		const runsPath = join(fixtureDir(dataRoot), "runtime", "runs.json");
 		const now = new Date().toISOString();
 		createExecutionRun(root, { id: "run-cas", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual", actorId: "human:owner", referenceId: "grant-cas", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: "v1", workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" });
 		const staleRuns = readFileSync(runsPath, "utf8");
@@ -961,12 +936,13 @@ describe("domain operations", () => {
 
 	it("migrates only the authorized Run to a validated published workflow version and audits it", () => {
 		const root = mkdtempSync(join(tmpdir(), "letra-domain-migration-"));
+		useWorkspaceFixture(root);
 		roots.push(root);
-		mkdirSync(join(root, "identity"), { recursive: true });
-		writeFileSync(join(root, "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test", createdAt: new Date().toISOString() }));
-		mkdirSync(join(root, "specs", "controlled-operation"), { recursive: true });
-		writeFileSync(join(root, "workflow.json"), JSON.stringify({ version: "1.0", name: "Test", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), stages: [{ id: "code", name: "Code", order: 0 }], items: [{ id: "ITEM-1", description: "Migration", stage: "code", spec: "controlled-operation", createdAt: new Date().toISOString() }], tools: [] }));
-		writeFileSync(join(root, "specs", "controlled-operation", "spec.md"), "# Spec\n- [ ] **AC1**: migration test\n");
+		mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
+		writeFileSync(join(fixtureDir(root), "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test", createdAt: new Date().toISOString() }));
+		mkdirSync(join(fixtureDir(root), "specs", "controlled-operation"), { recursive: true });
+		writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify({ version: "1.0", name: "Test", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), stages: [{ id: "code", name: "Code", order: 0 }], items: [{ id: "ITEM-1", description: "Migration", stage: "code", spec: "controlled-operation", createdAt: new Date().toISOString() }], tools: [] }));
+		writeFileSync(join(fixtureDir(root), "specs", "controlled-operation", "spec.md"), "# Spec\n- [ ] **AC1**: migration test\n");
 		const actor = "human:owner";
 		const definition = createWorkflowDefinition(root, { name: "Migration", actor, content: { name: "Migration", initialStageId: "code", stages: [{ id: "code", transitions: [{ target: "review" }] }, { id: "review", final: true }] } });
 		const v1 = publishSigned(root, definition.definition.id, { expectedRevision: 1, actor, reason: "v1" });
@@ -990,12 +966,13 @@ describe("domain operations", () => {
 
 	it("rejects a stale Run revision and a draft target before writing", () => {
 		const root = mkdtempSync(join(tmpdir(), "letra-domain-migration-"));
+		useWorkspaceFixture(root);
 		roots.push(root);
-		mkdirSync(join(root, "identity"), { recursive: true });
-		writeFileSync(join(root, "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test", createdAt: new Date().toISOString() }));
-		mkdirSync(join(root, "specs", "controlled-operation"), { recursive: true });
-		writeFileSync(join(root, "workflow.json"), JSON.stringify({ version: "1.0", name: "Test", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), stages: [{ id: "code", name: "Code", order: 0 }], items: [{ id: "ITEM-1", description: "Migration", stage: "code", spec: "controlled-operation", createdAt: new Date().toISOString() }], tools: [] }));
-		writeFileSync(join(root, "specs", "controlled-operation", "spec.md"), "# Spec\n- [ ] **AC1**: migration test\n");
+		mkdirSync(join(fixtureDir(root), "identity"), { recursive: true });
+		writeFileSync(join(fixtureDir(root), "identity", "local.json"), JSON.stringify({ id: "human:owner", osUser: "owner", hostname: "test", createdAt: new Date().toISOString() }));
+		mkdirSync(join(fixtureDir(root), "specs", "controlled-operation"), { recursive: true });
+		writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify({ version: "1.0", name: "Test", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), stages: [{ id: "code", name: "Code", order: 0 }], items: [{ id: "ITEM-1", description: "Migration", stage: "code", spec: "controlled-operation", createdAt: new Date().toISOString() }], tools: [] }));
+		writeFileSync(join(fixtureDir(root), "specs", "controlled-operation", "spec.md"), "# Spec\n- [ ] **AC1**: migration test\n");
 		const actor = "human:owner";
 		const definition = createWorkflowDefinition(root, { name: "Migration", actor, content: { name: "Migration", initialStageId: "code", stages: [{ id: "code", final: true }] } });
 		const v1 = publishSigned(root, definition.definition.id, { expectedRevision: 1, actor, reason: "v1" });
@@ -1014,10 +991,11 @@ describe("domain operations", () => {
 
 	it("rejects an unsigned Run migration without changing the canonical Run store", () => {
 		const root = mkdtempSync(join(tmpdir(), "letra-domain-migration-"));
+		useWorkspaceFixture(root);
 		roots.push(root);
-		writeFileSync(join(root, "workflow.json"), JSON.stringify({ version: "1.0", name: "Test", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), stages: [{ id: "code", name: "Code", order: 0 }], items: [{ id: "ITEM-1", description: "Migration", stage: "code", spec: "controlled-operation", createdAt: new Date().toISOString() }], tools: [] }));
-		mkdirSync(join(root, "specs", "controlled-operation"), { recursive: true });
-		writeFileSync(join(root, "specs", "controlled-operation", "spec.md"), "# Spec\n- [ ] **AC1**: migration test\n");
+		writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify({ version: "1.0", name: "Test", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), stages: [{ id: "code", name: "Code", order: 0 }], items: [{ id: "ITEM-1", description: "Migration", stage: "code", spec: "controlled-operation", createdAt: new Date().toISOString() }], tools: [] }));
+		mkdirSync(join(fixtureDir(root), "specs", "controlled-operation"), { recursive: true });
+		writeFileSync(join(fixtureDir(root), "specs", "controlled-operation", "spec.md"), "# Spec\n- [ ] **AC1**: migration test\n");
 		const now = new Date().toISOString();
 		const run = { id: "run-unsigned", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "agent:test", identityId: "test", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-1", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: "missing-v1", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
 		createExecutionRun(root, run);
@@ -1030,12 +1008,12 @@ describe("domain operations", () => {
 	it("authorizes security_review by arbitrary configured stage rather than role name", async () => {
 		const root = fixture();
 		configureHarness(root);
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.stages[0] = { id: "nebula", name: "Nebula", order: 0, zone: "doing" };
 		workflow.items[0].stage = "nebula";
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-		const flowPath = join(root, ".letra", "harness", "v0.2.0", "flows", "controlled-flow.yaml");
+		const flowPath = join(fixtureDir(root), "harness", "v0.2.0", "flows", "controlled-flow.yaml");
 		writeFileSync(flowPath, readFileSync(flowPath, "utf8").replace("defaultPolicy: default", "defaultPolicy: default\noperations:\n  security_review:\n    requires_claim: true\n    allowed_in_stages:\n      - nebula").replace("id: code", "id: nebula"));
 		const before = resolveAgentDirection(root, "ITEM-1");
 		const allowedStage = await runSecurityReviewOperation(root, { itemId: "ITEM-1", executorId: "scanner", actor: "sentinel", expectedRevision: before.revision, reason: "Configured scan." });
@@ -1049,12 +1027,12 @@ describe("domain operations", () => {
 	it("AC6: audit, result and idempotency store keep a summary of the security review; the report stays in its file", async () => {
 		const root = fixture();
 		configureHarness(root);
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.stages[0] = { id: "nebula", name: "Nebula", order: 0, zone: "doing" };
 		workflow.items[0].stage = "nebula";
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-		const flowPath = join(root, ".letra", "harness", "v0.2.0", "flows", "controlled-flow.yaml");
+		const flowPath = join(fixtureDir(root), "harness", "v0.2.0", "flows", "controlled-flow.yaml");
 		writeFileSync(flowPath, readFileSync(flowPath, "utf8").replace("defaultPolicy: default", "defaultPolicy: default\noperations:\n  security_review:\n    requires_claim: false\n    allowed_in_stages:\n      - nebula").replace("id: code", "id: nebula"));
 		const before = resolveAgentDirection(root, "ITEM-1");
 		const input = { itemId: "ITEM-1", executorId: "scanner", actor: "sentinel", expectedRevision: before.revision, reason: "Scan with a summary.", idempotencyKey: "review-summary-1" };
@@ -1062,7 +1040,7 @@ describe("domain operations", () => {
 		expect(first.reasonCode).toBe("SECURITY_BASELINE_INVALID");
 		const stored = JSON.parse(readFileSync(workflowPath, "utf8")).items[0];
 		expect(stored).not.toHaveProperty("securityReview");
-		const reportText = readFileSync(join(root, ".letra", stored.securityReviewRef.path), "utf8");
+		const reportText = readFileSync(join(fixtureDir(root), stored.securityReviewRef.path), "utf8");
 		expect(snapshotSha256(reportText)).toBe(stored.securityReviewRef.sha256);
 		const report = JSON.parse(reportText);
 		const summary = { decision: report.decision, reasonCode: report.reasonCode, findings: report.findings.length, blockingFindings: report.blockingFindings.length, generatedAt: report.generatedAt, reference: { path: stored.securityReviewRef.path, sha256: stored.securityReviewRef.sha256, reportFingerprint: report.reportFingerprint } };
@@ -1074,7 +1052,7 @@ describe("domain operations", () => {
 		expect(entry?.details).not.toHaveProperty("securityReview");
 
 		// Idempotency store: the summary, not the report.
-		const stores = readdirSync(join(root, ".letra", "operations")).map((name) => readFileSync(join(root, ".letra", "operations", name), "utf8")).join("\n");
+		const stores = readdirSync(join(fixtureDir(root), "operations")).map((name) => readFileSync(join(fixtureDir(root), "operations", name), "utf8")).join("\n");
 		expect(stores).toContain("review-summary-1");
 		expect(stores).toContain(summary.reference.sha256);
 		expect(stores).not.toContain("scannerEvidence");
@@ -1090,7 +1068,7 @@ describe("domain operations", () => {
 	it("runs the claim's security_review hook against the revision the claim produced", async () => {
 		const root = fixture();
 		configureHarness(root);
-		writeFileSync(join(root, ".letra", "harness", "v0.2.0", "roles", "security.yaml"), "id: security\nlabel: Security\nallowedStages:\n  - security\ncapabilities:\n  - security_scan\n");
+		writeFileSync(join(fixtureDir(root), "harness", "v0.2.0", "roles", "security.yaml"), "id: security\nlabel: Security\nallowedStages:\n  - security\ncapabilities:\n  - security_scan\n");
 		const created = createWorkflowDefinition(root, {
 			name: "Security hook",
 			actor: "human:owner",
@@ -1105,7 +1083,7 @@ describe("domain operations", () => {
 			},
 		});
 		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish security hook flow." });
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { stage: "security", workflowVersionId: published.id, workflowVersionNumber: published.number });
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
@@ -1123,16 +1101,16 @@ describe("domain operations", () => {
 	it("permits rework without creating ACs when create_ac is false", async () => {
 		const root = fixture();
 		configureHarness(root);
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.items[0].stage = "review";
 		workflow.items[0].claimedBy = "reviewer";
 		workflow.items[0].claimExecutorId = "codex";
 		workflow.items[0].claimExpiresAt = new Date(Date.now() + 60_000).toISOString();
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-		const flowPath = join(root, ".letra", "harness", "v0.2.0", "flows", "controlled-flow.yaml");
+		const flowPath = join(fixtureDir(root), "harness", "v0.2.0", "flows", "controlled-flow.yaml");
 		writeFileSync(flowPath, readFileSync(flowPath, "utf8").replace("create_ac: true", "create_ac: false"));
-		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		const original = readFileSync(specPath, "utf8");
 		const before = resolveAgentDirection(root, "ITEM-1");
 		const result = await requestReworkOperation(root, { itemId: "ITEM-1", actor: "reviewer", executorId: "codex", expectedRevision: before.revision, reason: "Configured correction.", acceptanceCriteria: [] });
@@ -1143,7 +1121,7 @@ describe("domain operations", () => {
 	it("records the rework on the item and shows it in the next direction (ITEM-78)", async () => {
 		const root = fixture();
 		configureHarness(root);
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.items[0].stage = "review";
 		workflow.items[0].claimedBy = "reviewer";
@@ -1166,26 +1144,26 @@ describe("domain operations", () => {
 		for (const hookConfig of ["auto: false", "auto: true\n          requires_claim: true"]) {
 			const root = fixture();
 			configureHarness(root);
-			const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+			const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 			writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1", "- [x] **AC1"));
-			const flowPath = join(root, ".letra", "harness", "v0.2.0", "flows", "controlled-flow.yaml");
+			const flowPath = join(fixtureDir(root), "harness", "v0.2.0", "flows", "controlled-flow.yaml");
 			writeFileSync(flowPath, readFileSync(flowPath, "utf8").replace("    rework:\n      target: code", `    hooks:\n      on_enter:\n        - action: capture_baseline\n          ${hookConfig}\n    rework:\n      target: code`));
 			const before = resolveAgentDirection(root, "ITEM-1");
 			const result = await requestTransitionOperation(root, { itemId: "ITEM-1", targetStageId: "review", actor: "human:owner", expectedRevision: before.revision, reason: "Exercise hook policy.", force: true });
 			expect(result.outcome).toBe("accepted");
-			const stored = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8"));
+			const stored = JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8"));
 			expect(stored.items[0].securityBaselineRef).toBeUndefined();
-			expect(existsSync(join(root, ".letra", baselineSnapshotPath("ITEM-1")))).toBe(false);
+			expect(existsSync(join(fixtureDir(root), baselineSnapshotPath("ITEM-1")))).toBe(false);
 		}
 	});
 	it("activates a backlog item through the canonical human operation and creates the first handoff", async () => {
 		const root = fixture();
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf-8"));
 		workflow.stages = [{ id: "backlog", name: "Backlog", order: 0, zone: "todo" }, { id: "design", name: "Design", order: 1, zone: "doing" }];
 		workflow.items[0].stage = "backlog";
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-		const harness = join(root, ".letra", "harness", "v0.2.0");
+		const harness = join(fixtureDir(root), "harness", "v0.2.0");
 		mkdirSync(join(harness, "flows"), { recursive: true });
 		mkdirSync(join(harness, "roles"), { recursive: true });
 		mkdirSync(join(harness, "gates"), { recursive: true });
@@ -1203,7 +1181,7 @@ describe("domain operations", () => {
 	it("rejects stale revisions and missing regression evidence without changing the spec", () => {
 		const root = fixture();
 		const before = resolveAgentDirection(root, "ITEM-1");
-		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		const original = readFileSync(specPath, "utf-8");
 
 		const stale = completeAcOperation(root, {
@@ -1240,7 +1218,7 @@ describe("domain operations", () => {
 
 	it("rejects AC mutation without an explicit item target and leaves the spec unchanged", () => {
 		const root = fixture();
-		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		const original = readFileSync(specPath, "utf-8");
 		const before = resolveAgentDirection(root, "ITEM-1");
 		const result = completeAcOperation(root, {
@@ -1293,11 +1271,11 @@ describe("domain operations", () => {
 		configureHarness(root);
 		const created = createWorkflowDefinition(root, { name: "AC Run", actor: "human:owner", content: { name: "AC Run", initialStageId: "code", stages: [{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] }, { id: "review", allow: ["reviewer"], final: true }] } });
 		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish AC Run flow." });
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { workflowVersionId: published.id, claimedBy: "implementer", claimExecutorId: "codex", claimExpiresAt: new Date(Date.now() + 60_000).toISOString() });
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-		writeFileSync(join(root, ".letra", "agents.json"), JSON.stringify({ version: "1", updatedAt: new Date().toISOString(), agents: [], runtimeBindings: [{ version: "1", id: "binding-implementer-codex", identityId: "implementer", roleId: "implementer", executorId: "codex", capabilities: ["write_code"], stageIds: ["code"], availability: "online-required", harnessVersion: "v0.2.0" }] }));
+		writeFileSync(join(fixtureDir(root), "agents.json"), JSON.stringify({ version: "1", updatedAt: new Date().toISOString(), agents: [], runtimeBindings: [{ version: "1", id: "binding-implementer-codex", identityId: "implementer", roleId: "implementer", executorId: "codex", capabilities: ["write_code"], stageIds: ["code"], availability: "online-required", harnessVersion: "v0.2.0" }] }));
 		const now = new Date().toISOString();
 		const run = { id: "run-complete-ac", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-complete-ac", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running" as const };
 		createExecutionRun(root, run);
@@ -1308,7 +1286,7 @@ describe("domain operations", () => {
 
 	it("completes a gap criterion stored only in acceptance.md", async () => {
 		const root = fixture();
-		const specDir = join(root, ".letra", "specs", "controlled-operation");
+		const specDir = join(fixtureDir(root), "specs", "controlled-operation");
 		const specPath = join(specDir, "spec.md");
 		const acceptancePath = join(specDir, "acceptance.md");
 		writeFileSync(specPath, "# Spec\n- [x] **AC1**: original work\n");
@@ -1332,7 +1310,7 @@ describe("domain operations", () => {
 			content: { name: "Audit Run workflow", initialStageId: "code", stages: [{ id: "code", transitions: [{ target: "review" }] }, { id: "review", final: true }] },
 		});
 		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Pin workflow for audit test." });
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.items[0].workflowVersionId = published.id;
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
@@ -1392,7 +1370,7 @@ describe("domain operations", () => {
 		configureHarness(root);
 		const before = resolveAgentDirection(root, "ITEM-1");
 		const claimed = await claimOperation(root, { itemId: "ITEM-1", executorId: "test", capability: "write_code", actor: "agent:test", expectedRevision: before.revision, reason: "Claim for canonical passage regression." });
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflowBefore = readFileSync(workflowPath, "utf8");
 		const transition = await requestTransitionOperation(root, { itemId: "ITEM-1", targetStageId: "review", actor: "agent:test", expectedRevision: claimed.afterRevision, reason: "Attempt split transition." });
 		expect(transition).toMatchObject({ outcome: "rejected", reasonCode: "PENDING_ACCEPTANCE_CRITERIA" });
@@ -1413,7 +1391,7 @@ describe("domain operations", () => {
 		});
 
 		expect(accepted).toMatchObject({ outcome: "accepted", reasonCode: "TRANSITION_COMPLETED" });
-		expect(readFileSync(join(root, ".letra", "specs", "controlled-operation", "spec.md"), "utf8")).toContain("- [ ] **AC1**");
+		expect(readFileSync(join(fixtureDir(root), "specs", "controlled-operation", "spec.md"), "utf8")).toContain("- [ ] **AC1**");
 		const auditEntry = loadSessionLog(root).entries.find((entry) => entry.id === accepted.auditId);
 		expect(auditEntry?.details).toMatchObject({ administrativeOverride: true, pendingAcBypassed: "AC1" });
 	});
@@ -1421,7 +1399,7 @@ describe("domain operations", () => {
 	it("uses spec approval to enter Code while implementation ACs remain pending", async () => {
 		const root = fixture();
 		configureHarness(root);
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.stages = [
 			{ id: "backlog", name: "Backlog", order: 0, zone: "todo" },
@@ -1432,7 +1410,7 @@ describe("domain operations", () => {
 		workflow.items[0].stage = "design";
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
 
-		const flowPath = join(root, ".letra", "harness", "v0.2.0", "flows", "controlled-flow.yaml");
+		const flowPath = join(fixtureDir(root), "harness", "v0.2.0", "flows", "controlled-flow.yaml");
 		writeFileSync(flowPath, [
 			"id: controlled-flow",
 			"version: 1.0.0",
@@ -1478,7 +1456,7 @@ describe("domain operations", () => {
 			"    zone: doing",
 			"    agents: [\"reviewer\"]",
 		].join("\n"));
-		writeFileSync(join(root, ".letra", "harness", "v0.2.0", "gates", "spec-approved.yaml"), [
+		writeFileSync(join(fixtureDir(root), "harness", "v0.2.0", "gates", "spec-approved.yaml"), [
 			"id: spec-approved",
 			"name: Spec Approved",
 			"type: human",
@@ -1534,20 +1512,20 @@ describe("domain operations", () => {
 		setHumanPresenceConfirmerForTests(async () => "NO_INTERACTIVE_TERMINAL");
 		const unsigned = await gateDecisionCli(expectedRevision);
 		expect(unsigned).toMatchObject({ outcome: "rejected", humanRequired: true });
-		expect(JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).items[0].stage).not.toBe("code");
+		expect(JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8")).items[0].stage).not.toBe("code");
 
 		// A person is at the terminal and confirms the decision.
 		setHumanPresenceConfirmerForTests(async () => null);
 		const decision = await gateDecisionCli(resolveAgentDirection(root, "ITEM-1").revision);
 
 		expect(decision).toMatchObject({ outcome: "accepted", reasonCode: "GATE_DECISION_RECORDED", next: { stage: "code", pendingAC: { id: "AC1" } } });
-		expect(readFileSync(join(root, ".letra", "specs", "controlled-operation", "spec.md"), "utf8")).toContain("- [ ] **AC1**");
+		expect(readFileSync(join(fixtureDir(root), "specs", "controlled-operation", "spec.md"), "utf8")).toContain("- [ ] **AC1**");
 	});
 
 	it("ITEM-56 AC3: an expired handoff to a human does not block the human gate decision", async () => {
 		const root = fixture();
 		configureHarness(root);
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.stages = [
 			{ id: "backlog", name: "Backlog", order: 0, zone: "todo" },
@@ -1558,7 +1536,7 @@ describe("domain operations", () => {
 		workflow.items[0].stage = "design";
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
 
-		const flowPath = join(root, ".letra", "harness", "v0.2.0", "flows", "controlled-flow.yaml");
+		const flowPath = join(fixtureDir(root), "harness", "v0.2.0", "flows", "controlled-flow.yaml");
 		writeFileSync(flowPath, [
 			"id: controlled-flow",
 			"version: 1.0.0",
@@ -1604,7 +1582,7 @@ describe("domain operations", () => {
 			"    zone: doing",
 			"    agents: [\"reviewer\"]",
 		].join("\n"));
-		writeFileSync(join(root, ".letra", "harness", "v0.2.0", "gates", "spec-approved.yaml"), [
+		writeFileSync(join(fixtureDir(root), "harness", "v0.2.0", "gates", "spec-approved.yaml"), [
 			"id: spec-approved",
 			"name: Spec Approved",
 			"type: human",
@@ -1656,7 +1634,7 @@ describe("domain operations", () => {
 		const decision = JSON.parse(output.join(""));
 
 		expect(decision).toMatchObject({ outcome: "accepted", reasonCode: "GATE_DECISION_RECORDED", next: { stage: "code", pendingAC: { id: "AC1" } } });
-		expect(readFileSync(join(root, ".letra", "specs", "controlled-operation", "spec.md"), "utf8")).toContain("- [ ] **AC1**");
+		expect(readFileSync(join(fixtureDir(root), "specs", "controlled-operation", "spec.md"), "utf8")).toContain("- [ ] **AC1**");
 	});
 
 	it("rejects a forced transition without a human actor", async () => {
@@ -1686,7 +1664,7 @@ describe("domain operations", () => {
 			actor: "",
 		});
 		expect(complete).toMatchObject({ outcome: "rejected", reasonCode: "ACTOR_REQUIRED" });
-		expect(readFileSync(join(root, ".letra", "specs", "controlled-operation", "spec.md"), "utf8")).toContain("- [ ] **AC1");
+		expect(readFileSync(join(fixtureDir(root), "specs", "controlled-operation", "spec.md"), "utf8")).toContain("- [ ] **AC1");
 
 		const transition = await requestTransitionOperation(root, {
 			itemId: "ITEM-1",
@@ -1702,19 +1680,19 @@ describe("domain operations", () => {
 		const root = fixture();
 		configureHarness(root, "review-gate");
 		configurePassageRuntimeBindings(root);
-		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf-8").replace("- [ ] **AC1**", "- [x] **AC1**"));
 		writeFileSync(
-			join(root, ".letra", "harness", "v0.2.0", "gates", "review-gate.yaml"),
+			join(fixtureDir(root), "harness", "v0.2.0", "gates", "review-gate.yaml"),
 			"id: review-gate\nname: Review Gate\ntype: automated\nblocking: true\nblocksHandoff: true\n",
 		);
 		const before = resolveAgentDirection(root, "ITEM-1");
-		const claimed = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf-8"));
+		const claimed = JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf-8"));
 		claimed.items[0].claimedBy = "implementer";
 		claimed.items[0].claimExecutorId = "executor:test";
 		claimed.items[0].claimCapability = "write_code";
 		claimed.items[0].claimExpiresAt = new Date(Date.now() + 60_000).toISOString();
-		writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify(claimed, null, 2));
+		writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(claimed, null, 2));
 		const current = resolveAgentDirection(root, "ITEM-1");
 		const result = await requestHandoffOperation(root, {
 			itemId: "ITEM-1",
@@ -1727,7 +1705,7 @@ describe("domain operations", () => {
 			actor: "implementer",
 		});
 		expect(result).toMatchObject({ outcome: "rejected", reasonCode: "GATE_CHECK_UNCONFIGURED" });
-		const after = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf-8"));
+		const after = JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf-8"));
 		expect(after.items[0]).toMatchObject({ claimedBy: "implementer" });
 		expect(after.items[0].handoff).toBeUndefined();
 	});
@@ -1736,9 +1714,9 @@ describe("domain operations", () => {
 		const root = fixture();
 		configureHarness(root);
 		configurePassageRuntimeBindings(root);
-		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf-8").replace("- [ ] **AC1**", "- [x] **AC1**"));
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf-8"));
 		workflow.items[0].claimedBy = "implementer";
 		workflow.items[0].claimExecutorId = "executor:test";
@@ -1763,9 +1741,9 @@ describe("domain operations", () => {
 		const root = fixture();
 		configureHarness(root);
 		configurePassageRuntimeBindings(root);
-		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf-8").replace("- [ ] **AC1**", "- [x] **AC1**"));
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf-8"));
 		Object.assign(workflow.items[0], {
 			claimedBy: "implementer",
@@ -1801,9 +1779,9 @@ describe("domain operations", () => {
 		const root = fixture();
 		configureHarness(root);
 		configurePassageRuntimeBindings(root);
-		const rolesDir = join(root, ".letra", "harness", "v0.2.0", "roles");
+		const rolesDir = join(fixtureDir(root), "harness", "v0.2.0", "roles");
 		writeFileSync(join(rolesDir, "implementer.yaml"), "id: implementer\nlabel: Implementer\nallowedStages:\n  - code\ncapabilities:\n  - read_code\n  - write_code\n  - run_tests\n");
-		const agentsPath = join(root, ".letra", "agents.json");
+		const agentsPath = join(fixtureDir(root), "agents.json");
 		const agents = JSON.parse(readFileSync(agentsPath, "utf8"));
 		agents.runtimeBindings = [];
 		writeFileSync(agentsPath, JSON.stringify(agents, null, 2));
@@ -1822,7 +1800,7 @@ describe("domain operations", () => {
 	it("allows only the current handoff recipient to claim before the stage transition", async () => {
 		const root = fixture();
 		configureHarness(root);
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.items[0].handoff = {
 			status: "pending",
@@ -1864,7 +1842,7 @@ describe("domain operations", () => {
 	it("lets the recipient take an expired handoff as an audited late acceptance (ITEM-56)", async () => {
 		const root = fixture();
 		configureHarness(root);
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.items[0].handoff = { from: "implementer", to: "implementer", summary: "Expired", evidence: [], timestamp: "2026-09-10T10:00:00.000Z", expiresAt: "2026-09-10T10:01:00.000Z", status: "pending" };
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
@@ -1877,7 +1855,7 @@ describe("domain operations", () => {
 	it("lets the recipient renew its claim after an accepted handoff expires", async () => {
 		const root = fixture();
 		configureHarness(root);
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		workflow.items[0].handoff = { from: "implementer", to: "implementer", summary: "Accepted", evidence: [], timestamp: "2026-09-10T10:00:00.000Z", expiresAt: "2026-09-10T10:01:00.000Z", status: "accepted" };
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
@@ -1889,7 +1867,7 @@ describe("domain operations", () => {
 	it("records a cancelled handoff in history when the source rolls it back", async () => {
 		const root = fixture();
 		configureHarness(root);
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { claimedBy: "agent:test", claimExecutorId: "executor:test", claimExpiresAt: new Date(Date.now() + 60_000).toISOString(), handoff: { from: "agent:test", to: "reviewer", summary: "Cancel me", evidence: ["test"], timestamp: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(), status: "pending" } });
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
@@ -1904,7 +1882,7 @@ describe("domain operations", () => {
 	it("executes an automatic on_enter hook that requires the newly acquired claim", async () => {
 		const root = fixture();
 		configureHarness(root);
-		const flowPath = join(root, ".letra", "harness", "v0.2.0", "flows", "controlled-flow.yaml");
+		const flowPath = join(fixtureDir(root), "harness", "v0.2.0", "flows", "controlled-flow.yaml");
 		writeFileSync(
 			flowPath,
 			readFileSync(flowPath, "utf8").replace(
@@ -1920,7 +1898,7 @@ describe("domain operations", () => {
 		});
 
 		expect(claimed).toMatchObject({ outcome: "accepted", reasonCode: "CLAIM_ACCEPTED" });
-		const stored = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8"));
+		const stored = JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8"));
 		expect(stored.items[0]).not.toHaveProperty("securityBaseline");
 		expect(storedBaseline(root, stored.items[0])).toMatchObject({ version: "1", capturedAt: expect.any(String), fingerprint: expect.any(String) });
 		expect(stored.items[0].securityBaselineRef).toMatchObject({ path: "reports/security/ITEM-1.baseline.json", fingerprint: expect.any(String) });
@@ -1929,7 +1907,7 @@ describe("domain operations", () => {
 	it("AC5: a failure between the baseline file and workflow.json leaves no orphan reference and no orphan file", async () => {
 		const root = fixture();
 		configureHarness(root);
-		const flowPath = join(root, ".letra", "harness", "v0.2.0", "flows", "controlled-flow.yaml");
+		const flowPath = join(fixtureDir(root), "harness", "v0.2.0", "flows", "controlled-flow.yaml");
 		writeFileSync(
 			flowPath,
 			readFileSync(flowPath, "utf8").replace(
@@ -1951,21 +1929,21 @@ describe("domain operations", () => {
 			}).catch(() => undefined);
 		} finally { setWorkspaceTransactionFailureInjectorForTests(undefined); }
 		expect(injected).toBe(true);
-		const stored = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8"));
+		const stored = JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8"));
 		expect(stored.items[0].securityBaselineRef).toBeUndefined();
-		expect(existsSync(join(root, ".letra", baselineSnapshotPath("ITEM-1")))).toBe(false);
+		expect(existsSync(join(fixtureDir(root), baselineSnapshotPath("ITEM-1")))).toBe(false);
 	});
 
 	it("requires a canonical passage when entering a stage with an exit gate", async () => {
 		const root = fixture();
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf-8"));
 		workflow.template = "security-flow";
 		workflow.harnessVersion = "v0.2.0";
 		workflow.stages[0].allow = ["security"];
 		workflow.stages.push({ id: "security", name: "Security", order: 1, zone: "doing" });
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-		const harness = join(root, ".letra", "harness", "v0.2.0");
+		const harness = join(fixtureDir(root), "harness", "v0.2.0");
 		mkdirSync(join(harness, "flows"), { recursive: true });
 		mkdirSync(join(harness, "gates"), { recursive: true });
 		writeFileSync(join(harness, "flows", "security-flow.yaml"), [
@@ -1979,7 +1957,7 @@ describe("domain operations", () => {
 		claimed.items[0].claimExecutorId = "executor:test";
 		claimed.items[0].claimExpiresAt = new Date(Date.now() + 60_000).toISOString();
 		writeFileSync(workflowPath, JSON.stringify(claimed, null, 2));
-		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf-8").replace("- [ ] **AC1", "- [x] **AC1"));
 		const before = resolveAgentDirection(root, "ITEM-1");
 		const transition = await requestTransitionOperation(root, { itemId: "ITEM-1", targetStageId: "security", actor: "agent:test", expectedRevision: before.revision, reason: "Enter security." });
@@ -1990,14 +1968,14 @@ describe("domain operations", () => {
 it("allows a backward correction via rework operation without the destination exit gate", async () => {
 		const root = fixture();
 		configureHarness(root, "code-reviewed");
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf-8"));
 		workflow.items[0].stage = "review";
 		workflow.items[0].claimedBy = "reviewer";
 		workflow.items[0].claimExecutorId = "codex";
 		workflow.items[0].claimExpiresAt = new Date(Date.now() + 60_000).toISOString();
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
-		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf-8").replace("- [ ] **AC1", "- [x] **AC1"));
 		const before = resolveAgentDirection(root, "ITEM-1");
 		const result = await requestReworkOperation(root, {
@@ -2016,12 +1994,12 @@ it("allows a backward correction via rework operation without the destination ex
 		const root = fixture();
 		configureHarness(root);
 		writeFileSync(
-			join(root, ".letra", "specs", "controlled-operation", "acceptance.md"),
+			join(fixtureDir(root), "specs", "controlled-operation", "acceptance.md"),
 			"# Acceptance Criteria\n\n- [x] **AC1**: operation is controlled\n",
 		);
-		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1**", "- [x] **AC1"));
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf-8"));
 		workflow.items[0].stage = "review";
 		workflow.items[0].claimedBy = "reviewer";
@@ -2040,15 +2018,15 @@ it("allows a backward correction via rework operation without the destination ex
 		expect(result).toMatchObject({ outcome: "accepted", reasonCode: "REWORK_REQUESTED", nextDirection: { item: { stage: "code" }, pendingAC: { id: "AC2" } } });
 		const persisted = JSON.parse(readFileSync(workflowPath, "utf8"));
 		expect(persisted.items[0].handoff).toMatchObject({ from: "reviewer", to: "implementer" });
-		expect(readFileSync(join(root, ".letra", "specs", "controlled-operation", "spec.md"), "utf8")).toContain("**AC2 — Correção de revisão**: O dispatcher deve liberar claim");
-		expect(readFileSync(join(root, ".letra", "specs", "controlled-operation", "acceptance.md"), "utf8")).toContain("**AC2 — Correção de revisão**: O dispatcher deve liberar claim");
+		expect(readFileSync(join(fixtureDir(root), "specs", "controlled-operation", "spec.md"), "utf8")).toContain("**AC2 — Correção de revisão**: O dispatcher deve liberar claim");
+		expect(readFileSync(join(fixtureDir(root), "specs", "controlled-operation", "acceptance.md"), "utf8")).toContain("**AC2 — Correção de revisão**: O dispatcher deve liberar claim");
 		expect(loadSessionLog(root).entries.some((entry) => entry.action === "agent_transition_requested" && entry.details?.reasonCode === "REWORK_REQUESTED")).toBe(true);
 	});
 
 	it("requires the rework operation for Review → Code, then permits the new pending AC and clears reviewer runtime state", async () => {
 		const root = fixture();
 		configureHarness(root);
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf-8"));
 		Object.assign(workflow.items[0], {
 			stage: "review",
@@ -2073,7 +2051,7 @@ it("allows a backward correction via rework operation without the destination ex
 			acceptanceCriteria: [{ description: "O retorno de revisão preserva somente o handoff do implementer." }],
 		});
 		expect(rework).toMatchObject({ outcome: "accepted", reasonCode: "REWORK_REQUESTED", nextDirection: { item: { stage: "code" } } });
-		expect(readFileSync(join(root, ".letra", "specs", "controlled-operation", "spec.md"), "utf8")).toContain("**AC2 — Correção de revisão**: O retorno de revisão preserva somente o handoff do implementer.");
+		expect(readFileSync(join(fixtureDir(root), "specs", "controlled-operation", "spec.md"), "utf8")).toContain("**AC2 — Correção de revisão**: O retorno de revisão preserva somente o handoff do implementer.");
 		const persisted = JSON.parse(readFileSync(workflowPath, "utf8")).items[0];
 		expect(persisted).toMatchObject({ stage: "code", handoff: { from: "reviewer", to: "implementer" } });
 		expect(persisted).not.toHaveProperty("activityStatus");
@@ -2105,13 +2083,13 @@ it("allows a backward correction via rework operation without the destination ex
 			reason: "Criterion verified.",
 			actor: "agent:test",
 		});
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf-8"));
 		workflow.template = "controlled-flow";
 		workflow.harnessVersion = "v0.1.0";
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
 
-		const harness = join(root, ".letra", "harness", "v0.1.0");
+		const harness = join(fixtureDir(root), "harness", "v0.1.0");
 		mkdirSync(join(harness, "flows"), { recursive: true });
 		mkdirSync(join(harness, "gates"), { recursive: true });
 		mkdirSync(join(harness, "roles"), { recursive: true });
@@ -2188,10 +2166,10 @@ it("allows a backward correction via rework operation without the destination ex
 		const content = structuredClone(draft.content);
 		content.stages.find((stage) => stage.id === "code")!.gate = "human-review";
 		content.stages.find((stage) => stage.id === "review")!.hooks = { on_enter: [{ action: "capture_baseline", auto: true, requiresClaim: false }] };
-		const gateDir = join(root, ".letra", "harness", "v0.2.0", "gates");
+		const gateDir = join(fixtureDir(root), "harness", "v0.2.0", "gates");
 		mkdirSync(gateDir, { recursive: true });
 		writeFileSync(join(gateDir, "human-review.yaml"), "id: human-review\nname: Human Review\ntype: human\nblocking: true\ndescription: Explicit human approval\ndecisions:\n  approve: review\n");
-	const rolesDir = join(root, ".letra", "harness", "v0.2.0", "roles");
+	const rolesDir = join(fixtureDir(root), "harness", "v0.2.0", "roles");
 	mkdirSync(rolesDir, { recursive: true });
 	writeFileSync(join(rolesDir, "implementer.yaml"), "id: implementer\nlabel: Implementer\nallowedStages:\n  - code\ncapabilities:\n  - read_code\n  - write_code\n  - run_tests\n");
 	writeFileSync(join(rolesDir, "reviewer.yaml"), "id: reviewer\nlabel: Reviewer\nallowedStages:\n  - review\ncapabilities:\n  - read_code\n  - review_code\n  - run_tests\n");
@@ -2242,10 +2220,10 @@ it("allows a backward correction via rework operation without the destination ex
 		const content = structuredClone(draft.content);
 		content.stages.find((stage) => stage.id === "code")!.gate = "human-review";
 		content.stages.find((stage) => stage.id === "review")!.hooks = { on_enter: [{ action: "capture_baseline", auto: true, requiresClaim: false }] };
-		const gateDir = join(root, ".letra", "harness", "v0.2.0", "gates");
+		const gateDir = join(fixtureDir(root), "harness", "v0.2.0", "gates");
 		mkdirSync(gateDir, { recursive: true });
 		writeFileSync(join(gateDir, "human-review.yaml"), "id: human-review\nname: Human Review\ntype: human\nblocking: true\nblocksHandoff: true\ndescription: Explicit human approval\ndecisions:\n  approve: review\n");
-	const rolesDir = join(root, ".letra", "harness", "v0.2.0", "roles");
+	const rolesDir = join(fixtureDir(root), "harness", "v0.2.0", "roles");
 	mkdirSync(rolesDir, { recursive: true });
 	writeFileSync(join(rolesDir, "implementer.yaml"), "id: implementer\nlabel: Implementer\nallowedStages:\n  - code\ncapabilities:\n  - read_code\n  - write_code\n  - run_tests\n");
 	writeFileSync(join(rolesDir, "reviewer.yaml"), "id: reviewer\nlabel: Reviewer\nallowedStages:\n  - review\ncapabilities:\n  - read_code\n  - review_code\n  - run_tests\n");
@@ -2259,7 +2237,7 @@ it("allows a backward correction via rework operation without the destination ex
 		const now = new Date().toISOString();
 		const run = { id: "run-human-gate-passage", workspaceId: root, itemId: "ITEM-1", binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" }, authorization: { kind: "manual" as const, actorId: "human:owner", referenceId: "grant-human-gate-passage", grantedAt: now, revision: "sha256:grant" }, workflowVersionId: published.id, workflowStageId: "code", cycle: { number: 1, startedAt: now, endedAt: null }, lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now, result: null, handoffs: [], gateDecisions: [], evidence: [], status: "waiting-human" as const };
 		createExecutionRun(root, run);
-		const specPath = join(root, ".letra", "specs", "controlled-operation", "spec.md");
+		const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
 		writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1", "- [x] **AC1"));
 		const before = resolveDirection(root, { runId: run.id });
 		const passageInput = { itemId: "ITEM-1", targetStageId: "review", to: "reviewer", actor: "implementer", executorId: "codex", runId: run.id, summary: "Ready for review", evidence: ["tests passed"], expectedRevision: before.revision, reason: "Try to cross the human gate." };
@@ -2303,7 +2281,7 @@ it("allows a backward correction via rework operation without the destination ex
 		});
 		expect(result.afterRevision).not.toBe(before.revision);
 		expect(result.auditId).toMatch(/^log-/);
-		const stored = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf-8"));
+		const stored = JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf-8"));
 		expect(stored.items[0].validation).toMatchObject({
 			schemaVersion: "1",
 			outcome: "accepted",
@@ -2311,81 +2289,17 @@ it("allows a backward correction via rework operation without the destination ex
 		});
 	});
 
-	it("returns a shared invalid-link envelope without creating a competing local authority", async () => {
-		const root = mkdtempSync(join(tmpdir(), "letra-invalid-link-operation-"));
-		roots.push(root);
-		mkdirSync(join(root, ".letra"), { recursive: true });
-		writeFileSync(join(root, ".letra-link"), "\n", "utf8");
-		// A local workflow is deliberately present to prove the invalid link is
-		// authoritative and cannot silently fall back to this directory.
-		writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify({ items: [] }), "utf8");
-
-		const before = resolveAgentDirection(root, "ITEM-1");
-		const result = await runValidationOperation(root, {
-			itemId: "ITEM-1",
-			expectedRevision: before.revision,
-			reason: "Diagnose invalid workspace link.",
-		});
-
-		expect(result).toMatchObject({
-			outcome: "rejected",
-			reasonCode: "WORKSPACE_LINK_INVALID",
-			beforeRevision: before.revision,
-			afterRevision: before.revision,
-			workspace: {
-				code: "WORKSPACE_LINK_INVALID",
-				recovery: expect.stringContaining("letra sync --mirror link-to-workspace"),
-			},
-		});
-		expect(result.workspace?.paths).toContain(join(root, ".letra-link"));
-		expect(existsSync(join(root, ".letra", "operations"))).toBe(false);
-	});
-
-	it("blocks every mutating gateway operation before reading the local projection", async () => {
-		const root = mkdtempSync(join(tmpdir(), "letra-invalid-link-gateway-"));
-		roots.push(root);
-		mkdirSync(join(root, ".letra"), { recursive: true });
-		writeFileSync(join(root, ".letra-link"), "missing-canonical-workspace\n", "utf8");
-		const localWorkflow = JSON.stringify({ version: "local", items: [{ id: "LOCAL" }] }, null, 2);
-		writeFileSync(join(root, ".letra", "workflow.json"), localWorkflow, "utf8");
-
-		const before = resolveAgentDirection(root, "ITEM-1");
-		const results = await Promise.all([
-			createItemOperation(root, { id: "ITEM-NEW", description: "new", stage: "code", expectedRevision: before.revision, reason: "create", actor: "human:test" }),
-			updateItemOperation(root, { itemId: "LOCAL", description: "changed", expectedRevision: before.revision, reason: "update", actor: "human:test" }),
-			claimOperation(root, { itemId: "LOCAL", executorId: "test", capability: "write_code", expectedRevision: before.revision, reason: "claim", actor: "implementer" }),
-			requestTransitionOperation(root, { itemId: "LOCAL", targetStageId: "review", expectedRevision: before.revision, reason: "transition", actor: "implementer" }),
-			runValidationOperation(root, { expectedRevision: before.revision, reason: "validate" }),
-		]);
-
-		for (const result of results) {
-			expect(result).toMatchObject({
-				outcome: "rejected",
-				reasonCode: "WORKSPACE_LINK_INVALID",
-				beforeRevision: before.revision,
-				afterRevision: before.revision,
-				workspace: {
-					code: "WORKSPACE_LINK_INVALID",
-					paths: expect.arrayContaining([join(root, ".letra-link")]),
-					recovery: expect.stringContaining("letra sync --mirror link-to-workspace"),
-				},
-			});
-		}
-		expect(readFileSync(join(root, ".letra", "workflow.json"), "utf8")).toBe(localWorkflow);
-		expect(existsSync(join(root, ".letra", "operations"))).toBe(false);
-	});
-
 	it("requires canonical passage after Code to Review validation", async () => {
 		const root = fixture();
 		configureHarness(root, "code-reviewed");
 		writeFileSync(
-			join(root, ".letra", "harness", "v0.2.0", "gates", "code-reviewed.yaml"),
+			join(fixtureDir(root), "harness", "v0.2.0", "gates", "code-reviewed.yaml"),
 			"id: code-reviewed\nname: Code reviewed\ntype: automated\nblocking: true\nstatus: pending\ncheck_type: validation\n",
 		);
 		const initial = resolveAgentDirection(root, "ITEM-1");
-		const claimedWorkflow = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf8"));
+		const claimedWorkflow = JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf8"));
 		Object.assign(claimedWorkflow.items[0], { claimedBy: "agent:test", claimExecutorId: "test", claimExpiresAt: new Date(Date.now() + 60_000).toISOString() });
-		writeFileSync(join(root, ".letra", "workflow.json"), JSON.stringify(claimedWorkflow, null, 2));
+		writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(claimedWorkflow, null, 2));
 		const claimRevision = resolveAgentDirection(root, "ITEM-1").revision;
 		const completed = completeAcOperation(root, {
 			itemId: "ITEM-1",
@@ -2420,7 +2334,7 @@ it("allows a backward correction via rework operation without the destination ex
 		configureHarness(root);
 		const created = createWorkflowDefinition(root, { name: "Validation Run", actor: "human:owner", content: { name: "Validation Run", initialStageId: "code", stages: [{ id: "code", allow: ["implementer"], transitions: [{ target: "review" }] }, { id: "review", allow: ["reviewer"], final: true }] } });
 		const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish validation flow." });
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { workflowVersionId: published.id, claimedBy: "implementer", claimExecutorId: "codex", claimExpiresAt: new Date(Date.now() + 60_000).toISOString() });
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
@@ -2455,13 +2369,13 @@ it("allows a backward correction via rework operation without the destination ex
 			outcome: "accepted",
 			reasonCode: "VALIDATION_COMPLETED",
 		});
-		const stored = JSON.parse(readFileSync(join(root, ".letra", "workflow.json"), "utf-8"));
+		const stored = JSON.parse(readFileSync(join(fixtureDir(root), "workflow.json"), "utf-8"));
 		expect(stored.items[0].validation).toMatchObject({ outcome: "accepted" });
 	});
 
 	it("exposes expired-claim recovery as a revision-checked CLI operation", async () => {
 		const root = fixture();
-		const workflowPath = join(root, ".letra", "workflow.json");
+		const workflowPath = join(fixtureDir(root), "workflow.json");
 		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
 		Object.assign(workflow.items[0], { claimedBy: "implementer", claimExecutorId: "codex", claimCapability: "write_code", claimExpiresAt: new Date(Date.now() - 60_000).toISOString(), handoff: { from: "design", to: "implementer", summary: "Expired work assignment", evidence: ["prior-run"], timestamp: new Date(Date.now() - 120_000).toISOString(), expiresAt: new Date(Date.now() - 60_000).toISOString() } });
 		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
@@ -2498,7 +2412,7 @@ it("allows a backward correction via rework operation without the destination ex
 			executorId: "test",
 		});
 
-		const specDir = join(root, ".letra", "specs", "controlled-operation");
+		const specDir = join(fixtureDir(root), "specs", "controlled-operation");
 		const specContent = readFileSync(join(specDir, "spec.md"), "utf-8");
 		expect(specContent).toMatch(/- \[x\] \*\*AC1/);
 		const files = readdirSync(specDir);

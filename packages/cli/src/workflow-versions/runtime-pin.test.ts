@@ -13,14 +13,15 @@ import { resolveAgentDirection } from "../agent-direction/service.js";
 import { claimOperation, recordExecutionEvent, releaseClaimOperation, requestHandoffOperation, requestTransitionOperation } from "../domain-operations/service.js";
 import { readExecutionRuns } from "../execution-runs/store.js";
 import type { Workflow } from "../commands/flow-init.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 describe("Gap 5: Runtime using active version and execution pin", () => {
 	let testDir: string;
 
 	beforeEach(() => {
 		testDir = mkdtempSync(join(tmpdir(), "letra-runtime-pin-test-"));
-		mkdirSync(join(testDir, ".letra", "identity"), { recursive: true });
-		writeFileSync(join(testDir, ".letra", "identity", "local.json"), JSON.stringify({ id: "human:supervisor", osUser: "supervisor", hostname: "test-host", createdAt: new Date().toISOString() }));
+		mkdirSync(join(fixtureDir(testDir), "identity"), { recursive: true });
+		writeFileSync(join(fixtureDir(testDir), "identity", "local.json"), JSON.stringify({ id: "human:supervisor", osUser: "supervisor", hostname: "test-host", createdAt: new Date().toISOString() }));
 	});
 
 	afterEach(() => {
@@ -95,7 +96,7 @@ describe("Gap 5: Runtime using active version and execution pin", () => {
 			],
 			tools: [],
 		};
-		writeFileSync(join(testDir, ".letra", "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
+		writeFileSync(join(fixtureDir(testDir), "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
 
 		const direction = resolveAgentDirection(testDir, "ITEM-1");
 		expect(direction.source.workflowVersionId).toBe(published.id);
@@ -173,7 +174,7 @@ describe("Gap 5: Runtime using active version and execution pin", () => {
 			],
 			tools: [],
 		};
-		writeFileSync(join(testDir, ".letra", "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
+		writeFileSync(join(fixtureDir(testDir), "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
 
 		// Resolving direction for pinned item resolves v1
 		const directionPinned = resolveAgentDirection(testDir, "ITEM-PINNED");
@@ -229,7 +230,7 @@ describe("Gap 5: Runtime using active version and execution pin", () => {
 			],
 			tools: [],
 		};
-		writeFileSync(join(testDir, ".letra", "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
+		writeFileSync(join(fixtureDir(testDir), "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
 
 		const directionBefore = resolveAgentDirection(testDir, "ITEM-CLAIM");
 		const claimResult = await claimOperation(testDir, {

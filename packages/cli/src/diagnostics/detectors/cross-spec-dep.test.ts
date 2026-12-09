@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { crossSpecDepDetector } from "./cross-spec-dep.js";
+import { fixtureDir } from "../../test/workspace-fixture.js";
 
 describe("cross-spec-dep detector", () => {
 	let tmpDir: string;
@@ -19,7 +20,7 @@ describe("cross-spec-dep detector", () => {
 	});
 
 	function createSpec(name: string, updatedAt: string, acs: string) {
-		const specDir = join(tmpDir, ".letra", "specs", name);
+		const specDir = join(fixtureDir(tmpDir), "specs", name);
 		mkdirSync(specDir, { recursive: true });
 		const content = `# Spec: ${name}
 > Updated: ${updatedAt}
@@ -40,7 +41,7 @@ Testing.
 	}
 
 	function writeWorkflow(items: { id: string; spec: string }[]) {
-		const dir = join(tmpDir, ".letra");
+		const dir = fixtureDir(tmpDir);
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(
 			join(dir, "workflow.json"),

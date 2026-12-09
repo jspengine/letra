@@ -351,7 +351,7 @@ export class Orchestrator {
 	}
 
 	private getLocksDir(): string {
-		return join(this.root, ".letra", "locks");
+		return join(getLetraDir(this.root), "locks");
 	}
 
 	private readFileLock(itemId: string): FileLock | null {
@@ -393,7 +393,7 @@ export class Orchestrator {
 	}
 
 	private getHandoffsDir(): string {
-		return join(this.root, ".letra", "handoffs");
+		return join(getLetraDir(this.root), "handoffs");
 	}
 
 	private writeHandoffFile(item: Item): void {

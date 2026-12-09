@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 function sanitizeTitle(title: string): string {
 	return title
@@ -17,7 +18,7 @@ describe("decision command", () => {
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-decision-test-${Date.now()}`);
 		originalCwd = process.cwd();
-		mkdirSync(join(tmpDir, ".letra", "decisions"), { recursive: true });
+		mkdirSync(join(fixtureDir(tmpDir), "decisions"), { recursive: true });
 		process.chdir(tmpDir);
 	});
 
@@ -35,7 +36,7 @@ describe("decision command", () => {
 		await cmd.parseAsync(["node", "test", "new", title]);
 
 		const slug = sanitizeTitle(title);
-		const filePath = join(tmpDir, ".letra", "decisions", `${slug}.md`);
+		const filePath = join(fixtureDir(tmpDir), "decisions", `${slug}.md`);
 		expect(existsSync(filePath)).toBe(true);
 
 		const content = readFileSync(filePath, "utf-8");
@@ -54,7 +55,7 @@ describe("decision command", () => {
 		await cmd.parseAsync(["node", "test", "new", title]);
 
 		const slug = sanitizeTitle(title);
-		const filePath = join(tmpDir, ".letra", "decisions", `${slug}.md`);
+		const filePath = join(fixtureDir(tmpDir), "decisions", `${slug}.md`);
 		expect(existsSync(filePath)).toBe(true);
 	});
 
@@ -62,7 +63,7 @@ describe("decision command", () => {
 		const { default: decisionCommand } = await import("./decision.js");
 		const cmd = decisionCommand();
 
-		writeFileSync(join(tmpDir, ".letra", "decisions", "test-decision.md"), "# Test Decision\n");
+		writeFileSync(join(fixtureDir(tmpDir), "decisions", "test-decision.md"), "# Test Decision\n");
 
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
@@ -77,7 +78,7 @@ describe("decision command", () => {
 		const { default: decisionCommand } = await import("./decision.js");
 		const cmd = decisionCommand();
 
-		rmSync(join(tmpDir, ".letra", "decisions"), {
+		rmSync(join(fixtureDir(tmpDir), "decisions"), {
 			recursive: true,
 			force: true,
 		});
@@ -92,7 +93,7 @@ describe("decision command", () => {
 	});
 
 	it("should create decisions directory if it does not exist", async () => {
-		rmSync(join(tmpDir, ".letra", "decisions"), {
+		rmSync(join(fixtureDir(tmpDir), "decisions"), {
 			recursive: true,
 			force: true,
 		});
@@ -101,6 +102,6 @@ describe("decision command", () => {
 		const cmd = decisionCommand();
 		await cmd.parseAsync(["node", "test", "new", "Nova Decisao"]);
 
-		expect(existsSync(join(tmpDir, ".letra", "decisions"))).toBe(true);
+		expect(existsSync(join(fixtureDir(tmpDir), "decisions"))).toBe(true);
 	});
 });

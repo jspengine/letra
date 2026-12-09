@@ -5,15 +5,16 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { inspectWorkspaceIntegrity, normalizedHash } from "./integrity.js";
 import { resolveAgentDirection } from "../agent-direction/service.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 function fixture() {
 	const root = join(tmpdir(), `letra-integrity-${randomUUID()}`);
 	const data = join(tmpdir(), `letra-data-${randomUUID()}`);
-	mkdirSync(join(root, ".letra"), { recursive: true });
+	useWorkspaceFixture(root);
 	mkdirSync(data, { recursive: true });
 	writeFileSync(join(root, ".letra-link"), `${data}\r\n`);
 	writeFileSync(
-		join(data, "workflow.json"),
+		join(fixtureDir(data), "workflow.json"),
 		JSON.stringify({ version: "1", items: [], updatedAt: "one" }),
 	);
 	return { root, data };
@@ -56,8 +57,8 @@ describe("workspace integrity", () => {
 	it("normalizes CRLF and volatile workflow fields before hashing", () => {
 		const { root, data } = fixture();
 		try {
-			const canonical = join(data, "workflow.json");
-			const projection = join(root, ".letra", "workflow.json");
+			const canonical = join(fixtureDir(data), "workflow.json");
+			const projection = join(fixtureDir(root), "workflow.json");
 			writeFileSync(
 				projection,
 				JSON.stringify({ updatedAt: "two", items: [], version: "1" }).replace(
@@ -77,7 +78,7 @@ describe("workspace integrity", () => {
 		const { root, data } = fixture();
 		try {
 			writeFileSync(
-				join(root, ".letra", "workflow.json"),
+				join(fixtureDir(root), "workflow.json"),
 				JSON.stringify({ version: "2", items: [] }),
 			);
 			const drift = inspectWorkspaceIntegrity(root).drifts.find(
@@ -85,7 +86,7 @@ describe("workspace integrity", () => {
 			);
 			expect(drift).toMatchObject({
 				class: "projection",
-				paths: [join(root, ".letra", "workflow.json"), join(data, "workflow.json")],
+				paths: [join(fixtureDir(root), "workflow.json"), join(fixtureDir(data), "workflow.json")],
 			});
 			expect(drift?.leftHash).toMatch(/^[a-f0-9]{64}$/);
 			expect(drift?.rightHash).toMatch(/^[a-f0-9]{64}$/);

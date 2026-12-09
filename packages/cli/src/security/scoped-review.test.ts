@@ -15,6 +15,7 @@ import {
 } from "./scoped-review.js";
 import { buildBaselineSnapshot, snapshotSha256, serializeSnapshot } from "./snapshot-store.js";
 import { getLetraDir } from "../workspace/resolver.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const baseline: SecurityBaseline = {
 	version: "1",
@@ -142,6 +143,7 @@ describe("scoped security review", () => {
 		["pnpm-lock.yaml", "lockfileVersion: '9.0'\npackages:\n  app@1.0.0:\n    version: 1.0.0\n    dependencies:\n      dep: 1.2.0\n  dep@1.2.0:\n    version: 1.2.0\n", "pnpm"],
 	] as const)("parses supported dependency manager lockfile %s", (filename, contents, expectedManager = filename === "yarn.lock" ? "yarn" : "pnpm") => {
 		const root = mkdtempSync(join(tmpdir(), "letra-lockfile-"));
+		useWorkspaceFixture(root);
 		writeFileSync(join(root, filename), contents, "utf8");
 		const snapshot = readDependencySnapshot(root);
 		expect(snapshot.complete).toBe(true);
@@ -152,6 +154,7 @@ describe("scoped security review", () => {
 
 	it("marks unsupported or absent dependency snapshots incomplete", () => {
 		const root = mkdtempSync(join(tmpdir(), "letra-lockfile-missing-"));
+		useWorkspaceFixture(root);
 		const snapshot = readDependencySnapshot(root);
 		expect(snapshot.complete).toBe(false);
 		expect(captureSecurityBaseline(root).dependencySnapshotComplete).toBe(false);
@@ -159,6 +162,7 @@ describe("scoped security review", () => {
 
 	it("fails closed when Git cannot enumerate the baseline", () => {
 		const root = mkdtempSync(join(tmpdir(), "letra-git-missing-"));
+		useWorkspaceFixture(root);
 		const snapshot = captureSecurityBaseline(root);
 		expect(snapshot.fileSnapshotComplete).toBe(false);
 		expect(snapshot.files).toEqual({});
@@ -166,6 +170,7 @@ describe("scoped security review", () => {
 
 	it("fails closed when Git disappears after a valid baseline", () => {
 		const root = mkdtempSync(join(tmpdir(), "letra-git-lost-after-baseline-"));
+		useWorkspaceFixture(root);
 		const snapshot = captureSecurityBaseline(root, {
 			files: { "src/changed.ts": "before" },
 			dependencies: { "changed-package": "1.0.0" },

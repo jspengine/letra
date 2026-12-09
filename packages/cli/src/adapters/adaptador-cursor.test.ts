@@ -7,6 +7,7 @@ import hookCommand from "../commands/hook.js";
 import { CURSOR_GUARD_COMMAND, mergeCursorHooks } from "./cursor-hooks.js";
 import { detectGeneratedArtifacts, regenerateLocationAdapters } from "./regenerate.js";
 import { generateAdapters } from "./generate.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 // ITEM-127 (spec adaptador-cursor): Cursor gets a project rule, MCP and the state-file guard.
 
@@ -16,7 +17,8 @@ describe("the Cursor adapter (ITEM-127)", () => {
 	let root: string;
 	beforeEach(() => {
 		root = mkdtempSync(join(tmpdir(), "letra-cursor-adapter-"));
-		mkdirSync(join(root, ".letra"), { recursive: true });
+		useWorkspaceFixture(root);
+		useWorkspaceFixture(root);
 	});
 	afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -196,7 +198,7 @@ describe("the Cursor adapter (ITEM-127)", () => {
 		expect(existsSync(join(root, ".cursor", "hooks.json"))).toBe(true);
 		const withoutCursor = mkdtempSync(join(tmpdir(), "letra-cursor-adapter-other-"));
 		try {
-			mkdirSync(join(withoutCursor, ".letra"), { recursive: true });
+			useWorkspaceFixture(withoutCursor);
 			generateAdapters(withoutCursor, ["claude-code", "vscode"], {
 				source: "sync",
 				quiet: true,

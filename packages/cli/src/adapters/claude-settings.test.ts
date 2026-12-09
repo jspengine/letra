@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createBenchFixture } from "../bench/fixture.js";
 import { applyUsageHook, USAGE_HOOK_COMMAND } from "./claude-settings.js";
 import { applyUsageHookOption, syncNow } from "../commands/sync.js";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -17,6 +18,7 @@ afterEach(() => {
 
 function project(settings?: unknown): { dir: string; file: string } {
 	const dir = mkdtempSync(join(tmpdir(), "letra-claude-settings-"));
+	useWorkspaceFixture(dir);
 	dirs.push(dir);
 	const file = join(dir, ".claude", "settings.json");
 	if (settings !== undefined) {

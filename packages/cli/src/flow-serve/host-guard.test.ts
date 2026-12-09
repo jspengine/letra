@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FlowServer } from "../commands/flow-serve.js";
 import { hostName, isLoopbackHost } from "./host-guard.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 describe("loopback Host check", () => {
 	it("accepts loopback names on any port, with or without brackets and case", () => {
@@ -72,9 +73,9 @@ describe("board refuses DNS-rebound requests", () => {
 
 	beforeAll(async () => {
 		root = mkdtempSync(join(tmpdir(), "letra-host-guard-"));
-		mkdirSync(join(root, ".letra"), { recursive: true });
+		useWorkspaceFixture(root);
 		writeFileSync(
-			join(root, ".letra", "workflow.json"),
+			join(fixtureDir(root), "workflow.json"),
 			JSON.stringify({
 				version: "1.0",
 				name: "Host guard",

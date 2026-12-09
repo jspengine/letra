@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 describe("focus command (removed by ITEM-78)", () => {
 	let tmpDir: string;
@@ -12,8 +13,8 @@ describe("focus command (removed by ITEM-78)", () => {
 	beforeEach(() => {
 		tmpDir = join(tmpdir(), `letra-focus-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		originalCwd = process.cwd();
-		mkdirSync(join(tmpDir, ".letra", "specs", "auth"), { recursive: true });
-		writeFileSync(join(tmpDir, ".letra", "specs", "auth", "spec.md"), "# Spec: Auth\n\n## Outcome\nUser authentication flow.\n");
+		mkdirSync(join(fixtureDir(tmpDir), "specs", "auth"), { recursive: true });
+		writeFileSync(join(fixtureDir(tmpDir), "specs", "auth", "spec.md"), "# Spec: Auth\n\n## Outcome\nUser authentication flow.\n");
 		process.chdir(tmpDir);
 		process.exitCode = undefined;
 		const spy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
@@ -44,7 +45,7 @@ describe("focus command (removed by ITEM-78)", () => {
 	it("does not create focus.md, with or without a spec", async () => {
 		await run(["auth"]);
 		await run([]);
-		expect(existsSync(join(tmpDir, ".letra", "focus.md"))).toBe(false);
+		expect(existsSync(join(fixtureDir(tmpDir), "focus.md"))).toBe(false);
 	});
 
 	it("accepts the old flags without a parse error and still refuses", async () => {

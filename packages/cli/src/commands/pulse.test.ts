@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { pulse } from "./pulse.js";
+import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 function createTestDir(): string {
 	const dir = join(
@@ -11,7 +12,7 @@ function createTestDir(): string {
 		`letra-pulse-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
 	);
 	mkdirSync(dir, { recursive: true });
-	mkdirSync(join(dir, ".letra"), { recursive: true });
+	useWorkspaceFixture(dir);
 	return dir;
 }
 
@@ -49,12 +50,12 @@ function writeWorkflow(dir: string, overrides?: Record<string, unknown>) {
 		tools: ["cursor"],
 		...overrides,
 	};
-	writeFileSync(join(dir, ".letra", "workflow.json"), JSON.stringify(wf, null, 2));
+	writeFileSync(join(fixtureDir(dir), "workflow.json"), JSON.stringify(wf, null, 2));
 	return wf;
 }
 
 function writeSpec(dir: string, name: string, acs: string[]) {
-	const specDir = join(dir, ".letra", "specs", name);
+	const specDir = join(fixtureDir(dir), "specs", name);
 	mkdirSync(specDir, { recursive: true });
 	const content = [
 		"# Test Spec",
@@ -72,7 +73,7 @@ function writeSpec(dir: string, name: string, acs: string[]) {
 
 function writeHealthRecord(dir: string, entries: Record<string, unknown>[]) {
 	writeFileSync(
-		join(dir, ".letra", "health-record.json"),
+		join(fixtureDir(dir), "health-record.json"),
 		JSON.stringify(
 			{ schemaVersion: 1, lastScanAt: new Date().toISOString(), entries },
 			null,
@@ -98,7 +99,7 @@ describe("pulse", () => {
 		const result = await pulse(dir, { json: true });
 
 		expect(result.workspace).toBe("test-project");
-		expect(result.dataDir).toBe(join(dir, ".letra"));
+		expect(result.dataDir).toBe(fixtureDir(dir));
 		expect(result.locationPath).toBe(dir);
 		expect(result.currentItem).not.toBeNull();
 		expect(result.currentItem?.id).toBe("ITEM-1");
@@ -300,9 +301,9 @@ describe("pulse", () => {
 
 		const output = log.mock.calls.flat().join("\n");
 		expect(output).toContain(
-			pathToFileURL(join(dir, ".letra", "specs", "feature-x", "spec.md")).href,
+			pathToFileURL(join(fixtureDir(dir), "specs", "feature-x", "spec.md")).href,
 		);
-		expect(output).toContain(pathToFileURL(join(dir, ".letra", "workflow.json")).href);
+		expect(output).toContain(pathToFileURL(join(fixtureDir(dir), "workflow.json")).href);
 	});
 
 	it("warns when running from a legacy local workspace", async () => {
@@ -335,7 +336,7 @@ describe("pulse", () => {
 
 	it("ITEM-78 AC8: never reports a desynchronized focus and never touches focus.md", async () => {
 		writeWorkflow(dir);
-		const focusFile = join(dir, ".letra", "focus.md");
+		const focusFile = join(fixtureDir(dir), "focus.md");
 		writeFileSync(focusFile, "# Focus: some-other-spec\n**Item**: ITEM-2\n");
 		const log = vi.spyOn(console, "log").mockImplementation(() => {});
 

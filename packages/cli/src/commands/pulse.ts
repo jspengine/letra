@@ -122,11 +122,7 @@ export async function pulse(
 	const statePath = resolution.workspaceDir;
 	const workflow = loadWorkflow(resolution.targetDir);
 	const name = workflow?.name ?? "meu-projeto";
-	const legacyWarning =
-		resolution.type === "local" &&
-		existsSync(join(resolution.workspaceRoot, ".letra", "workflow.json"))
-			? "Workspace legado local detectado. Migre para um workspace externo com `letra migrate`."
-			: undefined;
+	const legacyWarning: string | undefined = undefined;
 
 	if (!workflow) {
 		const empty: PulseData = {
@@ -150,13 +146,13 @@ export async function pulse(
 		return empty;
 	}
 
-	const healthRecord = loadHealthRecord(resolution.type === "local" ? rootPath : statePath);
+	const healthRecord = loadHealthRecord(statePath);
 	const summary = getSummary(healthRecord);
 	const currentItem = findCurrentItem(workflow);
 
 	let acCounts = { pending: 0, done: 0, total: 0 };
 	if (currentItem?.spec) {
-		const specRoot = resolution.type === "local" ? rootPath : statePath;
+		const specRoot = statePath;
 		acCounts = countSpecACs(specRoot, currentItem.spec);
 	}
 

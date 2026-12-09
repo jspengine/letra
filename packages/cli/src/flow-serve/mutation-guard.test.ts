@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { HumanSessionGateway } from "./human-session.js";
 import { createMutationGuard } from "./mutation-guard.js";
 import { createRequestContext } from "./request-context.js";
+import { fixtureDir } from "../test/workspace-fixture.js";
 
 const HOST = "127.0.0.1:3000";
 
@@ -36,7 +37,7 @@ describe("mutation guard (ITEM-11 AC5)", () => {
 
 	beforeAll(() => {
 		mkdirSync(workspaceRoot, { recursive: true });
-		writeFileSync(join(workspaceRoot, "workflow.json"), "{}", "utf8");
+		writeFileSync(join(fixtureDir(workspaceRoot), "workflow.json"), "{}", "utf8");
 		gateway = new HumanSessionGateway(workspaceRoot);
 		const navigation = response();
 		gateway.establishNavigationSession(request("GET", `/?token=${gateway.issueLoginToken()}`), navigation);
