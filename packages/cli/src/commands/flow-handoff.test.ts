@@ -1,21 +1,13 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { claimCanonically } from "../test/canonical-claim.js";
-import { ensureSharedHarness } from "../workspace/resolution.js";
 import { handoffItem } from "./flow-handoff.js";
 import { loadWorkflow } from "./flow-init.js";
 import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
 const roots: string[] = [];
-
-// Canonical passage resolves the target role through the harness flow
-// (`main` template, v0.2.0). The test home is isolated and empty, so install
-// the shipped harness explicitly instead of relying on the developer's home.
-beforeAll(() => {
-	ensureSharedHarness("v0.2.0");
-});
 
 function tempRoot(): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-handoff-"));

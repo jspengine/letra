@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const VERSION = "v0.2.0";
 
+// ITEM-138 AC4: the harness is the workspace's own, or the read-only one the package ships.
+// Nothing is looked up in, or written to, the home outside a workspace.
 describe("harness resolution", () => {
 	let sandbox: string;
 	let home: string;
@@ -28,7 +30,6 @@ describe("harness resolution", () => {
 		rmSync(sandbox, { recursive: true, force: true });
 	});
 
-	/** Creates a usable harness (with a flows/ directory) and returns its root. */
 	function harnessAt(...segments: string[]): string {
 		const root = join(...segments);
 		mkdirSync(join(root, "flows"), { recursive: true });
@@ -40,58 +41,60 @@ describe("harness resolution", () => {
 	}
 
 	describe("resolveHarnessRoot", () => {
-		it("prefers the workspace-local harness when it exists", async () => {
+		it("prefers the workspace's own harness when it exists", async () => {
 			// The fixture must be created after the mocked home is in place: dynamic import.
 			const { fixtureDir } = await import("../test/workspace-fixture.js");
 			const local = harnessAt(fixtureDir(project), "harness", VERSION);
-			harnessAt(home, ".letra", "shared-harness", VERSION);
 
 			expect((await loadResolver())(project, VERSION)).toBe(local);
 		});
 
-		it("falls back to the shared harness when the workspace has none", async () => {
-			const shared = harnessAt(home, ".letra", "shared-harness", VERSION);
-
-			expect((await loadResolver())(project, VERSION)).toBe(shared);
-		});
-
-		it("falls back to the legacy harness installed by init", async () => {
-			const legacy = harnessAt(home, ".letra", "harness", VERSION);
-
-			expect((await loadResolver())(project, VERSION)).toBe(legacy);
-		});
-
-		it("prefers the shared harness over the legacy one when both exist", async () => {
-			const shared = harnessAt(home, ".letra", "shared-harness", VERSION);
+		it("ignores a harness left in the home: ~/.letra/harness and shared-harness are gone", async () => {
+			harnessAt(home, ".letra", "shared-harness", VERSION);
 			harnessAt(home, ".letra", "harness", VERSION);
+			const { getDefaultHarnessSource } = await import("../workspace/resolution.js");
 
-			expect((await loadResolver())(project, VERSION)).toBe(shared);
+			expect((await loadResolver())(project, VERSION)).toBe(getDefaultHarnessSource(VERSION));
 		});
 
-		it("skips an empty shared harness directory instead of shadowing the legacy one", async () => {
-			mkdirSync(join(home, ".letra", "shared-harness", VERSION), { recursive: true });
-			const legacy = harnessAt(home, ".letra", "harness", VERSION);
-
-			expect((await loadResolver())(project, VERSION)).toBe(legacy);
-		});
-
-		it("keeps returning the local candidate when no harness exists anywhere", async () => {
+		it("reads the default harness from the package when the workspace has none, without writing anything", async () => {
 			const { fixtureDir } = await import("../test/workspace-fixture.js");
-			const expected = join(fixtureDir(project), "harness", VERSION);
-			expect((await loadResolver())(project, VERSION)).toBe(expected);
+			fixtureDir(project);
+			const { getDefaultHarnessSource } = await import("../workspace/resolution.js");
+			const before = readdirSync(join(home, ".letra"));
+
+			const resolved = (await loadResolver())(project, VERSION);
+
+			expect(resolved).toBe(getDefaultHarnessSource(VERSION));
+			expect(existsSync(join(resolved, "flows"))).toBe(true);
+			expect(readdirSync(join(home, ".letra"))).toEqual(before);
 		});
 	});
 
-	describe("ensureSharedHarness", () => {
-		it("repairs an empty shared harness left by an earlier failed bootstrap", async () => {
-			const shared = join(home, ".letra", "shared-harness", VERSION);
-			mkdirSync(shared, { recursive: true });
+	describe("getHarnessDir", () => {
+		it("lives inside the workspace it is given", async () => {
+			const { getHarnessDir } = await import("../workspace/index.js");
+			expect(getHarnessDir(join(sandbox, "ws"))).toBe(join(sandbox, "ws", "harness"));
+		});
+	});
 
-			const { ensureSharedHarness } = await import("../workspace/resolution.js");
+	describe("ensureLetraDirs", () => {
+		it("creates only workspaces/", async () => {
+			const { ensureLetraDirs } = await import("../workspace/index.js");
+			ensureLetraDirs();
+			expect(readdirSync(join(home, ".letra"))).toEqual(["workspaces"]);
+		});
+	});
 
-			expect(ensureSharedHarness(VERSION)).toBe(shared);
-			expect(existsSync(join(shared, "flows"))).toBe(true);
-			expect(readdirSync(join(shared, "flows")).length).toBeGreaterThan(0);
+	describe("ensureDefaultHarness", () => {
+		it("copies the default harness into the workspace and nowhere else", async () => {
+			const { ensureDefaultHarness } = await import("../workspace/index.js");
+			const ws = join(sandbox, "ws");
+			const dest = ensureDefaultHarness(ws, VERSION);
+
+			expect(dest).toBe(join(ws, "harness", VERSION));
+			expect(readdirSync(join(dest, "flows")).length).toBeGreaterThan(0);
+			expect(existsSync(join(home, ".letra"))).toBe(false);
 		});
 	});
 });

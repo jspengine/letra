@@ -13,7 +13,7 @@ import { resolveAgentDirection } from "../agent-direction/service.js";
 import { claimOperation, recordExecutionEvent, releaseClaimOperation, requestHandoffOperation, requestTransitionOperation } from "../domain-operations/service.js";
 import { readExecutionRuns } from "../execution-runs/store.js";
 import type { Workflow } from "../commands/flow-init.js";
-import { fixtureDir } from "../test/workspace-fixture.js";
+import { fixtureDir, useBlankHarness } from "../test/workspace-fixture.js";
 
 describe("Gap 5: Runtime using active version and execution pin", () => {
 	let testDir: string;
@@ -211,6 +211,7 @@ describe("Gap 5: Runtime using active version and execution pin", () => {
 			reason: "Publish v1",
 		});
 
+		useBlankHarness(testDir);
 		const workflow: Workflow = {
 			version: "1.0",
 			name: "Claim Pin Flow",

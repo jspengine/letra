@@ -9,7 +9,6 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { FlowServer } from "./flow-serve.js";
 import { saveWorkflow, type Item, type Workflow } from "./flow-init.js";
 import { claimCanonically } from "../test/canonical-claim.js";
-import { ensureSharedHarness } from "../workspace/resolution.js";
 import { resolveAgentDirection, resolveDirection } from "../agent-direction/service.js";
 import { resolveLocalIdentity } from "../identity/service.js";
 import { createWorkflowDefinition } from "../workflow-versions/service.js";
@@ -598,10 +597,8 @@ describe("CLI integration (AC1.6 — flow move syncs focus)", () => {
 
 	// `flow move` is a canonical passage: it needs the harness flow (the
 	// destination role comes from `flow-main`) and a claim obtained through the
-	// claim operation. The test home is isolated, so the harness is installed
-	// explicitly.
+	// claim operation. The harness comes from the package default.
 	beforeAll(async () => {
-		ensureSharedHarness("v0.2.0");
 		tmpDir = join(tmpdir(), `letra-cli-move-int-${Date.now()}`);
 		mkdirSync(join(fixtureDir(tmpDir), "specs", "auth"), { recursive: true });
 		writeFileSync(

@@ -10,7 +10,7 @@ import { generateHermesAdapter } from "../adapters/hermes.js";
 import { logEntry } from "../session-log.js";
 import { DiagnosticEngine } from "../diagnostics/engine.js";
 import { loadHealthRecord, mergeScanResults, saveHealthRecord } from "../health-record.js";
-import { DEFAULT_HARNESS_VERSION, loadHarness, resolveHarnessRoot } from "../harness/loader.js";
+import { DEFAULT_HARNESS_VERSION, loadHarness, workspaceHarnessRoot } from "../harness/loader.js";
 import type { StageDef, StagePhases } from "../harness/types.js";
 import {
 	resolveWorkspaceRoot,
@@ -822,7 +822,9 @@ export async function flowInit(
 
 async function flowInitQuick(root: string, templateId = "flow-main"): Promise<Workflow> {
 	const defaultName = detectProjectName(root);
-	const harness = loadHarness(resolveHarnessRoot(root));
+	// `--quick` keeps its inline stages unless the workspace carries a harness of its own.
+	const own = workspaceHarnessRoot(root);
+	const harness = own ? loadHarness(own) : null;
 	const template = harness?.flows?.[templateId];
 	const templateStages = template?.stages;
 	const stages =
