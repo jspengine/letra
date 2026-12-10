@@ -13,29 +13,28 @@ const GATE: Record<string, string> = {
 };
 
 /**
- * The modules that write the operational state today (workflow, runs, operations,
- * audit, session log, backups, versions, health, locks). They stay out of the gate on
- * purpose: ITEM-140 (130.5) replaces them with the storage layer, which is the other
- * exception the spec allows. When the storage layer lands, it takes their place here.
+ * The operational state store (ITEM-140, 130.5): the other exception the spec allows.
+ * Every write of operational state (workflow, Runs, idempotency, audit, snapshots,
+ * backups, the transaction journal and its locks) happens in `storage/files/`; the
+ * callers go through `storage/index.ts`. One entry per file, with what it writes.
  */
 const OPERATIONAL_STATE: Record<string, string> = {
-	"domain-operations/service.ts":
-		"operation records and audit of the domain operations (state, ITEM-140)",
-	"domain-operations/passage-transaction.ts":
-		"passage transaction journal and lock (state, ITEM-140)",
-	"domain-operations/workspace-transaction.ts":
-		"workspace transaction journal, lock and audit append (state, ITEM-140)",
-	"execution-runs/store.ts": "runs store with its lock (state, ITEM-140)",
-	"session-log.ts": "session log (state, ITEM-140)",
-	"workflow-backups.ts": "workflow backups (state, ITEM-140)",
+	"storage/files/file-store.ts":
+		"file adapter of the operational store: the legacy runs.json.lock (state, ITEM-140)",
+	"storage/files/workspace-transaction.ts":
+		"commit journal, writer lock, atomic temp+rename writes and audit appends of the store (state, ITEM-140)",
+	"storage/files/audit-files.ts":
+		"audit trail of the store: daily JSONL appends, legacy session-log.json, prune (state, ITEM-140)",
+	"storage/files/workflow-backups.ts":
+		"rotating backups of the workflow written by the store, and their prune (state, ITEM-140)",
 	"workflow-versions/service.ts":
-		"workflow definitions, drafts and published versions (state, ITEM-140)",
-	"health-record.ts": "health record (state, ITEM-140)",
+		"workflow definitions, drafts and published versions (state, not yet behind the store)",
+	"health-record.ts": "health record (state, not yet behind the store)",
+	"orchestrator/orchestrator.ts": "the orchestrator's item locks (state, not yet behind the store)",
+	"domain-operations/service.ts":
+		"spec.md/acceptance.md edits of complete_ac and request_rework (not state; moves to the write gate, ITEM-139 PR 2)",
 	"commands/flow-init.ts":
-		"writeWorkflow/saveWorkflow, the writer of workflow.json (state, ITEM-140)",
-	"commands/flow-workflow.ts":
-		"rewrites workflow.json from `letra flow workflow` (state, ITEM-140)",
-	"orchestrator/orchestrator.ts": "the orchestrator's item locks (state, ITEM-140)",
+		"hermes adapter output of writeWorkflow (not state; the workflow itself goes through the store; moves to the write gate, ITEM-139 PR 2)",
 };
 
 /** Test and benchmark support: writes only to temporary folders the test creates. Not shipped behaviour. */
