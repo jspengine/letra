@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ADAPTER_IDS, allAdapterFiles, filesForTool } from "./init-tools.js";
+import { storedWorkflow } from "../test/stored-workflow.js";
 
 // ITEM-100 (spec init-conduzivel-por-agente): `letra init` for an agent to drive.
 
@@ -81,7 +82,7 @@ describe("init sets up only the tools asked for (ITEM-100)", () => {
 			await init(dir, { yes: true, tool });
 			expect(process.exitCode, said()).toBeUndefined();
 			expect(adapterFilesIn(dir)).toEqual([...filesForTool(tool)].sort());
-			const workflow = JSON.parse(readFileSync(join(workspaceDirOf(`ext-${tool}`), "workflow.json"), "utf8"));
+			const workflow = storedWorkflow(workspaceDirOf(`ext-${tool}`));
 			expect(workflow.tools).toEqual([tool]);
 		});
 
@@ -90,7 +91,7 @@ describe("init sets up only the tools asked for (ITEM-100)", () => {
 			const dir = project("union");
 			await init(dir, { yes: true, tool: "claude-code,opencode" });
 			expect(adapterFilesIn(dir)).toEqual([...new Set([...filesForTool("claude-code"), ...filesForTool("opencode")])].sort());
-			const workflow = JSON.parse(readFileSync(join(workspaceDirOf("union"), "workflow.json"), "utf8"));
+			const workflow = storedWorkflow(workspaceDirOf("union"));
 			expect(workflow.tools).toEqual(["claude-code", "opencode"]);
 		});
 
@@ -133,7 +134,7 @@ describe("init sets up only the tools asked for (ITEM-100)", () => {
 			expect(process.exitCode).toBeUndefined();
 			expect(said()).toContain("nenhuma");
 			expect(said()).toContain("letra flow workflow adapters");
-			const workflow = JSON.parse(readFileSync(join(workspaceDirOf("by-none"), "workflow.json"), "utf8"));
+			const workflow = storedWorkflow(workspaceDirOf("by-none"));
 			expect(workflow.tools).toEqual([]);
 		});
 	});
@@ -225,7 +226,7 @@ describe("init sets up only the tools asked for (ITEM-100)", () => {
 			for (const type of ["web-app", "library", "mobile"]) {
 				const dir = project(`type-${type}`);
 				await init(dir, { yes: true, type, adapters: false });
-				const workflow = JSON.parse(readFileSync(join(workspaceDirOf(`type-${type}`), "workflow.json"), "utf8"));
+				const workflow = storedWorkflow(workspaceDirOf(`type-${type}`));
 				stagesByType.push(JSON.stringify({ stages: workflow.stages, template: workflow.template }));
 				heuristicsByType.push(readFileSync(join(workspaceDirOf(`type-${type}`), "config.json"), "utf8"));
 			}

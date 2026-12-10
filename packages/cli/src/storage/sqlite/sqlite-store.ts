@@ -99,7 +99,7 @@ function isBusy(error: unknown): boolean {
 }
 
 function busyError(holder: "this-process" | "other-process"): StorageError {
-	return new StorageError("BUSY", `${BUSY_MESSAGE}: letra.db is being written`, holder);
+	return new StorageError("BUSY", BUSY_MESSAGE, holder);
 }
 
 function openDatabase(path: string): DatabaseSync {
@@ -429,13 +429,14 @@ export function createSqliteStore(databasePath: string): OperationalStore {
 		},
 		appendAudit(entries) {
 			if (entries.length === 0) return;
-			const held = hold();
-			if (!held && holders.has(path)) throw busyError("this-process");
-			withDatabase((db) =>
-				held
-					? appendAuditRows(db, entries, null)
-					: writeTransaction(db, () => appendAuditRows(db, entries, null)),
-			);
+			// Inside a `decide` or an `exclusive` of this process the rows join the open transaction.
+			const joined = activeWrites.get(path) ?? hold()?.db;
+			if (joined) {
+				appendAuditRows(joined, entries, null);
+				return;
+			}
+			if (holders.has(path)) throw busyError("this-process");
+			withDatabase((db) => writeTransaction(db, () => appendAuditRows(db, entries, null)));
 		},
 		readDocument(key) {
 			return read((db) => {

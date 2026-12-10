@@ -466,6 +466,47 @@ export async function updateWorkflowConfig(
 	}
 }
 
+/**
+ * The diagnostics that follow a write of the workflow (AC9): scan, auto-fix and the health
+ * record. Returns how many grave issues the scan found. Never throws: a failed scan is not a
+ * failed write. A claim runs it after its transaction has committed (ITEM-141).
+ */
+export async function runWorkflowDiagnostics(
+	root: string,
+	resolution: WorkspaceResolution | undefined,
+	quiet = false,
+): Promise<number> {
+	let graveIssueCount = 0;
+	try {
+		const engine = new DiagnosticEngine(resolution?.workspaceDir ?? root);
+		const diagOutput = await engine.runAll();
+		const rawResults = engine.getLastResults();
+		const hrRoot = resolution?.workspaceDir ?? root;
+		const healthRecord = loadHealthRecord(hrRoot);
+		mergeScanResults(healthRecord, rawResults);
+		saveHealthRecord(hrRoot, healthRecord);
+		graveIssueCount = diagOutput.suggestions.filter((s) => s.type === "error").length;
+		if (diagOutput.errors.length > 0) {
+			graveIssueCount += diagOutput.errors.length;
+		}
+		if (!quiet) {
+			const totalIssues = diagOutput.fixes.length + diagOutput.suggestions.length;
+			if (totalIssues > 0) {
+				console.log(
+					chalk.gray(
+						`  Diagnóstico: ${totalIssues} issue(s), ${diagOutput.fixes.length} auto-corrigido(s)`,
+					),
+				);
+			}
+		}
+	} catch (e) {
+		if (!quiet) {
+			console.log(chalk.yellow(`  Diagnóstico ignorado: ${e}`));
+		}
+	}
+	return graveIssueCount;
+}
+
 async function writeWorkflowUnlocked(
 	root: string,
 	options: WriteWorkflowOptions,
@@ -510,35 +551,7 @@ async function writeWorkflowUnlocked(
 	filesUpdated.push(".letra/workflow.json");
 
 	// 2. Run engine diagnostics (AC9)
-	if (!skipEngine) {
-		try {
-			const engine = new DiagnosticEngine(resolution?.workspaceDir ?? root);
-			const diagOutput = await engine.runAll();
-			const rawResults = engine.getLastResults();
-			const hrRoot = resolution?.workspaceDir ?? root;
-			const healthRecord = loadHealthRecord(hrRoot);
-			mergeScanResults(healthRecord, rawResults);
-			saveHealthRecord(hrRoot, healthRecord);
-			graveIssueCount = diagOutput.suggestions.filter((s) => s.type === "error").length;
-			if (diagOutput.errors.length > 0) {
-				graveIssueCount += diagOutput.errors.length;
-			}
-			if (!quiet) {
-				const totalIssues = diagOutput.fixes.length + diagOutput.suggestions.length;
-				if (totalIssues > 0) {
-					console.log(
-						chalk.gray(
-							`  Diagnóstico: ${totalIssues} issue(s), ${diagOutput.fixes.length} auto-corrigido(s)`,
-						),
-					);
-				}
-			}
-		} catch (e) {
-			if (!quiet) {
-				console.log(chalk.yellow(`  Diagnóstico ignorado: ${e}`));
-			}
-		}
-	}
+	if (!skipEngine) graveIssueCount = await runWorkflowDiagnostics(root, resolution, quiet);
 
 	// 3. Regenerate adapters (AC9.5: pass grave issue count for top warning)
 	if (!skipAdapters && workflow.tools && workflow.tools.length > 0) {

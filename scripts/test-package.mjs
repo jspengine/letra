@@ -86,11 +86,17 @@ try {
 	const workspaceDir = join(homeDir, ".letra", "workspaces", "package-smoke");
 	const relativeWorkspace = relative(homeDir, workspaceDir);
 	assert(!isAbsolute(relativeWorkspace) && !relativeWorkspace.startsWith(".."), "Workspace escaped the isolated home");
-	assert(existsSync(join(workspaceDir, "workflow.json")), "Workspace initialization failed");
+	assert(existsSync(join(workspaceDir, "letra.db")), "Workspace initialization failed");
+	// ITEM-141 AC6: the state is in the database; the old state files are not created.
+	for (const gone of ["workflow.json", "runs.json", "session-log.json", "backups"]) assert(!existsSync(join(workspaceDir, gone)), `Initialization created ${gone}`);
 	assert(!existsSync(join(projectDir, ".letra")), "Initialization created a project-local harness");
 	assert(!existsSync(join(projectDir, ".letra-link")), "Initialization wrote a link into the registered folder");
 	const pulse = JSON.parse(run([cli, "pulse", "--json"], projectDir));
 	assert.equal(pulse.workspace, "package-smoke");
+	// ITEM-141 AC5: with Node 22.13+ nothing the CLI prints mentions the SQLite experimental warning.
+	const quiet = spawnSync(process.execPath, [cli, "pulse", "--json"], { cwd: projectDir, env: consumerEnv, encoding: "utf8", timeout: 60_000, windowsHide: true });
+	assert.equal(quiet.status, 0, quiet.stderr);
+	assert(!/sqlite|ExperimentalWarning/i.test(quiet.stderr), `The SQLite experimental warning leaked:\n${quiet.stderr}`);
 	const port = await freePort();
 	const baseUrl = `http://127.0.0.1:${port}`;
 	server = spawn(process.execPath, [cli, "flow", "serve", "--port", String(port)], {

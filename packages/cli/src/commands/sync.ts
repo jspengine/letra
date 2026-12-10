@@ -19,8 +19,8 @@ export function regenerateWorkspaceAdapters(
 ): { ok: boolean; filesUpdated: string[]; conflicts: string[]; error?: string } {
 	const workflow = loadWorkflow(rootPath);
 	if (!workflow) {
-		const workflowFile = join(getLetraDir(rootPath), "workflow.json");
-		return { ok: false, filesUpdated: [], conflicts: [], error: `No workflow found at ${workflowFile}` };
+		const stateDir = getLetraDir(rootPath);
+		return { ok: false, filesUpdated: [], conflicts: [], error: `No workflow found in the workspace at ${stateDir}` };
 	}
 	const resolution = resolveWorkspaceRoot(rootPath);
 	const locations = (workflow.locations ?? []).length
@@ -91,8 +91,8 @@ export async function syncNow(
 ): Promise<{ ok: boolean; filesUpdated: string[]; warnings: string[]; error?: string }> {
 	const workflow = loadWorkflow(rootPath);
 	if (!workflow) {
-		const workflowFile = join(getLetraDir(rootPath), "workflow.json");
-		return { ok: false, filesUpdated: [], warnings: [], error: `No workflow found at ${workflowFile}` };
+		const stateDir = getLetraDir(rootPath);
+		return { ok: false, filesUpdated: [], warnings: [], error: `No workflow found in the workspace at ${stateDir}` };
 	}
 
 	const warnings: string[] = [];

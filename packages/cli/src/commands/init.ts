@@ -21,6 +21,7 @@ import {
 	type ValidInitFlags,
 } from "./init-tools.js";
 import type { Workflow } from "./flow-init.js";
+import { operationalStore } from "../storage/index.js";
 import {
 	getWorkspacePath,
 	initWorkspace,
@@ -366,7 +367,8 @@ async function initExternal(
 		const preferredExecutor = preferredExecutorForTools(setup.tools);
 		if (preferredExecutor) workflow.preferredExecutor = preferredExecutor;
 		if (lang) workflow.language = lang;
-		writeFileSync(join(workspaceDir, "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
+		// ITEM-141: the initial workflow goes into the workspace's letra.db, not into a file.
+		operationalStore(workspaceDir).apply({ decide: () => ({ result: null, workflow }) });
 		// ITEM-19 AC3: instruction files already in the project (e.g. from a
 		// previous workspace) become the new workspace's bootstrap.
 		const { regenerateWorkspaceAdapters } = await import("./sync.js");

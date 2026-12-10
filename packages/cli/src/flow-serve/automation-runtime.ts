@@ -1,6 +1,7 @@
 import { existsSync, watch } from "node:fs";
 import { join } from "node:path";
 import type { DiagnosticEngine } from "../diagnostics/engine.js";
+import { operationalStore } from "../storage/index.js";
 import type { DiagnosticsOutput } from "./diagnostics.js";
 
 interface WatchHandle {
@@ -10,7 +11,7 @@ interface WatchHandle {
 type WatchPath = (
 	path: string,
 	options: { recursive?: boolean },
-	listener: () => void,
+	listener: (event?: string, filename?: string | Buffer | null) => void,
 ) => WatchHandle;
 
 export interface AutomationBinding {
@@ -33,6 +34,8 @@ interface AutomationRuntimeDependencies {
 	debounceMs?: number;
 	pathExists?: (path: string) => boolean;
 	watchPath?: WatchPath;
+	/** The storage revision of the workspace, for a database that is written on every read (audit). */
+	readRevision?: (root: string) => string;
 	reportError?: (message: string, error: unknown) => void;
 }
 
@@ -43,6 +46,7 @@ export class AutomationRuntime {
 	private specsDebounceTimer: ReturnType<typeof setTimeout> | undefined;
 	private diagnosticsTimer: ReturnType<typeof setInterval> | undefined;
 	private binding: AutomationBinding | undefined;
+	private lastRevision: string | undefined;
 
 	constructor(private readonly dependencies: AutomationRuntimeDependencies) {}
 
@@ -69,20 +73,33 @@ export class AutomationRuntime {
 	}
 
 	private armWatchers(binding: AutomationBinding): void {
-		const workflowPath = join(binding.workspaceDir, "workflow.json");
 		const pathExists = this.dependencies.pathExists ?? existsSync;
 		const watchPath: WatchPath =
 			this.dependencies.watchPath ??
 			((path, options, listener) => watch(path, options, listener));
+		// ITEM-141: a workspace with a letra.db has no state file to watch. SQLite writes to
+		// letra.db-wal first, so the folder is watched and only the database files count.
+		const databasePath = join(binding.workspaceDir, "letra.db");
+		const usesDatabase = pathExists(databasePath);
+		const workflowPath = usesDatabase ? databasePath : join(binding.workspaceDir, "workflow.json");
+		const watchedPath = usesDatabase ? binding.workspaceDir : workflowPath;
 		if (pathExists(workflowPath)) {
 			try {
 				this.safeLogAction(binding.workspaceRoot, "workflow-watch", "armed", {
 					details: { path: workflowPath },
 				});
-				this.workflowWatcher = watchPath(workflowPath, {}, () => {
+				this.lastRevision = usesDatabase ? this.revisionOf(binding) : undefined;
+				this.workflowWatcher = watchPath(watchedPath, {}, (_event, filename) => {
+					if (usesDatabase && !String(filename ?? "").startsWith("letra.db")) return;
 					if (this.workflowDebounceTimer) clearTimeout(this.workflowDebounceTimer);
 					this.workflowDebounceTimer = setTimeout(() => {
 						this.workflowDebounceTimer = undefined;
+						if (usesDatabase) {
+							// Reading the direction appends audit rows: only a change of state is a change of workflow.
+							const revision = this.revisionOf(binding);
+							if (revision === this.lastRevision) return;
+							this.lastRevision = revision;
+						}
 						this.publishWorkflowChange(binding, "workflow-watch", workflowPath);
 					}, this.dependencies.debounceMs ?? 100);
 				});
@@ -102,6 +119,17 @@ export class AutomationRuntime {
 					}, this.dependencies.debounceMs ?? 100);
 				});
 			} catch {}
+		}
+	}
+
+	private revisionOf(binding: AutomationBinding): string | undefined {
+		try {
+			return (
+				this.dependencies.readRevision ??
+				((root: string) => operationalStore(root).read().revision)
+			)(binding.workspaceRoot);
+		} catch {
+			return undefined;
 		}
 	}
 

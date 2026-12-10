@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { storedWorkflow } from "../test/stored-workflow.js";
 
 const LINK_FILE = ".letra-link";
 const LETRA_FOLDER = ".letra";
@@ -16,7 +17,7 @@ const CANONICAL_WORKSPACE_DIRS = [
 	"cache",
 ] as const;
 const CANONICAL_WORKSPACE_FILES = [
-	"workflow.json",
+	"letra.db",
 	"workspace.json",
 	"context.md",
 	"constitution.md",
@@ -65,7 +66,7 @@ describe("init --workspace", () => {
 			expect(existsSync(join(dataDir, file))).toBe(true);
 		}
 
-		const workflow = JSON.parse(readFileSync(join(dataDir, "workflow.json"), "utf-8"));
+		const workflow = storedWorkflow(dataDir);
 		expect(workflow.locations).toEqual([
 			{
 				id: expect.stringMatching(/^loc-/),
