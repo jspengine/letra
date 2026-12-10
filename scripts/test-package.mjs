@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const repoDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -69,6 +69,16 @@ try {
 	assert.match(run([cli, "--help"]), /Usage: letra/);
 	assert.match(run([cli, "flow", "--help"]), /serve/);
 	assert.match(run([cli, "mcp", "--help"]), /mcp/);
+
+	// ITEM-141 AC5: on Node 22.12 the installed CLI stops at startup, before node:sqlite is touched.
+	const oldNode = join(scratchDir, "old-node.mjs");
+	writeFileSync(oldNode, "Object.defineProperty(process.versions, 'node', { value: '22.12.0' });\n");
+	const old = spawnSync(process.execPath, ["--import", pathToFileURL(oldNode).href, cli, "--version"], {
+		cwd: installDir, env: consumerEnv, encoding: "utf8", timeout: 60_000, windowsHide: true,
+	});
+	assert.equal(old.status, 1, `Node 22.12 must stop the CLI with code 1:\n${old.stdout}${old.stderr}`);
+	assert.match(old.stderr, /atualize o Node para 22\.13 ou superior/);
+	assert(!`${old.stdout}${old.stderr}`.includes("ERR_UNKNOWN_BUILTIN_MODULE"), "Node 22.12 leaked ERR_UNKNOWN_BUILTIN_MODULE");
 
 	console.log("[package] Initializing an isolated workspace with the shipped harness...");
 	run([cli, "init", "--workspace", "package-smoke", "--yes"], projectDir);

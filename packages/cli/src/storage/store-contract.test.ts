@@ -18,6 +18,7 @@ import { createFileStore } from "./files/file-store.js";
 import { setWorkspaceTransactionFailureInjectorForTests } from "./files/workspace-transaction.js";
 import { createMemoryStore } from "./memory-store.js";
 import { StorageError } from "./operational-store.js";
+import { createSqliteStore } from "./sqlite/sqlite-store.js";
 
 function workspaceRoot(): string {
 	const root = mkdtempSync(join(tmpdir(), "letra-store-contract-"));
@@ -35,6 +36,16 @@ describeOperationalStoreContract("files", () => {
 	return {
 		store: createFileStore(root),
 		reopen: () => createFileStore(root),
+		cleanup: () => rmSync(root, { recursive: true, force: true }),
+	};
+});
+
+describeOperationalStoreContract("sqlite", () => {
+	const root = mkdtempSync(join(tmpdir(), "letra-sqlite-contract-"));
+	const path = join(root, "letra.db");
+	return {
+		store: createSqliteStore(path),
+		reopen: () => createSqliteStore(path),
 		cleanup: () => rmSync(root, { recursive: true, force: true }),
 	};
 });
