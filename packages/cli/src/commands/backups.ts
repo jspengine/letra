@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import chalk from "chalk";
 import { Command } from "commander";
-import { DEFAULT_BACKUP_RETENTION, pruneWorkflowBackups } from "../workflow-backups.js";
+import { DEFAULT_BACKUP_RETENTION, pruneWorkflowBackups } from "../storage/files/workflow-backups.js";
 
 export default function backupsCommand(): Command {
 	const cmd = new Command("backups").description("Workflow backups kept in the workspace");

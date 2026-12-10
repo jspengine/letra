@@ -1,6 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import chalk from "chalk";
 import { ADAPTER_REGISTRY } from "../adapters/registry.js";
@@ -18,23 +17,16 @@ import {
 	type WorkspaceResolution,
 } from "../workspace/resolver.js";
 import { getLetraDir } from "./../workspace/resolver.js";
-import {
-	commitWorkspaceTransaction,
-	recoverWorkspaceTransaction,
-	withWorkspaceTransactionLock,
-	withWorkspaceTransactionLockSync,
-	workspaceTransactionLockOwnerPid,
-} from "../domain-operations/workspace-transaction.js";
-import { normalizeStageZone, type LegacyStageZone, type StageZone, type ValidationEvidence } from "@letra/types";
-import { externalizeSnapshots, hasEmbeddedSnapshots } from "../security/snapshot-migration.js";
+import { operationalStore, StorageError } from "../storage/index.js";
+import { type LegacyStageZone, type StageZone, type ValidationEvidence } from "@letra/types";
 import {
 	clearStagedSnapshotWrites,
-	stagedSnapshotTransactionWrites,
 	stagedSnapshotWrites,
 	type SecurityBaselineRef,
 	type SecurityReviewRef,
 } from "../security/snapshot-store.js";
-import { writePreMigrationBackup, writeRotatingBackup } from "../workflow-backups.js";
+export { migrateTargetsToLocations } from "../storage/files/workflow-file.js";
+import { locationLabel, normalizedPath } from "../storage/files/workflow-file.js";
 
 export interface Stage {
 	id: string;
@@ -281,139 +273,12 @@ export function stageFromTemplateStage(stage: StageDef): Stage {
 	};
 }
 
-function workflowFilePath(root: string): string {
-	return join(getLetraDir(root), "workflow.json");
-}
-
-function normalizedPath(path: string): string {
-	return path.replace(/\\/g, "/");
-}
-
-function locationLabel(path: string, fallback: string): string {
-	const name = basename(normalizedPath(path));
-	return name || fallback;
-}
-
-export function migrateTargetsToLocations(workflow: Workflow): {
-	workflow: Workflow;
-	migrated: boolean;
-} {
-	let migrated = false;
-	const locations: WorkflowLocation[] = Array.isArray(workflow.locations)
-		? workflow.locations.map((location, index) => ({
-				id: location.id || `loc-${index + 1}`,
-				path: normalizedPath(location.path),
-				label: location.label || locationLabel(location.path, `Projeto ${index + 1}`),
-				adapters: Array.isArray(location.adapters) ? [...new Set(location.adapters)] : [],
-			}))
-		: [];
-
-	if (Array.isArray(workflow.locations)) {
-		migrated = workflow.locations.some(
-			(location, index) =>
-				location.path !== locations[index]?.path ||
-				location.label !== locations[index]?.label ||
-				!Array.isArray(location.adapters),
-		);
-	}
-
-	const byPath = new Map(locations.map((location) => [normalizedPath(location.path), location]));
-	if (Array.isArray(workflow.targets) && workflow.targets.length > 0) {
-		for (const target of workflow.targets) {
-			const targetPath = normalizedPath(target.path);
-			const targetAdapters = Array.isArray(target.adapters) ? target.adapters : [];
-			const existing = byPath.get(targetPath);
-			if (existing) {
-				existing.adapters = [...new Set([...existing.adapters, ...targetAdapters])];
-			} else {
-				const location: WorkflowLocation = {
-					id: target.id?.replace(/^target-/, "loc-") || `loc-${locations.length + 1}`,
-					path: targetPath,
-					label: locationLabel(targetPath, `Projeto ${locations.length + 1}`),
-					adapters: [...new Set(targetAdapters)],
-				};
-				locations.push(location);
-				byPath.set(targetPath, location);
-			}
-		}
-		workflow.targets = undefined;
-		migrated = true;
-	}
-
-	if (Array.isArray(workflow.locations) || migrated) {
-		workflow.locations = locations;
-	}
-
-	return { workflow, migrated };
-}
-
-function sha256Text(value: string): string {
-	return createHash("sha256").update(value).digest("hex");
-}
-
-/** Parses workflow.json and applies the read-time normalisations (no file is written). */
-function parseWorkflow(text: string): Workflow {
-	const workflow = JSON.parse(text) as Workflow;
-	// ITEM-69: readers compare only the four zones; old values are read as
-	// new ones here, without a migration of the file.
-	if (Array.isArray(workflow.stages))
-		for (const stage of workflow.stages) {
-			const zone = normalizeStageZone(stage.zone);
-			if (zone) stage.zone = zone;
-		}
-	return workflow;
-}
-
 /**
- * Rewrites workflow.json after a migration: under the workspace lock, with a
- * backup first, the snapshot files written and verified before the item
- * references replace them (ITEM-88), and the workflow replaced atomically with a
- * hash check against the contents the migration started from.
+ * The workflow of the workspace, read through the operational store (ITEM-140).
+ * Null when there is none. The object is the caller's own copy.
  */
-function migrateWorkflowFile(root: string, filePath: string): Workflow {
-	return withWorkspaceTransactionLockSync(root, () => {
-		// Read again under the lock: another process may have migrated meanwhile.
-		const raw = readFileSync(filePath, "utf-8");
-		const workflow = parseWorkflow(raw);
-		const targets = migrateTargetsToLocations(workflow);
-		const embedded = hasEmbeddedSnapshots(workflow);
-		if (!targets.migrated && !embedded) return workflow;
-		if (embedded) writePreMigrationBackup(root, raw);
-		else writeRotatingBackup(root, raw);
-		if (embedded) externalizeSnapshots(root, workflow);
-		if (targets.migrated) workflow.updatedAt = now();
-		commitWorkspaceTransaction(root, {
-			transactionId: randomUUID(),
-			writes: [{ path: filePath, expectedHash: sha256Text(raw), contents: JSON.stringify(workflow, null, 2) }],
-			validate: () => {},
-		});
-		return workflow;
-	});
-}
-
 export function loadWorkflow(root: string): Workflow | null {
-	recoverWorkspaceTransaction(root);
-	const filePath = workflowFilePath(root);
-	if (!existsSync(filePath)) return null;
-	let workflow: Workflow;
-	try {
-		workflow = parseWorkflow(readFileSync(filePath, "utf-8"));
-	} catch {
-		return null;
-	}
-	try {
-		const needsTargets = Array.isArray(workflow.targets) && workflow.targets.length > 0;
-		const needsLocations =
-			Array.isArray(workflow.locations) &&
-			workflow.locations.some((location) => !Array.isArray(location.adapters) || location.path !== normalizedPath(location.path));
-		if (!needsTargets && !needsLocations && !hasEmbeddedSnapshots(workflow)) return workflow;
-		return migrateWorkflowFile(root, filePath);
-	} catch {
-		// The migration could not run now (a busy lock, a read-only disk): the
-		// file is untouched and the next load tries again. Readers get the
-		// workflow as parsed, with the location migration applied in memory.
-		return migrateTargetsToLocations(workflow).workflow;
-	}
+	return operationalStore(root).read().workflow;
 }
 
 /**
@@ -425,37 +290,21 @@ function withoutLegacyFields(workflow: Workflow): Workflow {
 	return rest;
 }
 
+/**
+ * Replaces the stored workflow. The snapshot files an operation staged on
+ * `workflow` (ITEM-88) are written in the same change, so a reference never
+ * lands without its file.
+ */
 export function saveWorkflow(root: string, workflow: Workflow): void {
-	withWorkspaceTransactionLockSync(root, () => saveWorkflowUnlocked(root, workflow));
-}
-function saveWorkflowUnlocked(root: string, workflow: Workflow): void {
-	const dir = getLetraDir(root);
-	if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-	const filePath = workflowFilePath(root);
-	let existing: string | null = null;
-	if (existsSync(filePath)) {
-		try {
-			existing = readFileSync(filePath, "utf-8");
-			// ITEM-88: the copies rotate, keeping the newest 20.
-			writeRotatingBackup(root, existing);
-		} catch {
-			// best-effort backup
-		}
-	}
-	const body = JSON.stringify(withoutLegacyFields(workflow), null, 2);
 	const staged = stagedSnapshotWrites(workflow);
-	if (staged && staged.size > 0) {
-		// ITEM-88: the snapshot files staged by the operation and workflow.json
-		// commit together, so a reference never lands without its file.
-		const writes = stagedSnapshotTransactionWrites(root, workflow);
-		writes.push({ path: filePath, expectedHash: existing === null ? null : sha256Text(existing), contents: body });
-		commitWorkspaceTransaction(root, { transactionId: randomUUID(), writes, validate: () => {} });
-		clearStagedSnapshotWrites(workflow);
-		return;
-	}
-	const temporaryPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
-	writeFileSync(temporaryPath, body, "utf-8");
-	renameSync(temporaryPath, filePath);
+	operationalStore(root).apply({
+		decide: () => ({
+			result: undefined,
+			workflow: withoutLegacyFields(workflow),
+			...(staged && staged.size > 0 ? { documents: Object.fromEntries(staged) } : {}),
+		}),
+	});
+	clearStagedSnapshotWrites(workflow);
 }
 
 export function loadWorkspaceWorkflow(cwd?: string): {
@@ -536,7 +385,7 @@ async function queuedWorkflowWrite<T>(root: string, write: () => Promise<T>): Pr
 	workflowWriteQueue = new Promise<void>((resolve) => { release = resolve; });
 	await previous;
 	try {
-		return await withWorkspaceTransactionLock(root, write);
+		return await operationalStore(root).exclusive(write);
 	} finally {
 		release();
 	}
@@ -609,8 +458,8 @@ export async function updateWorkflowConfig(
 			// Another process kept the lock through every retry of acquire():
 			// refuse. A hold by this process (a domain operation awaiting
 			// inside the lock) is not retried by acquire(), so wait for it here.
-			const holder = workspaceTransactionLockOwnerPid(root);
-			if ((holder !== null && holder !== process.pid) || attempt >= CONFIG_IN_PROCESS_RETRIES)
+			const otherProcess = error instanceof StorageError && error.holder === "other-process";
+			if (otherProcess || attempt >= CONFIG_IN_PROCESS_RETRIES)
 				return { ok: false, status: 409, error: "WORKSPACE_TRANSACTION_BUSY" };
 			await new Promise((resolveDelay) => setTimeout(resolveDelay, CONFIG_IN_PROCESS_RETRY_MS));
 		}
@@ -862,9 +711,7 @@ export async function flowInitAction(
 	options?: { quick?: boolean; template?: string },
 ): Promise<void> {
 	const root = resolve(process.cwd(), targetPath || ".");
-	const filePath = workflowFilePath(root);
-
-	if (existsSync(filePath)) {
+	if (loadWorkflow(root)) {
 		console.log(chalk.yellow("Workflow already exists at .letra/workflow.json"));
 		return;
 	}

@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ADAPTER_REGISTRY } from "../../adapters/registry.js";
+import { loadWorkflow } from "../../commands/flow-init.js";
 import { syncNow } from "../../commands/sync.js";
 import { sendJson, sendError } from "../http.js";
 import type { RouteHandler } from "../router.js";
@@ -47,8 +48,9 @@ function getAdapterStatus(workspaceRoot: string): AdapterStatus[] {
 		});
 
 		const detected = artifacts.some((a) => a.exists);
-		const wf = join(getLetraDir(workspaceRoot), "workflow.json");
-		const wfMtime = existsSync(wf) ? statSync(wf).mtime.getTime() : 0;
+		// ITEM-140: the workflow's own updatedAt, read through the operational store.
+		const updatedAt = Date.parse(loadWorkflow(workspaceRoot)?.updatedAt ?? "");
+		const wfMtime = Number.isFinite(updatedAt) ? updatedAt : 0;
 		const newestArtifact = artifacts
 			.filter((a) => a.exists && a.modifiedAt)
 			.sort(

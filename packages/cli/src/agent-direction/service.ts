@@ -18,7 +18,12 @@ import { getLetraDir, resolveDataDir, resolveWorkspaceRoot } from "./../workspac
 import { isRunActiveForDirection, readExecutionRuns } from "../execution-runs/store.js";
 import { itemsInFinalStage } from "../execution-runs/final-stage.js";
 import { createWorkspaceBoundary } from "../security/workspace-boundary.js";
-import { withWorkspaceTransactionLockSync } from "../domain-operations/workspace-transaction.js";
+import { operationalStore } from "../storage/index.js";
+
+/** One consistent read of the operational state: the store's writer lock, nothing written. */
+function readConsistently<T>(root: string, read: () => T): T {
+	return operationalStore(root).apply({ decide: () => ({ result: read() }) });
+}
 import { principalNextCommand, securityReviewCommand } from "./next-command.js";
 
 /** The `nextCommand` field, present only when there is a command. */
@@ -542,7 +547,7 @@ export function resolveAgentDirection(
 	currentItemId?: string | null,
 	options: { runId?: string | null; workflowVersionId?: string | null } = {},
 ): AgentDirectionSnapshot {
-	return withWorkspaceTransactionLockSync(root, () => resolveAgentDirectionUnderLock(root, currentItemId, options));
+	return readConsistently(root, () => resolveAgentDirectionUnderLock(root, currentItemId, options));
 }
 
 /** Resolve a read direction from durable Runs without selecting an arbitrary item. */
@@ -596,7 +601,7 @@ function resolveDirectionUnderLock(root: string, options: ResolveDirectionOption
 
 /** Select and resolve a Run from the same locked snapshot. */
 export function resolveDirection(root: string, options: ResolveDirectionOptions = {}): AgentDirectionSnapshot {
-	return withWorkspaceTransactionLockSync(root, () => resolveDirectionUnderLock(root, options));
+	return readConsistently(root, () => resolveDirectionUnderLock(root, options));
 }
 
 /**
@@ -627,7 +632,7 @@ export interface OperationDirectionTarget {
  * may act is an authorization check, not a different view of the state.
  */
 export function resolveOperationDirection(root: string, target: OperationDirectionTarget = {}): AgentDirectionSnapshot {
-	return withWorkspaceTransactionLockSync(root, () => {
+	return readConsistently(root, () => {
 		const runs = readExecutionRuns(root).runs;
 		const finishedItemIds = finishedItemsWithQueuedRuns(root, runs);
 		if (target.runId) {

@@ -30,7 +30,7 @@ import { signLocalOperation } from "../identity/signing.js";
 import { setHumanPresenceConfirmerForTests } from "../identity/presence.js";
 import { createExecutionRun, readExecutionRuns, updateExecutionRun } from "../execution-runs/store.js";
 import { createWorkflowDefinition, createWorkflowDraft, updateWorkflowDraft } from "../workflow-versions/service.js";
-import { commitWorkspaceTransaction, setWorkspaceTransactionFailureInjectorForTests } from "./workspace-transaction.js";
+import { commitWorkspaceTransaction, setWorkspaceTransactionFailureInjectorForTests } from "../storage/files/workspace-transaction.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { RepetitionPolicy } from "../workflow-versions/repetition-policy.js";
 import { captureSecurityBaseline } from "../security/scoped-review.js";

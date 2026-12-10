@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getLetraDir } from "./workspace/resolver.js";
+import { getLetraDir } from "../../workspace/resolver.js";
 
 /**
  * ITEM-88: every `saveWorkflow` copies the whole workflow.json to `backups/`.

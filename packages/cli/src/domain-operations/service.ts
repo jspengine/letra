@@ -66,17 +66,10 @@ import { createWorkspaceBoundary } from "../security/workspace-boundary.js";
 import { resolveExecutionWorkspace } from "../orchestrator/execution-workspace.js";
 import {
   createLogEntry,
-  jsonlPathForDate,
   logEntry,
   type LogAction,
 } from "../session-log.js";
-import {
-  commitWorkspaceTransaction,
-  isWorkspaceTransactionCommitted,
-  recoverWorkspaceTransaction,
-  withWorkspaceTransactionLock,
-  withWorkspaceTransactionLockSync,
-} from "./workspace-transaction.js";
+import { operationalStore, StorageError } from "../storage/index.js";
 import { GateChecker } from "../harness/gate-checker.js";
 import {
   getLetraDir,
@@ -111,7 +104,8 @@ import {
   isUsableBaselineRef,
   stageItemBaseline,
   stageItemReview,
-  stagedSnapshotTransactionWrites,
+  stagedSnapshotWrites,
+  clearStagedSnapshotWrites,
   summarizeSecurityReview,
   type SecurityReviewSummary,
 } from "../security/snapshot-store.js";
@@ -242,7 +236,8 @@ ext_work handed out. */
   work?: {
     itemId: string;
     stage: string;
-    /** The eady stage the item was pulled from, when it was. */
+    /** The 
+eady stage the item was pulled from, when it was. */
     pulledFrom?: string;
     order: PullOrder;
   };
@@ -478,9 +473,6 @@ function idempotencyRecordFor(
     result: compact,
   };
 }
-function idempotencyPath(root: string): string {
-  return join(getLetraDir(root), "operations", "idempotency.json");
-}
 function inputFingerprint(input: OperationContext): string {
   return createHash("sha256")
     .update(JSON.stringify(input, Object.keys(input).sort()))
@@ -561,7 +553,7 @@ async function withWorkspaceWriteLock<T>(
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await withWorkspaceTransactionLock(root, action);
+      return await operationalStore(root).exclusive(action);
     } catch (error) {
       if (
         !(error instanceof Error) ||
@@ -579,16 +571,10 @@ function replayIdempotent(
 ): OperationResult | null {
   if (!input.idempotencyKey?.trim()) return null;
   try {
-    recoverWorkspaceTransaction(root);
-    const records = withWorkspaceTransactionLockSync(
-      root,
-      () =>
-        JSON.parse(readFileSync(idempotencyPath(root), "utf8")) as Record<
-          string,
-          IdempotencyRecord
-        >,
-    );
-    const record = records[input.idempotencyKey];
+    const store = operationalStore(root);
+    const record = store.apply({
+      decide: () => ({ result: store.recall(input.idempotencyKey!) as IdempotencyRecord | null }),
+    });
     if (!record) return null;
     if (record.fingerprint !== inputFingerprint(input))
       return rejected(
@@ -631,23 +617,11 @@ function rememberIdempotent(
   value: OperationResult,
 ): OperationResult {
   if (!input.idempotencyKey?.trim()) return value;
-  recoverWorkspaceTransaction(root);
-  withWorkspaceTransactionLockSync(root, () => {
-    const file = idempotencyPath(root);
-    let records: Record<string, IdempotencyRecord> = {};
-    try {
-      records = JSON.parse(readFileSync(file, "utf8")) as Record<
-        string,
-        IdempotencyRecord
-      >;
-    } catch {
-      /* first operation */
-    }
-    records[input.idempotencyKey!] = idempotencyRecordFor(input, value);
-    const temp = `${file}.tmp-${process.pid}-${Date.now()}`;
-    mkdirSync(join(getLetraDir(root), "operations"), { recursive: true });
-    writeFileSync(temp, JSON.stringify(records, null, 2), "utf8");
-    renameSync(temp, file);
+  operationalStore(root).apply({
+    decide: () => ({
+      result: undefined,
+      remember: { key: input.idempotencyKey!, record: idempotencyRecordFor(input, value) },
+    }),
   });
   return value;
 }
@@ -2386,7 +2360,7 @@ async function claimOperationLocked(
   let claimedRun: RunEntity | undefined;
   let lockedOutcome: OperationResult | null;
   try {
-    lockedOutcome = await withWorkspaceTransactionLock(workspaceRoot, async (): Promise<OperationResult | null> => {
+    lockedOutcome = await operationalStore(workspaceRoot).exclusive(async (): Promise<OperationResult | null> => {
     workflow.updatedAt = now.toISOString();
     const writeResult = await writeWorkflow(workspaceRoot, {
       workflow,
@@ -4699,25 +4673,48 @@ export function requestPassageOperation(
     input.reason,
     after,
   );
-  const dataRoot = getLetraDir(workspaceRoot);
-  const workflowPath = join(dataRoot, "workflow.json");
-  const runsPath = join(dataRoot, "runtime", "runs.json");
-  const idempotencyFile = idempotencyPath(workspaceRoot);
-  const workflowRaw = readFileSync(workflowPath, "utf8");
-  const runsRaw = existsSync(runsPath) ? readFileSync(runsPath, "utf8") : null;
-  const idempotencyRaw = existsSync(idempotencyFile)
-    ? readFileSync(idempotencyFile, "utf8")
-    : null;
-  let idempotencyWrites: {
-    path: string;
-    expectedHash: string | null;
-    contents: string;
-  }[] = [];
-  if (input.idempotencyKey?.trim()) {
-    let records: Record<string, unknown> = {};
-    try {
-      records = JSON.parse(idempotencyRaw ?? "{}") as Record<string, unknown>;
-    } catch {
+  try {
+    // ITEM-140: workflow, Runs, idempotency record and audit are one change of
+    // the operational store, decided under its lock against the committed state.
+    operationalStore(workspaceRoot).apply({
+      transactionId,
+      decide: (current) => {
+        const directionNow = directionForRunAwareOperation(workspaceRoot, input);
+        if (directionNow.revision !== before.revision)
+          throw new Error("DIRECTION_STALE");
+        if (activeRun) {
+          const currentRun = current.runs.find((run) => run.id === activeRun.id);
+          if (!currentRun || currentRun.revision !== activeRun.revision)
+            throw new Error("RUN_REVISION_CONFLICT");
+        }
+        const runsChanged = Boolean(nextRun) || closedByPassage.length > 0;
+        return {
+          result: undefined,
+          workflow: nextWorkflow,
+          ...(runsChanged
+            ? {
+                runs: current.runs.map(
+                  (run) =>
+                    closedByPassage.find((closed) => closed.id === run.id) ??
+                    (run.id === nextRun?.id ? nextRun : run),
+                ),
+              }
+            : {}),
+          audit: [entry],
+          ...(input.idempotencyKey?.trim()
+            ? {
+                remember: {
+                  key: input.idempotencyKey,
+                  record: idempotencyRecordFor(input, output),
+                },
+              }
+            : {}),
+        };
+      },
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof StorageError && error.message === "IDEMPOTENCY_STORE_INVALID")
       return rejected(
         workspaceRoot,
         before,
@@ -4726,84 +4723,11 @@ export function requestPassageOperation(
         input,
         subject,
       );
-    }
-    records[input.idempotencyKey] = idempotencyRecordFor(input, output);
-    idempotencyWrites = [
-      {
-        path: idempotencyFile,
-        expectedHash:
-          idempotencyRaw === null
-            ? null
-            : createHash("sha256").update(idempotencyRaw).digest("hex"),
-        contents: JSON.stringify(records, null, 2) + "\n",
-      },
-    ];
-  }
-  const runsStore =
-    runsRaw === null
-      ? { schemaVersion: 1, runs: [] as RunEntity[] }
-      : (JSON.parse(runsRaw) as { schemaVersion: number; runs: RunEntity[] });
-  if (nextRun || closedByPassage.length > 0)
-    runsStore.runs = runsStore.runs.map(
-      (run) =>
-        closedByPassage.find((closed) => closed.id === run.id) ??
-        (run.id === nextRun?.id ? nextRun : run),
-    );
-  const sha = (value: string) =>
-    createHash("sha256").update(value).digest("hex");
-  try {
-    commitWorkspaceTransaction(workspaceRoot, {
-      transactionId,
-      writes: [
-        {
-          path: workflowPath,
-          expectedHash: sha(workflowRaw),
-          contents: JSON.stringify(nextWorkflow, null, 2),
-        },
-        ...(nextRun || closedByPassage.length > 0
-          ? [
-              {
-                path: runsPath,
-                expectedHash: runsRaw === null ? null : sha(runsRaw),
-                contents: JSON.stringify(runsStore, null, 2) + "\n",
-              },
-            ]
-          : []),
-        ...idempotencyWrites,
-      ],
-      appends: [
-        {
-          path: jsonlPathForDate(workspaceRoot, new Date(entry.timestamp)),
-          dedupeToken: transactionId,
-          line: JSON.stringify(entry),
-        },
-      ],
-      validate: () => {
-        const current = directionForRunAwareOperation(workspaceRoot, input);
-        if (current.revision !== before.revision)
-          throw new Error("DIRECTION_STALE");
-        if (activeRun) {
-          const currentRun = readExecutionRuns(workspaceRoot).runs.find(
-            (run) => run.id === activeRun.id,
-          );
-          if (!currentRun || currentRun.revision !== activeRun.revision)
-            throw new Error("RUN_REVISION_CONFLICT");
-        }
-      },
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    // The commit marker is the linearization point. If projection failed after it,
-    // recover and replay the durable result; never report a committed passage as rejected.
-    try {
-      recoverWorkspaceTransaction(workspaceRoot);
-    } catch {
-      /* retain the durable outcome below */
-    }
-    if (isWorkspaceTransactionCommitted(workspaceRoot, transactionId))
-      return output;
+    // The commit point is the linearization point: a change the store reports
+    // as committed is durable even though the store failed after it.
     const replayAfterRecovery = replayIdempotent(workspaceRoot, input);
     if (replayAfterRecovery) return replayAfterRecovery;
+    if (error instanceof StorageError && error.code === "COMMITTED") return output;
     const code = message.startsWith("DIRECTION_STALE")
       ? "DIRECTION_STALE"
       : message.startsWith("RUN_REVISION_CONFLICT") ||
@@ -5757,39 +5681,26 @@ function closeOpenRunsOfItem(
   stageId: string,
   summary: string,
 ): string[] {
-  const runsPath = join(getLetraDir(root), "runtime", "runs.json");
-  if (!existsSync(runsPath)) return [];
-  const raw = readFileSync(runsPath, "utf8");
-  const store = JSON.parse(raw) as { schemaVersion: number; runs: RunEntity[] };
-  const open = store.runs.filter(
-    (run) => run.itemId === itemId && isOpenRun(run),
-  );
-  if (open.length === 0) return [];
-  const ids = new Set(open.map((run) => run.id));
   const nowIso = new Date().toISOString();
-  commitWorkspaceTransaction(root, {
+  return operationalStore(root).apply({
     transactionId: `close-runs-${randomUUID()}`,
-    writes: [
-      {
-        path: runsPath,
-        expectedHash: createHash("sha256").update(raw).digest("hex"),
-        contents: `${JSON.stringify(
-          {
-            ...store,
-            runs: store.runs.map((run) =>
-              ids.has(run.id)
-                ? closeRunForFinalStage(run, nowIso, summary, { stageId })
-                : run,
-            ),
-          },
-          null,
-          2,
-        )}\n`,
-      },
-    ],
-    validate: () => undefined,
+    decide: (current) => {
+      const ids = new Set(
+        current.runs
+          .filter((run) => run.itemId === itemId && isOpenRun(run))
+          .map((run) => run.id),
+      );
+      if (ids.size === 0) return { result: [] as string[] };
+      return {
+        result: [...ids],
+        runs: current.runs.map((run) =>
+          ids.has(run.id)
+            ? closeRunForFinalStage(run, nowIso, summary, { stageId })
+            : run,
+        ),
+      };
+    },
   });
-  return [...ids];
 }
 
 export interface CloseOrphanRunsInput {
@@ -5859,7 +5770,6 @@ export function closeOrphanRunsOperation(
     return refuse("ACTOR_REQUIRED", "A limpeza de Runs exige identidade do actor.");
   if (!input.reason?.trim())
     return refuse("REASON_REQUIRED", "A limpeza de Runs exige um motivo.");
-  recoverWorkspaceTransaction(workspaceRoot);
   const workflow = loadWorkflow(workspaceRoot);
   const describe = (runs: RunEntity[]) =>
     runs.map((run) => ({
@@ -5891,21 +5801,6 @@ export function closeOrphanRunsOperation(
     };
   const nowIso = new Date().toISOString();
   const orphanIds = new Set(orphans.map((run) => run.id));
-  const runsPath = join(getLetraDir(workspaceRoot), "runtime", "runs.json");
-  const runsRaw = readFileSync(runsPath, "utf8");
-  const runsStore = JSON.parse(runsRaw) as {
-    schemaVersion: number;
-    runs: RunEntity[];
-  };
-  const closedRuns = runsStore.runs.map((run) =>
-    orphanIds.has(run.id)
-      ? closeRunForFinalStage(
-          run,
-          nowIso,
-          `Run closed: item ${run.itemId} is already in a final stage. ${input.reason.trim()}`,
-        )
-      : run,
-  );
   const entry = createLogEntry("decision", input.reason, {
     by: input.actor,
     details: {
@@ -5916,30 +5811,29 @@ export function closeOrphanRunsOperation(
     },
   });
   try {
-    commitWorkspaceTransaction(workspaceRoot, {
+    operationalStore(workspaceRoot).apply({
       transactionId: `close-orphan-runs-${randomUUID()}`,
-      writes: [
-        {
-          path: runsPath,
-          expectedHash: createHash("sha256").update(runsRaw).digest("hex"),
-          contents: `${JSON.stringify({ ...runsStore, runs: closedRuns }, null, 2)}\n`,
-        },
-      ],
-      appends: [
-        {
-          path: jsonlPathForDate(workspaceRoot, new Date(entry.timestamp)),
-          dedupeToken: entry.id,
-          line: JSON.stringify(entry),
-        },
-      ],
-      validate: () => {
+      decide: (current) => {
         // The item may have been moved out of its final stage since the read.
-        const current = findOrphanRuns(workspaceRoot)
+        const now = findOrphanRuns(workspaceRoot)
           .map((run) => run.id)
           .sort()
           .join(",");
-        if (current !== [...orphanIds].sort().join(","))
+        if (now !== [...orphanIds].sort().join(","))
           throw new Error("ORPHAN_RUNS_CHANGED");
+        return {
+          result: undefined,
+          runs: current.runs.map((run) =>
+            orphanIds.has(run.id)
+              ? closeRunForFinalStage(
+                  run,
+                  nowIso,
+                  `Run closed: item ${run.itemId} is already in a final stage. ${input.reason.trim()}`,
+                )
+              : run,
+          ),
+          audit: [entry],
+        };
       },
     });
   } catch (error) {
@@ -6076,15 +5970,7 @@ export async function decideGateOperation(
   item.claimTtlMinutes = undefined;
   workflow.updatedAt = new Date().toISOString();
   const nowIso = new Date().toISOString();
-  const dataRoot = getLetraDir(workspaceRoot);
-  const workflowPath = join(dataRoot, "workflow.json");
-  const workflowRaw = readFileSync(workflowPath, "utf8");
-  const runsPath = join(dataRoot, "runtime", "runs.json");
-  const runsRaw = existsSync(runsPath) ? readFileSync(runsPath, "utf8") : null;
-  const runsStore =
-    runsRaw === null
-      ? { schemaVersion: 1, runs: [] as RunEntity[] }
-      : (JSON.parse(runsRaw) as { schemaVersion: number; runs: RunEntity[] });
+  const runsStore = readExecutionRuns(workspaceRoot);
   const waitingRuns = runsStore.runs.filter(
     (run) => run.itemId === item.id && run.status === "waiting-human",
   );
@@ -6205,55 +6091,37 @@ export async function decideGateOperation(
       ...delegationDetails(workspaceRoot, input, decisionPolicy),
     },
   });
-  const sha = (value: string) =>
-    createHash("sha256").update(value).digest("hex");
+  // ITEM-88: a baseline captured by an entry hook commits with the item that references it.
+  const stagedDocuments = stagedSnapshotWrites(workflow);
   try {
-    commitWorkspaceTransaction(workspaceRoot, {
+    operationalStore(workspaceRoot).apply({
       transactionId: `gate-${randomUUID()}`,
-      writes: [
-        {
-          path: workflowPath,
-          expectedHash: sha(workflowRaw),
-          contents: JSON.stringify(workflow, null, 2),
-        },
-        // ITEM-88: a baseline captured by an entry hook commits with the item that references it.
-        ...stagedSnapshotTransactionWrites(workspaceRoot, workflow),
-        ...(nextRun || closedRuns.size > 0
-          ? [
-              {
-                path: runsPath,
-                expectedHash: runsRaw === null ? null : sha(runsRaw),
-                contents:
-                  JSON.stringify(
-                    {
-                      ...runsStore,
-                      runs: runsStore.runs.map((run) =>
-                        closedRuns.get(run.id) ??
-                        (run.id === nextRun?.id ? nextRun : run),
-                      ),
-                    },
-                    null,
-                    2,
-                  ) + "\n",
-              },
-            ]
-          : []),
-      ],
-      appends: [
-        {
-          path: jsonlPathForDate(workspaceRoot, new Date(entry.timestamp)),
-          dedupeToken: entry.id,
-          line: JSON.stringify(entry),
-        },
-      ],
-      validate: () => {
+      decide: (current) => {
         if (
           before.revision !==
           directionForOperation(workspaceRoot, input).revision
         )
           throw new Error("DIRECTION_STALE");
+        return {
+          result: undefined,
+          workflow,
+          ...(stagedDocuments && stagedDocuments.size > 0
+            ? { documents: Object.fromEntries(stagedDocuments) }
+            : {}),
+          ...(nextRun || closedRuns.size > 0
+            ? {
+                runs: current.runs.map(
+                  (run) =>
+                    closedRuns.get(run.id) ??
+                    (run.id === nextRun?.id ? nextRun : run),
+                ),
+              }
+            : {}),
+          audit: [entry],
+        };
       },
     });
+    clearStagedSnapshotWrites(workflow);
   } catch (error) {
     return rejected(
       workspaceRoot,
