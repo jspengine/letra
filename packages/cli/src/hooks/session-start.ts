@@ -45,7 +45,9 @@ export async function sessionStartContext(cwd: string, now = Date.now()): Promis
 		return `${workspaceLine(cwd)}
 ${renderResume(buildResume(resolve(cwd), now, executor))}`;
 	} catch (error) {
-		const unavailable = unavailableContext(error instanceof Error ? error.message : String(error));
+		const unavailable = unavailableContext(
+			error instanceof Error ? error.message : String(error),
+		);
 		try {
 			return `${workspaceLine(cwd)}
 ${unavailable}`;

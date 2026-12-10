@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { tmpdir } from "node:os";
@@ -195,25 +195,13 @@ describe("workspace routes", () => {
 		);
 	});
 
-	it("creates workflow setup in the external dataDir without resolving links from that new path", async () => {
-		const workspaceRoot = join(tmpdir(), `letra-active-${Date.now()}`);
-		const dataDirInput = "~/.letra/workspaces/create-demo";
-		const dataDir = join(homedir(), ".letra", "workspaces", "create-demo");
+	it("ITEM-138 AC3: refuses to create a workspace and answers with the letra init command", async () => {
 		const projectDir = join(tmpdir(), `letra-project-${Date.now()}`);
-		const workflow = {
-			version: "1.0",
-			name: "Create Demo",
-			createdAt: "2026-08-21T00:00:00.000Z",
-			updatedAt: "2026-08-21T00:00:00.000Z",
-			stages: [],
-			items: [],
-			tools: [],
-		};
 		const req = request(
 			"POST",
 			JSON.stringify({
 				proposalId: "proposal-create",
-				dataDir: dataDirInput,
+				dataDir: "~/.letra/workspaces/create-demo",
 				name: "Create Demo",
 				template: "padrao",
 				directories: [projectDir],
@@ -224,65 +212,35 @@ describe("workspace routes", () => {
 		);
 		const res = response();
 		const deps = {
-			createFromTemplate: vi.fn().mockReturnValue(workflow),
-			loadHarness: vi.fn().mockReturnValue(null),
-			planSetup: vi.fn().mockImplementation((input) => ({
-				proposalId: input.proposalId,
-				workspaceRoot: input.workspaceRoot,
-				conflictCount: 0,
-				operations: [
-					{
-						kind: "create",
-						path: join(input.workspaceRoot, "workflow.json"),
-						reason: "Harness",
-					},
-				],
-			})),
-			captureSetup: vi.fn().mockReturnValue([]),
-			registerSetup: vi.fn().mockReturnValue({
-				workspace: { id: "ws_create", name: "Create Demo", root: dataDir },
-				workspaceRoot: dataDir,
-				registryFile: join(dataDir, "workspace.json"),
-			}),
-			writeExternalSetup: vi.fn(),
-			writeTargetAdapters: vi.fn(),
-			saveSetupManifest: vi.fn().mockReturnValue("setup-abc"),
-			restoreSetup: vi.fn(),
+			createFromTemplate: vi.fn(),
+			loadHarness: vi.fn(),
+			planSetup: vi.fn(),
 		} as unknown as WorkspaceRouteDependencies;
+		const workspaceRoot = join(tmpdir(), `letra-workspace-routes-setup-${Date.now()}`);
+		useWorkspaceFixture(workspaceRoot);
 		const context = createRequestContext(
 			req,
 			res,
 			new URL("http://localhost/api/workflow/setup"),
-			{ workspaceRoot, workspaceDir: fixtureDir(workspaceRoot), workflow: null },
+			{
+				workspaceRoot,
+				workspaceDir: fixtureDir(workspaceRoot),
+				workflow: null,
+			},
 		);
 
 		await expect(createWorkspaceRoutes(deps)(context)).resolves.toBe(true);
 
-		expect(deps.loadHarness).toHaveBeenCalledWith(workspaceRoot);
-		expect(deps.createFromTemplate).toHaveBeenCalledWith(
-			dataDir,
-			"padrao",
-			{ name: "Create Demo", tools: [] },
-			null,
-		);
-		expect(deps.writeExternalSetup).toHaveBeenCalledWith(
-			dataDir,
-			expect.objectContaining({
-				name: "Create Demo",
-				locations: [
-					{
-						id: "loc-project",
-						label: "Project",
-						path: projectDir.replace(/\\/g, "/"),
-						adapters: [],
-					},
-				],
-			}),
-			expect.objectContaining({ id: "ws_create", root: dataDir }),
-		);
-		expect(deps.restoreSetup).not.toHaveBeenCalled();
+		expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything());
 		const end = res.end as unknown as { mock: { calls: unknown[][] } };
 		const payload = JSON.parse(String(end.mock.calls[0][0]));
-		expect(payload).toEqual(expect.objectContaining({ rollbackId: "setup-abc" }));
+		expect(payload).toEqual({
+			code: "WORKSPACE_INIT_REQUIRED",
+			command: `letra init ${projectDir.includes(" ") ? `"${projectDir}"` : projectDir} --workspace "Create Demo"`,
+			error: expect.stringContaining("letra init"),
+		});
+		expect(deps.createFromTemplate).not.toHaveBeenCalled();
+		expect(existsSync(join(homedir(), ".letra", "workspaces", "create-demo"))).toBe(false);
+		expect(existsSync(projectDir)).toBe(false);
 	});
 });

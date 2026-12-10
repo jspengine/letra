@@ -16,7 +16,9 @@ function sourceFiles(dir: string): string[] {
 	return readdirSync(dir).flatMap((name) => {
 		const path = join(dir, name);
 		if (statSync(path).isDirectory()) return sourceFiles(path);
-		return name.endsWith(".ts") && !name.endsWith(".test.ts") && !name.endsWith(".d.ts") ? [path] : [];
+		return name.endsWith(".ts") && !name.endsWith(".test.ts") && !name.endsWith(".d.ts")
+			? [path]
+			: [];
 	});
 }
 
@@ -30,12 +32,25 @@ const FORBIDDEN: Array<{ what: string; pattern: RegExp; scope?: "outside-warning
 	{ what: "LINK_FILE", pattern: /\bLINK_FILE\b/ },
 	{ what: "detectManifest", pattern: /\bdetectManifest\b/ },
 	{ what: "generateManifest", pattern: /\bgenerateManifest\b/ },
-	{ what: 'the resolution type "local"', pattern: /type\s*(?:===|!==|==|!=)\s*"local"|\btype:\s*"local"/ },
-	{ what: 'the resolution type "linked"', pattern: /type\s*(?:===|!==)\s*"linked"|\btype:\s*"linked"/ },
-	{ what: 'the resolution type "direct"', pattern: /type\s*(?:===|!==)\s*"direct"|\btype:\s*"direct"/ },
+	{
+		what: 'the resolution type "local"',
+		pattern: /type\s*(?:===|!==|==|!=)\s*"local"|\btype:\s*"local"/,
+	},
+	{
+		what: 'the resolution type "linked"',
+		pattern: /type\s*(?:===|!==)\s*"linked"|\btype:\s*"linked"/,
+	},
+	{
+		what: 'the resolution type "direct"',
+		pattern: /type\s*(?:===|!==)\s*"direct"|\btype:\s*"direct"/,
+	},
 	// 130.3: the harness lives in the workspace; the home keeps only workspaces/.
 	{ what: "shared-harness", pattern: /shared-harness/ },
-	{ what: "~/.letra/harness", pattern: /~\/\.letra\/harness|getLegacyHarnessPath|ensureSharedHarness|resolveHarnessRootGlobal/ },
+	{
+		what: "~/.letra/harness",
+		pattern:
+			/~\/\.letra\/harness|getLegacyHarnessPath|ensureSharedHarness|resolveHarnessRootGlobal/,
+	},
 ];
 
 describe("sem caminhos antigos (ITEM-138)", () => {

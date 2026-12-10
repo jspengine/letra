@@ -1,14 +1,12 @@
-import { existsSync, readFileSync, copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { resolve, join, dirname } from "node:path";
+import { existsSync, rmSync } from "node:fs";
+import { resolve, join } from "node:path";
 import { Command } from "commander";
 import chalk from "chalk";
 import { loadWorkflow } from "./flow-init.js";
 import { applyClaudeSessionHooks } from "../adapters/claude-session-hooks.js";
 import { regenerateLocationAdapters } from "../adapters/regenerate.js";
 import { applyUsageHook, type UsageHookResult } from "../adapters/claude-settings.js";
-import { clearWorkspaceCache, getLetraDir, resolveWorkspaceRoot } from "./../workspace/resolver.js";
-import { inspectWorkspaceIntegrity } from "../workspace/integrity.js";
-import { logEntry } from "../session-log.js";
+import { getLetraDir, resolveWorkspaceRoot } from "./../workspace/resolver.js";
 
 /**
  * Regenerate the agent instruction files of every location of the active
@@ -108,75 +106,6 @@ export async function syncNow(
 	return { ok: result.ok, filesUpdated: result.filesUpdated, warnings, error: result.error };
 }
 
-export type MirrorDirection = "workspace-to-location" | "location-to-workspace";
-
-export interface MirrorOptions {
-	direction: MirrorDirection;
-	dryRun?: boolean;
-	backup?: boolean;
-}
-
-/**
- * Reconciles the project pointer explicitly. Operational state is never
- * merged: a local projection that differs from the canonical workflow is a
- * conflict and must be resolved by the operator.
- */
-export function syncMirror(rootPath: string, options: MirrorOptions) {
-	const root = resolve(rootPath);
-	const report = inspectWorkspaceIntegrity(root);
-		const canonicalWorkflow = join(report.resolution.workspaceDir, "workflow.json");
-	const projectedWorkflow = join(report.resolution.locationPath, ".letra", "workflow.json");
-	const filesUpdated: string[] = [];
-	const warnings: string[] = [];
-	const sameFile = (left: string, right: string) =>
-		existsSync(left) && existsSync(right) && readFileSync(left, "utf8") === readFileSync(right, "utf8");
-	const backup = (path: string) => {
-		if (!options.backup || !existsSync(path)) return;
-		const destination = `${path}.backup`;
-		copyFileSync(path, destination);
-		filesUpdated.push(destination);
-	};
-	const copyChanged = (source: string, destination: string) => {
-		if (sameFile(source, destination)) return;
-		backup(destination);
-		mkdirSync(dirname(destination), { recursive: true });
-		copyFileSync(source, destination);
-		filesUpdated.push(destination);
-	};
-	const auditSync = (code: string) => {
-		try {
-			logEntry(report.resolution.workspaceDir, "system", `sync mirror: ${options.direction}`, {
-				details: { code, direction: options.direction, filesUpdated, dryRun: !!options.dryRun },
-			});
-		} catch {
-			warnings.push("AUDIT_DEGRADED: sincronização concluída sem registro no sink de auditoria.");
-		}
-	};
-
-	if (options.direction === "location-to-workspace" && report.drifts.some((drift) => drift.code === "WORKSPACE_PROJECTION_DRIFT")) {
-		return { ok: false, code: "WORKSPACE_SYNC_CONFLICT", filesUpdated, warnings: ["A projeção local diverge do workflow canônico; escolha uma direção explícita de recuperação antes de sobrescrever estado operacional."], report };
-	}
-
-	if (options.direction === "workspace-to-location") {
-		if (!existsSync(canonicalWorkflow)) return { ok: false, code: "WORKSPACE_NOT_FOUND", filesUpdated, warnings: [], report };
-		if (!options.dryRun) copyChanged(canonicalWorkflow, projectedWorkflow);
-		else if (!sameFile(canonicalWorkflow, projectedWorkflow)) {
-			if (options.backup && existsSync(projectedWorkflow)) filesUpdated.push(`${projectedWorkflow}.backup`);
-			filesUpdated.push(projectedWorkflow);
-		}
-	} else {
-		if (!existsSync(projectedWorkflow)) return { ok: false, code: "WORKSPACE_PROJECTION_NOT_FOUND", filesUpdated, warnings: [], report };
-		if (!options.dryRun) copyChanged(projectedWorkflow, canonicalWorkflow);
-		else if (!sameFile(projectedWorkflow, canonicalWorkflow)) {
-			if (options.backup && existsSync(canonicalWorkflow)) filesUpdated.push(`${canonicalWorkflow}.backup`);
-			filesUpdated.push(canonicalWorkflow);
-		}
-	}
-
-	auditSync(options.dryRun ? "WORKSPACE_MIRROR_DRY_RUN" : "WORKSPACE_MIRROR_COMPLETED");
-	return { ok: true, code: options.dryRun ? "WORKSPACE_SYNC_DRY_RUN" : "WORKSPACE_SYNCED", filesUpdated, warnings, report };
-}
-
 /**
  * ITEM-93: opt-in usage hook of Claude Code. Only runs when the user passes
  * `--usage-hook` or `--remove-usage-hook`; plain `letra sync` never gets here.
@@ -197,10 +126,8 @@ export default function () {
 	cmd.option("--dry-run", "Show what would be done without writing")
 		.option("--usage-hook", "Opt in: add the Claude Code Stop/SubagentStop hook that records real token usage (.claude/settings.json)")
 		.option("--remove-usage-hook", "Remove the usage hook previously added by --usage-hook")
-		.option("--mirror <direction>", "Reconcile explicitly: workspace-to-location or location-to-workspace")
-		.option("--backup", "Back up the files a mirror overwrites")
 		.option("--fix", "Apply reconciliation (default behavior)")
-		.action(async (opts: { dryRun?: boolean; fix?: boolean; mirror?: MirrorDirection; backup?: boolean; usageHook?: boolean; removeUsageHook?: boolean }) => {
+		.action(async (opts: { dryRun?: boolean; fix?: boolean; usageHook?: boolean; removeUsageHook?: boolean }) => {
 			const root = resolve(process.cwd());
 			const isDryRun = !!opts.dryRun;
 			if (opts.usageHook || opts.removeUsageHook) {
@@ -217,18 +144,6 @@ export default function () {
 					process.exitCode = 1;
 					return;
 				}
-			}
-			if (opts.mirror) {
-				const result = syncMirror(root, { direction: opts.mirror, dryRun: isDryRun, backup: opts.backup });
-				if (!result.ok) {
-					console.log(chalk.red(`✗ ${result.code}`));
-					for (const warning of result.warnings) console.log(chalk.yellow(`  ⚠ ${warning}`));
-					process.exitCode = 2;
-					return;
-				}
-				console.log(chalk.green(`✓ ${result.code}`));
-				for (const file of result.filesUpdated) console.log(`  ${chalk.gray("→")} ${file}`);
-				return;
 			}
 			const result = await syncNow(root, { dryRun: isDryRun });
 

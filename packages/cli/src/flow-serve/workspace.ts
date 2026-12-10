@@ -2,15 +2,11 @@ import {
 	accessSync,
 	constants,
 	existsSync,
-	mkdirSync,
-	rmSync,
 	readFileSync,
 	readdirSync,
 	statSync,
-	writeFileSync,
 } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { addFolder } from "../workspace/folders.js";
 import type { AdapterCapabilityProfile } from "@letra/types";
 import {
 	detectExistingTools,
@@ -20,16 +16,11 @@ import {
 	type Workflow,
 } from "../commands/flow-init.js";
 import {
-	generateAdapters,
 	renderAdapterFiles,
 	supportedAdapterTools,
 } from "../adapters/generate.js";
 import { DEFAULT_HARNESS_VERSION } from "../harness/loader.js";
 import type { HarnessManifest } from "../harness/types.js";
-import {
-	ensureExternalWorkspaceLayout,
-	getLetraDir as getHomeLetraDir,
-} from "../workspace/index.js";
 
 interface TemplateStage {
 	id: string;
@@ -121,12 +112,6 @@ export interface WorkspaceSetupPlan {
 	workspaceRoot: string;
 	operations: WorkspaceSetupOperation[];
 	conflictCount: number;
-}
-
-export interface WorkspaceSetupFileSnapshot {
-	path: string;
-	existed: boolean;
-	contentBase64?: string;
 }
 
 const TARGET_MARKERS = [
@@ -463,83 +448,6 @@ export function createWorkflowFromTemplate(
 	};
 }
 
-export function registerWorkspaceSetup(input: {
-	name: string;
-	description: string;
-	workspacePath: string;
-	directories: string[];
-	tools: string[];
-	template: string;
-}): { workspace: Record<string, unknown>; workspaceRoot: string; registryFile: string } {
-	const name = input.name.trim();
-	const description = input.description.trim();
-	const workspaceRoot = input.workspacePath
-		? resolve(input.workspacePath)
-		: resolve(process.cwd());
-	mkdirSync(workspaceRoot, { recursive: true });
-
-	const slug = name
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, "-")
-		.replace(/^-|-$/g, "")
-		.slice(0, 64);
-	const registryDir = join(getHomeLetraDir(), "workspaces", slug);
-	mkdirSync(registryDir, { recursive: true });
-
-	const workspaceId = `ws_${Date.now().toString(36)}`;
-	const createdAt = new Date().toISOString();
-	const workspace = {
-		id: workspaceId,
-		name,
-		description,
-		slug,
-		createdAt,
-		root: workspaceRoot.replace(/\\/g, "/"),
-		directories: input.directories,
-		tools: input.tools,
-		template: input.template,
-	};
-	const registryFile = join(registryDir, "workspace.json");
-	if (existsSync(registryFile)) {
-		throw new Error("Já existe um workspace registrado com este nome.");
-	}
-	writeFileSync(registryFile, JSON.stringify(workspace, null, 2), "utf-8");
-	return { workspace, workspaceRoot, registryFile };
-}
-
-export function writeWorkspaceTargetAdapters(
-	workspaceRoot: string,
-	targets: WorkspaceSetupTargetInput[],
-	workflow: Workflow,
-): void {
-	for (const target of targets) {
-		const targetPath = resolve(target.path);
-		if (!existsSync(targetPath)) continue;
-		generateAdapters(targetPath, target.adapters, {
-			source: "init",
-			quiet: true,
-			workspaceDir: workspaceRoot,
-			workflow: {
-				name: workflow.name,
-				stages: workflow.stages,
-				items: workflow.items,
-			},
-			activeStageId: workflow.stages[0]?.id ?? "backlog",
-		});
-	}
-}
-
-export function writeExternalWorkspaceSetup(
-	workspaceRoot: string,
-	workflow: Workflow,
-	workspace: Record<string, unknown>,
-): void {
-	const root = resolve(workspaceRoot);
-	ensureExternalWorkspaceLayout(root, { workflow: workflow as unknown as Record<string, unknown>, workspace });
-	writeFileSync(join(root, "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
-	writeFileSync(join(root, "workspace.json"), JSON.stringify(workspace, null, 2), "utf-8");
-}
-
 export function workflowLocations(
 	targets: WorkspaceSetupTargetInput[],
 	workspaceRoot: string,
@@ -555,74 +463,4 @@ export function workflowLocations(
 			(target) =>
 				resolve(target.path) !== resolve(workspaceRoot) || target.adapters.length > 0,
 		);
-}
-
-export function captureWorkspaceSetup(plan: WorkspaceSetupPlan): WorkspaceSetupFileSnapshot[] {
-	return plan.operations
-		.filter((operation) => operation.kind === "create" || operation.kind === "update")
-		.map((operation) => ({
-			path: operation.path,
-			existed: existsSync(operation.path),
-			contentBase64: existsSync(operation.path)
-				? Buffer.from(readFileSync(operation.path)).toString("base64")
-				: undefined,
-		}));
-}
-
-export function restoreWorkspaceSetup(snapshots: WorkspaceSetupFileSnapshot[]): void {
-	for (const snapshot of [...snapshots].reverse()) {
-		if (snapshot.existed) {
-			mkdirSync(join(snapshot.path, ".."), { recursive: true });
-			writeFileSync(snapshot.path, Buffer.from(snapshot.contentBase64 || "", "base64"));
-		} else if (existsSync(snapshot.path)) {
-			rmSync(snapshot.path, { force: true });
-		}
-	}
-}
-
-export function saveWorkspaceSetupManifest(
-	workspaceRoot: string,
-	proposalId: string,
-	operations: WorkspaceSetupOperation[],
-	snapshots: WorkspaceSetupFileSnapshot[],
-): string {
-	const manifestId = `setup-${Date.now().toString(36)}`;
-	const manifestDir = join(resolve(workspaceRoot), "operations", "setup-manifests");
-	mkdirSync(manifestDir, { recursive: true });
-	writeFileSync(
-		join(manifestDir, `${manifestId}.json`),
-		JSON.stringify(
-			{
-				id: manifestId,
-				proposalId,
-				createdAt: new Date().toISOString(),
-				operations,
-				snapshots,
-			},
-			null,
-			2,
-		),
-		"utf-8",
-	);
-	return manifestId;
-}
-
-export function rollbackWorkspaceSetup(workspaceRoot: string, manifestId: string): void {
-	if (!/^setup-[a-z0-9]+$/i.test(manifestId)) throw new Error("Manifest de rollback inválido.");
-	const root = resolve(workspaceRoot);
-	const manifestPath = existsSync(
-		join(root, "operations", "setup-manifests", `${manifestId}.json`),
-	)
-		? join(root, "operations", "setup-manifests", `${manifestId}.json`)
-		: join(root, ".letra", "setup-manifests", `${manifestId}.json`);
-	if (!existsSync(manifestPath)) throw new Error("Manifest de rollback não encontrado.");
-	const manifest = JSON.parse(readFileSync(manifestPath, "utf-8")) as {
-		snapshots?: WorkspaceSetupFileSnapshot[];
-	};
-	restoreWorkspaceSetup(Array.isArray(manifest.snapshots) ? manifest.snapshots : []);
-	writeFileSync(
-		join(manifestPath, "..", `${manifestId}.rollback.json`),
-		JSON.stringify({ manifestId, rolledBackAt: new Date().toISOString() }, null, 2),
-		"utf-8",
-	);
 }

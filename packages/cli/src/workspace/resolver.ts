@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { getWorkspacesDir } from "./index.js";
 import { getWorkspacePath } from "./index.js";
@@ -204,14 +204,6 @@ export function getConfigPath(root: string): string {
 
 export function isWorkspaceMode(resolution: WorkspaceResolution): boolean {
 	return resolution.type !== "none";
-}
-
-export async function ensureWorkspaceDir(resolution: WorkspaceResolution): Promise<string> {
-	const dir = resolution.workspaceDir;
-	if (!existsSync(dir)) {
-		mkdirSync(dir, { recursive: true });
-	}
-	return dir;
 }
 
 function sameDir(a: string, b: string): boolean {

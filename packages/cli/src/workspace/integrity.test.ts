@@ -7,13 +7,16 @@ import { inspectWorkspaceIntegrity, normalizedHash } from "./integrity.js";
 import { resolveAgentDirection } from "../agent-direction/service.js";
 import { fixtureDir } from "../test/workspace-fixture.js";
 
-/** A project folder registered in a workspace; `projection` is the copy `letra sync --mirror` puts in the folder. */
+/** A project folder registered in a workspace; `projection` is the old-format copy of the workflow inside the folder. */
 function fixture() {
 	const root = join(tmpdir(), `letra-integrity-${randomUUID()}`);
 	const data = fixtureDir(root);
 	const projection = join(root, ".letra", "workflow.json");
 	mkdirSync(join(root, ".letra"), { recursive: true });
-	writeFileSync(join(data, "workflow.json"), JSON.stringify({ version: "1", items: [], updatedAt: "one" }));
+	writeFileSync(
+		join(data, "workflow.json"),
+		JSON.stringify({ version: "1", items: [], updatedAt: "one" }),
+	);
 	return { root, data, projection };
 }
 
@@ -48,7 +51,10 @@ describe("workspace integrity", () => {
 		try {
 			writeFileSync(
 				projection,
-				JSON.stringify({ updatedAt: "two", items: [], version: "1" }).replace(/\n/g, "\r\n"),
+				JSON.stringify({ updatedAt: "two", items: [], version: "1" }).replace(
+					/\n/g,
+					"\r\n",
+				),
 			);
 			expect(normalizedHash(join(data, "workflow.json"))).toBe(normalizedHash(projection));
 			expect(inspectWorkspaceIntegrity(root).drifts).toHaveLength(0);
@@ -57,18 +63,13 @@ describe("workspace integrity", () => {
 		}
 	});
 
-	it("returns actionable drift with stable code and recovery", () => {
+	it("ITEM-138: a local projection in the folder is not read and reports no drift", () => {
 		const { root, data, projection } = fixture();
 		try {
 			writeFileSync(projection, JSON.stringify({ version: "2", items: [] }));
-			const drift = inspectWorkspaceIntegrity(root).drifts.find((entry) => entry.code === "WORKSPACE_PROJECTION_DRIFT");
-			expect(drift).toMatchObject({
-				class: "projection",
-				paths: [projection, join(data, "workflow.json")],
-			});
-			expect(drift?.leftHash).toMatch(/^[a-f0-9]{64}$/);
-			expect(drift?.rightHash).toMatch(/^[a-f0-9]{64}$/);
-			expect(drift?.recovery).toContain("--dry-run");
+			const report = inspectWorkspaceIntegrity(root);
+			expect(report).toMatchObject({ ok: true, code: "WORKSPACE_OK", drifts: [] });
+			expect(report.pathsTried).toEqual([join(data, "workflow.json")]);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

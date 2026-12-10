@@ -70,27 +70,16 @@ export function normalizedHash(path: string): string | null {
 		.digest("hex");
 }
 
+/**
+ * Integrity of the workspace's canonical workflow. ITEM-138: there is no local projection
+ * (`<folder>/.letra/workflow.json`) anymore, so nothing outside the workspace is read.
+ */
 export function inspectWorkspaceIntegrity(root: string): WorkspaceIntegrityReport {
 	const resolution = resolveWorkspaceRoot(resolve(root));
-	const canonicalWorkflow = join(resolution.workspaceDir, "workflow.json");
-	const localWorkflow = join(resolution.locationPath, ".letra", "workflow.json");
-	const pathsTried = [canonicalWorkflow, localWorkflow];
+	const pathsTried = resolution.workspaceDir
+		? [join(resolution.workspaceDir, "workflow.json")]
+		: [];
 	const drifts: WorkspaceDrift[] = [];
-
-	if (existsSync(localWorkflow) && existsSync(canonicalWorkflow)) {
-		const leftHash = normalizedHash(localWorkflow);
-		const rightHash = normalizedHash(canonicalWorkflow);
-		if (leftHash !== rightHash) {
-			drifts.push({
-				code: "WORKSPACE_PROJECTION_DRIFT",
-				class: "projection",
-				paths: [localWorkflow, canonicalWorkflow],
-				leftHash,
-				rightHash,
-				recovery: "letra sync --mirror workspace-to-location --dry-run --backup",
-			});
-		}
-	}
 
 	return {
 		ok: drifts.length === 0,
