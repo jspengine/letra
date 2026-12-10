@@ -191,9 +191,10 @@ describe("ITEM-87 AC1: approving the final gate closes the Run", () => {
 			outcome: "accepted",
 			reasonCode: "GATE_DECISION_RECORDED",
 		});
-		expect(JSON.parse(readFileSync(join(fixtureDir(g.root), "workflow.json"), "utf8")).items[0].stage).toBe(
-			"done",
-		);
+		expect(
+			JSON.parse(readFileSync(join(fixtureDir(g.root), "workflow.json"), "utf8")).items[0]
+				.stage,
+		).toBe("done");
 		expect(runOf(g.root, "run-1")).toMatchObject({
 			status: "completed",
 			lease: null,
@@ -335,9 +336,10 @@ describe("ITEM-87 AC2: passage and transition into a done zone close the active 
 			reason: "Finish the item.",
 		});
 		expect(passage).toMatchObject({ outcome: "accepted" });
-		expect(JSON.parse(readFileSync(join(fixtureDir(g.root), "workflow.json"), "utf8")).items[0].stage).toBe(
-			"done",
-		);
+		expect(
+			JSON.parse(readFileSync(join(fixtureDir(g.root), "workflow.json"), "utf8")).items[0]
+				.stage,
+		).toBe("done");
 		expect(runOf(g.root, "run-pass")).toMatchObject({
 			status: "completed",
 			lease: null,
@@ -551,7 +553,9 @@ describe("ITEM-87 AC5: close-orphan-runs", () => {
 		const afterFirst = readFileSync(join(fixtureDir(g.root), "runtime", "runs.json"), "utf8");
 		const second = closeOrphanRunsOperation(g.root, { actor: "human:owner", reason });
 		expect(second).toMatchObject({ outcome: "accepted", closed: 0, runs: [] });
-		expect(readFileSync(join(fixtureDir(g.root), "runtime", "runs.json"), "utf8")).toBe(afterFirst);
+		expect(readFileSync(join(fixtureDir(g.root), "runtime", "runs.json"), "utf8")).toBe(
+			afterFirst,
+		);
 		expect(resolveDirection(g.root).assignment).toMatchObject({ status: "unassigned" });
 	});
 

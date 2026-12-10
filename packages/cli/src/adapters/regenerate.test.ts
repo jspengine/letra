@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadWorkflow, saveWorkflow } from "../commands/flow-init.js";
-import { syncMirror, syncNow } from "../commands/sync.js";
+import { syncNow } from "../commands/sync.js";
 import { clearWorkspaceCache } from "../workspace/resolver.js";
 import { detectGeneratedArtifacts, regenerateLocationAdapters } from "./regenerate.js";
 import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";

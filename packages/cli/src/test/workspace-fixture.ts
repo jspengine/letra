@@ -22,7 +22,10 @@ export interface WorkspaceFixture {
 }
 
 function fixtureName(root: string): string {
-	const digest = createHash("sha1").update(canonicalPath(root).toLowerCase()).digest("hex").slice(0, 8);
+	const digest = createHash("sha1")
+		.update(canonicalPath(root).toLowerCase())
+		.digest("hex")
+		.slice(0, 8);
 	return `fx-${digest}`;
 }
 

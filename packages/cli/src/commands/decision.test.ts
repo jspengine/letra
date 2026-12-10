@@ -63,7 +63,10 @@ describe("decision command", () => {
 		const { default: decisionCommand } = await import("./decision.js");
 		const cmd = decisionCommand();
 
-		writeFileSync(join(fixtureDir(tmpDir), "decisions", "test-decision.md"), "# Test Decision\n");
+		writeFileSync(
+			join(fixtureDir(tmpDir), "decisions", "test-decision.md"),
+			"# Test Decision\n",
+		);
 
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 

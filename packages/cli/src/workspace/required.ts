@@ -46,7 +46,9 @@ export class WorkspaceRequiredError extends Error {
 			lines.push("Workspaces existentes:", ...options.map((o) => `  - ${o.name} (${o.id})`));
 		}
 		if (oldFormatPath) lines.push(`formato antigo em ${oldFormatPath}, rode letra init`);
-		lines.push("Próximo passo: letra init (cria um workspace e registra esta pasta) ou letra <comando> --workspace <nome>");
+		lines.push(
+			"Próximo passo: letra init (cria um workspace e registra esta pasta) ou letra <comando> --workspace <nome>",
+		);
 		super(lines.join("\n"));
 		this.name = "WorkspaceRequiredError";
 		this.folder = folder;

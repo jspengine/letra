@@ -49,14 +49,16 @@ beforeEach(() => {
 	home = sandbox();
 	process.env.HOME = home;
 	process.env.USERPROFILE = home;
-	delete process.env.LETRA_WORKSPACE;
-	process.argv = saved.argv.filter((arg, i, all) => arg !== "--workspace" && all[i - 1] !== "--workspace");
+	Reflect.deleteProperty(process.env, "LETRA_WORKSPACE");
+	process.argv = saved.argv.filter(
+		(arg, i, all) => arg !== "--workspace" && all[i - 1] !== "--workspace",
+	);
 	clearWorkspaceCache();
 });
 afterEach(() => {
 	process.env.HOME = saved.home;
 	process.env.USERPROFILE = saved.profile;
-	if (saved.workspace === undefined) delete process.env.LETRA_WORKSPACE;
+	if (saved.workspace === undefined) Reflect.deleteProperty(process.env, "LETRA_WORKSPACE");
 	else process.env.LETRA_WORKSPACE = saved.workspace;
 	process.argv = saved.argv;
 	for (const dir of sandboxes.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -67,7 +69,8 @@ afterEach(() => {
 const OLD_RULES: Array<{ rule: string; plant: (folder: string) => void }> = [
 	{
 		rule: "workflow.json in the folder (direct)",
-		plant: (folder) => writeFileSync(join(folder, "workflow.json"), JSON.stringify(workflow("direct"))),
+		plant: (folder) =>
+			writeFileSync(join(folder, "workflow.json"), JSON.stringify(workflow("direct"))),
 	},
 	{
 		rule: ".letra-link to a data directory (linked)",
@@ -82,30 +85,41 @@ const OLD_RULES: Array<{ rule: string; plant: (folder: string) => void }> = [
 		plant: (folder) => {
 			const data = sandbox();
 			mkdirSync(join(data, OLD_LOCAL_FOLDER), { recursive: true });
-			writeFileSync(join(data, OLD_LOCAL_FOLDER, "workflow.json"), JSON.stringify(workflow("nested")));
+			writeFileSync(
+				join(data, OLD_LOCAL_FOLDER, "workflow.json"),
+				JSON.stringify(workflow("nested")),
+			);
 			writeFileSync(join(folder, OLD_LINK_FILE), `${data}\n`);
 		},
 	},
 	{
 		rule: "broken .letra-link (linked, invalid)",
-		plant: (folder) => writeFileSync(join(folder, OLD_LINK_FILE), `${join(folder, "missing")}\n`),
+		plant: (folder) =>
+			writeFileSync(join(folder, OLD_LINK_FILE), `${join(folder, "missing")}\n`),
 	},
 	{
 		rule: "letra.manifest.json (manifest)",
-		plant: (folder) => writeFileSync(join(folder, "letra.manifest.json"), JSON.stringify({ version: 1 })),
+		plant: (folder) =>
+			writeFileSync(join(folder, "letra.manifest.json"), JSON.stringify({ version: 1 })),
 	},
 	{
 		rule: ".letra/manifest.json (manifest)",
 		plant: (folder) => {
 			mkdirSync(join(folder, OLD_LOCAL_FOLDER), { recursive: true });
-			writeFileSync(join(folder, OLD_LOCAL_FOLDER, "manifest.json"), JSON.stringify({ version: 1 }));
+			writeFileSync(
+				join(folder, OLD_LOCAL_FOLDER, "manifest.json"),
+				JSON.stringify({ version: 1 }),
+			);
 		},
 	},
 	{
 		rule: "local .letra/ with state (local)",
 		plant: (folder) => {
 			mkdirSync(join(folder, OLD_LOCAL_FOLDER), { recursive: true });
-			writeFileSync(join(folder, OLD_LOCAL_FOLDER, "workflow.json"), JSON.stringify(workflow("local")));
+			writeFileSync(
+				join(folder, OLD_LOCAL_FOLDER, "workflow.json"),
+				JSON.stringify(workflow("local")),
+			);
 		},
 	},
 	{

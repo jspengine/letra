@@ -6,15 +6,8 @@ import type { HarnessManifest } from "../../harness/types.js";
 import type { listWorkspaces } from "../../workspace/index.js";
 import type {
 	analyzeWorkspaceSetup,
-	captureWorkspaceSetup,
 	createWorkflowFromTemplate,
 	planWorkspaceSetup,
-	registerWorkspaceSetup,
-	rollbackWorkspaceSetup,
-	saveWorkspaceSetupManifest,
-	restoreWorkspaceSetup,
-	writeExternalWorkspaceSetup,
-	writeWorkspaceTargetAdapters,
 } from "../workspace.js";
 import { workflowLocations } from "../workspace.js";
 import { getLetraDir, resolveWorkspaceRoot } from "../../workspace/resolver.js";
@@ -27,17 +20,10 @@ export interface WorkspaceRouteDependencies {
 	switchDirectory: (directory: string | null) => void;
 	activeWorkspaceRoot: () => string;
 	activeDirectory: () => string | null;
-	registerSetup: typeof registerWorkspaceSetup;
 	createFromTemplate: typeof createWorkflowFromTemplate;
 	writeWorkflow: typeof writeWorkflow;
-	writeExternalSetup: typeof writeExternalWorkspaceSetup;
-	writeTargetAdapters: typeof writeWorkspaceTargetAdapters;
 	analyzeSetup: typeof analyzeWorkspaceSetup;
 	planSetup: typeof planWorkspaceSetup;
-	captureSetup: typeof captureWorkspaceSetup;
-	restoreSetup: typeof restoreWorkspaceSetup;
-	saveSetupManifest: typeof saveWorkspaceSetupManifest;
-	rollbackSetup: typeof rollbackWorkspaceSetup;
 	loadHarness: (root: string) => HarnessManifest | null;
 }
 
@@ -54,6 +40,26 @@ function resolveUserPath(path: string, fallback = process.cwd()): string {
 		return resolve(homedir(), input.slice(2));
 	}
 	return resolve(input);
+}
+
+export const WORKSPACE_INIT_REQUIRED = "WORKSPACE_INIT_REQUIRED";
+
+function shellArg(value: string): string {
+	return /^[\w./:\\-]+$/.test(value) ? value : `"${value.replace(/(["\\$`])/g, "\\$1")}"`;
+}
+
+/** The `letra init` command that creates what the board was asked to create. */
+export function initCommandFor(data: Record<string, unknown>): string {
+	const locations = Array.isArray(data.locations)
+		? (data.locations as Array<{ path?: unknown }>)
+		: [];
+	const directories = Array.isArray(data.directories) ? (data.directories as unknown[]) : [];
+	const folder = String(locations[0]?.path ?? directories[0] ?? "").trim();
+	const name = String(data.name ?? "").trim();
+	const parts = ["letra", "init"];
+	if (folder) parts.push(shellArg(folder));
+	if (name) parts.push("--workspace", shellArg(name));
+	return parts.join(" ");
 }
 
 function templates(harness: HarnessManifest | null) {
@@ -245,92 +251,17 @@ export function createWorkspaceRoutes(dependencies: WorkspaceRouteDependencies):
 			}
 			return true;
 		}
-		if (path === "/api/workspace/setup/rollback" && method === "POST") {
-			try {
-				const data = await readJson<{ workspaceRoot?: string; manifestId?: string }>(req);
-				dependencies.rollbackSetup(
-					String(data.workspaceRoot || ""),
-					String(data.manifestId || ""),
-				);
-				sendJson(res, 200, { ok: true });
-			} catch (error) {
-				sendBodyError(error, res);
-			}
-			return true;
-		}
+		// ITEM-138 (AC3): only `letra init` creates a workspace. The board no longer writes
+		// ~/.letra/workspaces/<x> nor a folder elsewhere; it answers with the command to run.
 		if (path === "/api/workflow/setup" && method === "POST") {
 			try {
 				const data = await readJson<Record<string, unknown>>(req);
-				const name = String(data.name || "Workspace").trim();
-				const description = String(data.description || "").trim();
-				const workspacePath = String(data.dataDir || data.workspacePath || "").trim();
-				const directories = Array.isArray(data.directories)
-					? (data.directories as string[])
-					: [];
-				const tools = Array.isArray(data.tools) ? (data.tools as string[]) : [];
-				const locations = Array.isArray(data.locations)
-					? (data.locations as Array<{
-							id: string;
-							label: string;
-							path: string;
-							adapters: string[];
-						}>)
-					: directories.map((directory, index) => ({
-							id: `loc-${index + 1}`,
-							label:
-								directory.replace(/\\/g, "/").split("/").pop() ||
-								`Projeto ${index + 1}`,
-							path: directory,
-							adapters: tools,
-						}));
-				const template = String(data.template || "padrao");
-				const resolvedWorkspacePath = resolveUserPath(workspacePath);
-				const workflow = dependencies.createFromTemplate(
-					resolvedWorkspacePath,
-					template,
-					{ name, tools },
-					dependencies.loadHarness(workspaceRoot),
-				);
-				workflow.locations = workflowLocations(locations, resolvedWorkspacePath);
-				const plan = dependencies.planSetup({
-					proposalId: String(data.proposalId || "legacy-setup"),
-					workspaceRoot: resolvedWorkspacePath,
-					targets: locations,
-					workflow,
+				const command = initCommandFor(data);
+				sendJson(res, 409, {
+					code: WORKSPACE_INIT_REQUIRED,
+					error: `O board não cria workspaces. Rode no terminal: ${command}`,
+					command,
 				});
-				if (plan.conflictCount > 0) {
-					throw new Error(
-						"O plano contém conflitos. Revise e preserve os arquivos antes de criar o workspace.",
-					);
-				}
-				const snapshots = dependencies.captureSetup(plan);
-				try {
-					const setup = dependencies.registerSetup({
-						name,
-						description,
-						workspacePath: resolvedWorkspacePath,
-						directories,
-						tools,
-						template,
-					});
-					snapshots.push({ path: setup.registryFile, existed: false });
-					dependencies.writeExternalSetup(
-						resolvedWorkspacePath,
-						workflow,
-						setup.workspace,
-					);
-					dependencies.writeTargetAdapters(resolvedWorkspacePath, locations, workflow);
-					const rollbackId = dependencies.saveSetupManifest(
-						resolvedWorkspacePath,
-						plan.proposalId,
-						plan.operations,
-						snapshots,
-					);
-					sendJson(res, 200, { workspace: setup.workspace, workflow, rollbackId });
-				} catch (error) {
-					dependencies.restoreSetup(snapshots);
-					throw error;
-				}
 			} catch (error) {
 				sendBodyError(error, res);
 			}

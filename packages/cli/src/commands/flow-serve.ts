@@ -38,15 +38,8 @@ import {
 } from "../flow-serve/context.js";
 import {
 	analyzeWorkspaceSetup,
-	captureWorkspaceSetup,
 	createWorkflowFromTemplate as createWorkflowFromTemplateService,
 	planWorkspaceSetup,
-	registerWorkspaceSetup,
-	rollbackWorkspaceSetup,
-	saveWorkspaceSetupManifest,
-	restoreWorkspaceSetup,
-	writeExternalWorkspaceSetup,
-	writeWorkspaceTargetAdapters,
 } from "../flow-serve/workspace.js";
 import { getRecurringSystemActions, logSystemAction } from "../flow-serve/system-actions.js";
 import { createRequestContext } from "../flow-serve/request-context.js";
@@ -271,17 +264,10 @@ export class FlowServer {
 				switchDirectory: (directory) => this.switchDirectory(directory),
 				activeWorkspaceRoot: () => this.activeWorkspaceRoot,
 				activeDirectory: () => this.activeDirectory,
-				registerSetup: registerWorkspaceSetup,
 				createFromTemplate: createWorkflowFromTemplateService,
 				writeWorkflow,
-				writeExternalSetup: writeExternalWorkspaceSetup,
-				writeTargetAdapters: writeWorkspaceTargetAdapters,
 				analyzeSetup: analyzeWorkspaceSetup,
 				planSetup: planWorkspaceSetup,
-				captureSetup: captureWorkspaceSetup,
-				restoreSetup: restoreWorkspaceSetup,
-				saveSetupManifest: saveWorkspaceSetupManifest,
-				rollbackSetup: rollbackWorkspaceSetup,
 				loadHarness: (root) => loadHarness(resolveHarnessRoot(root)),
 			}),
 		);
