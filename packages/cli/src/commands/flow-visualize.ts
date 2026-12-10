@@ -1,8 +1,8 @@
-import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import chalk from "chalk";
 import { loadWorkflow } from "./flow-init.js";
 import type { Workflow } from "./flow-init.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 
 const MERMAID_LIVE = "https://mermaid.live/edit#";
 
@@ -91,7 +91,7 @@ export function flowVisualize(root: string, options?: { output?: string }): void
 			label = "Diagram file";
 		}
 
-		writeFileSync(outputPath, content);
+		writeGateFor(root).writeFile(outputPath, content);
 		console.log(`${label} saved to ${options.output}`);
 	} else {
 		console.log(mermaid);

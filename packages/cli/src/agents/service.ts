@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentIdentity, AgentRegistry, Workflow, ExternalProtocolActor, ExternalProtocolExecutor } from "@letra/types";
 import { getLetraDir, resolveWorkspaceRoot } from "../workspace/resolver.js";
 import { resolveActiveFlow } from "../flow-definition/resolve.js";
 import { bindingsChanged, normalizeRuntimeBindings } from "./runtime-binding.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 
 const DEFAULTS: Record<string, Omit<AgentIdentity, "id" | "role">> = {
 	analyst: { displayName: "Analista", bio: "Analisa contexto e define direção.", avatar: { type: "emoji", value: "🔎" }, color: "oklch(0.72 0.14 220)", skills: [{ id: "analysis", label: "Análise", level: "expert", category: "process" }], status: "offline", stageBindings: [], adapterHints: {} },
@@ -65,7 +66,9 @@ export function loadAgents(root: string, workflow?: Workflow): AgentRegistry {
 	if (workflow) saveAgents(root, registry);
 	return registry;
 }
-export function saveAgents(root: string, registry: AgentRegistry): void { const file = pathFor(root); mkdirSync(join(file, ".."), { recursive: true }); writeFileSync(file, JSON.stringify({ ...registry, version: "1", updatedAt: new Date().toISOString() }, null, 2) + "\n"); }
+export function saveAgents(root: string, registry: AgentRegistry): void {
+	writeGateFor(root).replaceFile(pathFor(root), `${JSON.stringify({ ...registry, version: "1", updatedAt: new Date().toISOString() }, null, 2)}\n`);
+}
 export function listAgents(root: string, workflow?: Workflow): AgentIdentity[] { return loadAgents(root, workflow).agents; }
 
 /**

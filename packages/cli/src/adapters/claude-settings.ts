@@ -10,8 +10,10 @@
  * USAGE_HOOK_COMMAND. Letra adds its own group and removes only such groups;
  * every other key, event and hook of the file is left as it was.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { WriteGate } from "../write-gate/index.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 
 export const USAGE_HOOK_COMMAND = "letra log usage";
 export const USAGE_HOOK_EVENTS = ["Stop", "SubagentStop"] as const;
@@ -97,7 +99,7 @@ export interface UsageHookResult {
 export function applyUsageHook(
 	projectDir: string,
 	mode: "install" | "remove",
-	options: { dryRun?: boolean } = {},
+	options: { dryRun?: boolean; gate?: WriteGate } = {},
 ): UsageHookResult {
 	const path = join(projectDir, ".claude", "settings.json");
 	const exists = existsSync(path);
@@ -106,9 +108,6 @@ export function applyUsageHook(
 	const after =
 		mode === "install" ? installUsageHook(before, path) : removeUsageHook(before, path);
 	if (after === before) return { path, changed: false };
-	if (!options.dryRun) {
-		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(path, after, "utf8");
-	}
+	if (!options.dryRun) (options.gate ?? writeGateFor(projectDir)).replaceFile(path, after);
 	return { path, changed: true };
 }

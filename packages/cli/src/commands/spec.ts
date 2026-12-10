@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import ora from "ora";
 import { loadWorkflow } from "./flow-init.js";
 import { getLetraDir } from "./../workspace/resolver.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 import { writeSpecCatalog } from "../spec-catalog/service.js";
 
 const builtInTemplates: Record<string, { spec: string; acceptance: string }> = {
@@ -279,13 +280,14 @@ export async function specNew(name: string, options?: { template?: string }) {
 
 	try {
 		const today = new Date().toISOString().split("T")[0];
-		mkdirSync(specDir, { recursive: true });
+		const gate = writeGateFor(root);
+		gate.mkdir(specDir);
 
 		if (template) {
 			const specContent = applyPlaceholders(template.spec, name, today);
 			const acceptanceContent = applyPlaceholders(template.acceptance, name, today);
-			writeFileSync(join(specDir, "spec.md"), specContent);
-			writeFileSync(join(specDir, "acceptance.md"), acceptanceContent);
+			gate.writeFile(join(specDir, "spec.md"), specContent);
+			gate.writeFile(join(specDir, "acceptance.md"), acceptanceContent);
 		} else {
 			const specContent = `# Spec: ${name}
 
@@ -312,8 +314,8 @@ Por que estamos construindo isso. Trade-offs considerados.
 - [ ] **Critério 1**: Descrição binária (passa/falha).
 `;
 
-			writeFileSync(join(specDir, "spec.md"), specContent);
-			writeFileSync(join(specDir, "acceptance.md"), acceptanceContent);
+			gate.writeFile(join(specDir, "spec.md"), specContent);
+			gate.writeFile(join(specDir, "acceptance.md"), acceptanceContent);
 		}
 
 		spinner.succeed(chalk.green(`Spec "${name}" created at ${join(letraDir, "specs", name)}/`));

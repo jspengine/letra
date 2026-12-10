@@ -14,8 +14,10 @@
  * its hooks run one of the commands below. Letra rewrites only its own groups;
  * every other key, event and hook of the file is left as it was.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { WriteGate } from "../write-gate/index.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 import { eventGroups, hooksOf, isObject, parseSettings } from "./claude-settings.js";
 
 /** The fallback runs when the CLI is not on the PATH or fails: the session still opens, and says why. */
@@ -83,7 +85,7 @@ export interface SessionHooksResult {
 export function applyClaudeSessionHooks(
 	projectDir: string,
 	mode: "install" | "remove",
-	options: { dryRun?: boolean } = {},
+	options: { dryRun?: boolean; gate?: WriteGate } = {},
 ): SessionHooksResult {
 	const path = join(projectDir, ".claude", "settings.local.json");
 	const exists = existsSync(path);
@@ -97,9 +99,6 @@ export function applyClaudeSessionHooks(
 		return { path, changed: false, skipped: error instanceof Error ? error.message : String(error) };
 	}
 	if (after === before) return { path, changed: false };
-	if (!options.dryRun) {
-		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(path, after, "utf8");
-	}
+	if (!options.dryRun) (options.gate ?? writeGateFor(projectDir)).replaceFile(path, after);
 	return { path, changed: true };
 }

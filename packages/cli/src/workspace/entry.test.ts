@@ -172,6 +172,8 @@ describe("130.2 AC2 — .mcp.json com --workspace", () => {
 	it("o adaptador grava o id do workspace na pasta registrada", () => {
 		const { info, workspaceDir } = initWorkspace("Demo");
 		const r = repo();
+		// ITEM-139: the write gate only writes in folders the workspace registers.
+		addFolder("demo", r);
 		generateAdapters(r, ["claude-code"], { source: "sync", quiet: true, workspaceDir, contentRoot: workspaceDir });
 		const mcp = JSON.parse(require("node:fs").readFileSync(join(r, ".mcp.json"), "utf-8"));
 		expect(mcp.mcpServers.letra.args).toEqual(["mcp", "serve", "--stdio", "--workspace", info.id]);

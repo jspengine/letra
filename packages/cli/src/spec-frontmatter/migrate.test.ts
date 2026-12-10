@@ -24,9 +24,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { useWorkspaceFixture } from "../test/workspace-fixture.js";
 
+/** ITEM-139: the migration writes through the write gate, so the specs live in a real workspace. */
 function createTempWorkspace(): string {
-  return mkdtempSync(join(tmpdir(), "letra-migrate-test-"));
+  return useWorkspaceFixture(mkdtempSync(join(tmpdir(), "letra-migrate-test-"))).dir;
 }
 
 function setupLegacySpec(workspaceRoot: string, specId: string, content: string): void {

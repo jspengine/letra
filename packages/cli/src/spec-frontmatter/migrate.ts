@@ -5,9 +5,10 @@
  * AC5: Migrador idempotente transforma specs legados em frontmatter v1.
  */
 
-import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseSpecFrontmatter } from "./parser.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 import type { SpecFrontmatter } from "./types.js";
 
 export interface MigrationReportEntry {
@@ -240,7 +241,7 @@ export function migrateSpecToFrontmatterV1(
   const newContent = frontmatterYaml + body;
 
   // Escreve o novo arquivo
-  writeFileSync(specPath, newContent, "utf-8");
+  writeGateFor(workspaceRoot).replaceFile(specPath, newContent);
 
   return {
     specId,
