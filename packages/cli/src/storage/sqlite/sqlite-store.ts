@@ -33,7 +33,6 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { RunEntity } from "@letra/types";
@@ -51,6 +50,7 @@ import {
 	StorageError,
 	stateRevision,
 } from "../operational-store.js";
+import { createWriteGate } from "../../write-gate/index.js";
 import { loadNodeSqlite } from "./node-sqlite.js";
 import { SCHEMA_SQL, SCHEMA_VERSION } from "./schema.js";
 
@@ -103,7 +103,8 @@ function busyError(holder: "this-process" | "other-process"): StorageError {
 }
 
 function openDatabase(path: string): DatabaseSync {
-	mkdirSync(dirname(path), { recursive: true });
+	const folder = resolve(dirname(path));
+	createWriteGate({ roots: [folder] }).mkdir(folder);
 	const { DatabaseSync: Database } = loadNodeSqlite();
 	const db = new Database(path);
 	try {
