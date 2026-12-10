@@ -33,8 +33,9 @@ export function writeGateFor(root: string): WriteGate {
 
 /**
  * Only `letra init` creates `~/.letra/workspaces/<x>` (ITEM-138): this is the one place
- * the gate receives a new root, explicitly, before the directory exists.
+ * the gate receives a new root, explicitly, before the directory exists, together with
+ * the folders init is about to register in it.
  */
-export function writeGateForNewWorkspace(workspaceDir: string): WriteGate {
-	return createWriteGate({ roots: [workspaceDir] });
+export function writeGateForNewWorkspace(workspaceDir: string, folders: string[] = []): WriteGate {
+	return createWriteGate({ roots: [workspaceDir, ...folders] });
 }

@@ -67,6 +67,7 @@ export interface GateFileSystem {
 	readFileSync: typeof fs.readFileSync;
 	renameSync: typeof fs.renameSync;
 	rmSync: typeof fs.rmSync;
+	rmdirSync: typeof fs.rmdirSync;
 	mkdirSync: typeof fs.mkdirSync;
 	copyFileSync: typeof fs.copyFileSync;
 }
@@ -77,6 +78,7 @@ const nodeFileSystem: GateFileSystem = {
 	readFileSync: fs.readFileSync,
 	renameSync: fs.renameSync,
 	rmSync: fs.rmSync,
+	rmdirSync: fs.rmdirSync,
 	mkdirSync: fs.mkdirSync,
 	copyFileSync: fs.copyFileSync,
 };
@@ -102,6 +104,8 @@ export interface WriteGate {
 	mkdir(path: string): string;
 	/** Removes a file or (with `recursive`) a folder; a missing path is not an error. */
 	remove(path: string, options?: { recursive?: boolean }): void;
+	/** Removes a folder only when it is empty; throws otherwise. */
+	removeEmptyDir(path: string): void;
 	/** Both ends must be inside the roots: the source disappears from where it was. */
 	rename(from: string, to: string): string;
 	/** Only the destination is checked: the source is read, not changed. */
@@ -143,7 +147,28 @@ const MAX_LINK_HOPS = 40;
  * path that does not exist is appended as it is.
  */
 export function realDestination(path: string): string {
-	let { root: current, parts } = segments(resolve(path));
+	const absolute = resolve(path);
+	// Fast path: the whole path exists, so the system resolves every link in one call.
+	try {
+		return fs.realpathSync.native(absolute);
+	} catch {
+		// Missing, or a link whose target is missing: decided below.
+	}
+	let exists = true;
+	try {
+		fs.lstatSync(absolute);
+	} catch {
+		exists = false;
+	}
+	const parent = dirname(absolute);
+	if (!exists && parent !== absolute)
+		return join(realDestination(parent), segments(absolute).parts.at(-1) ?? "");
+	return walkDestination(absolute);
+}
+
+/** The slow walk: one component at a time, following each link, including a dangling one. */
+function walkDestination(path: string): string {
+	let { root: current, parts } = segments(path);
 	let hops = 0;
 	while (parts.length > 0) {
 		const part = parts.shift() as string;
@@ -202,14 +227,20 @@ export function createWriteGate(options: CreateWriteGateOptions): WriteGate {
 		if (!roots.some((known) => samePath(known, real))) roots.push(real);
 	}
 
+	// Resolved once per gate: the home does not move while a command runs.
+	const home = { letra: letraHome(), workspaces: workspacesHome() };
+
 	function check(path: string): string {
-		const real = realDestination(path);
+		return assertAllowed(path, realDestination(path));
+	}
+
+	function assertAllowed(path: string, real: string): string {
 		const containing = roots.filter((root) => isInside(root, real));
 		// Nothing in ~/.letra outside `workspaces/<x>`, even when a registered folder holds ~/.letra.
-		const inLetraHome = isInside(letraHome(), real);
+		const inLetraHome = isInside(home.letra, real);
 		const allowed = inLetraHome
 			? containing.some(
-					(root) => isInside(workspacesHome(), root) && !samePath(workspacesHome(), root),
+					(root) => isInside(home.workspaces, root) && !samePath(home.workspaces, root),
 				)
 			: containing.length > 0;
 		if (!allowed) throw new WriteOutsideWorkspaceError(path, real, [...roots]);
@@ -276,18 +307,26 @@ export function createWriteGate(options: CreateWriteGateOptions): WriteGate {
 	}
 
 	function remove(path: string, options: { recursive?: boolean } = {}): void {
-		// The link itself goes, not what it points to: check the folder that holds it.
 		const absolute = resolve(path);
-		const parent = check(dirname(absolute));
-		const target = join(parent, segments(absolute).parts.at(-1) ?? "");
 		let isLink = false;
 		try {
-			isLink = fs.lstatSync(target).isSymbolicLink();
+			isLink = fs.lstatSync(absolute).isSymbolicLink();
 		} catch {
+			check(absolute);
 			return;
 		}
-		if (!isLink) check(target);
+		// A link goes itself, not what it points to: what counts is where the link lives.
+		const target = isLink
+			? assertAllowed(
+					path,
+					join(realDestination(dirname(absolute)), segments(absolute).parts.at(-1) ?? ""),
+				)
+			: check(absolute);
 		io.rmSync(target, { force: true, recursive: options.recursive === true });
+	}
+
+	function removeEmptyDir(path: string): void {
+		io.rmdirSync(check(path));
 	}
 
 	function rename(from: string, to: string): string {
@@ -325,6 +364,7 @@ export function createWriteGate(options: CreateWriteGateOptions): WriteGate {
 		appendFile,
 		mkdir,
 		remove,
+		removeEmptyDir,
 		rename,
 		copyFile,
 		copyDir,

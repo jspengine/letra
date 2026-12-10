@@ -129,12 +129,40 @@ describe("write gate: the real destination must be inside the roots (ITEM-139 AC
 		refusal(() => gate.replaceFile(target, "x"));
 		refusal(() => gate.appendFile(target, "x"));
 		refusal(() => gate.remove(target));
+		refusal(() => gate.removeEmptyDir(outside));
 		refusal(() => gate.mkdir(join(outside, "dir")));
 		refusal(() => gate.rename(join(workspace, "inside.md"), target));
 		refusal(() => gate.rename(target, join(workspace, "moved.md")));
 		refusal(() => gate.copyFile(join(workspace, "inside.md"), target));
 		expect(readFileSync(target, "utf8")).toBe("keep");
 		expect(readdirSync(outside)).toEqual(["keep.md"]);
+	});
+});
+
+describe("write gate: removing", () => {
+	it("removes a link inside the folder without touching what it points to outside", () => {
+		const folder = tempDir("letra-gate-folder-");
+		const outside = tempDir("letra-gate-out-");
+		writeFileSync(join(outside, "keep.md"), "keep");
+		symlinkSync(outside, join(folder, "linked"), "junction");
+		const gate = createWriteGate({ roots: [folder] });
+
+		gate.remove(join(folder, "linked"), { recursive: true });
+
+		expect(existsSync(join(folder, "linked"))).toBe(false);
+		expect(readFileSync(join(outside, "keep.md"), "utf8")).toBe("keep");
+		refusal(() => gate.remove(join(outside, "missing.md")));
+	});
+
+	it("removes a root itself, as a failed init does with the workspace it created", () => {
+		const parent = tempDir("letra-gate-parent-");
+		const workspace = join(parent, "ws");
+		mkdirSync(join(workspace, "specs"), { recursive: true });
+		const gate = createWriteGate({ roots: [workspace] });
+
+		gate.remove(workspace, { recursive: true });
+
+		expect(readdirSync(parent)).toEqual([]);
 	});
 });
 
@@ -175,6 +203,7 @@ function failingAt(step: Step): GateFileSystem {
 			return nodeFs.renameSync(...args);
 		}) as typeof nodeFs.renameSync,
 		rmSync: nodeFs.rmSync,
+		rmdirSync: nodeFs.rmdirSync,
 		mkdirSync: nodeFs.mkdirSync,
 		copyFileSync: nodeFs.copyFileSync,
 	};
