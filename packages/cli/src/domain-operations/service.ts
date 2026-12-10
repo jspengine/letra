@@ -5,8 +5,6 @@ import {
   writeFileSync,
   realpathSync,
   statSync,
-  mkdirSync,
-  unlinkSync,
 } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { nextOf, type OperationNext } from "./compact-result.js";
