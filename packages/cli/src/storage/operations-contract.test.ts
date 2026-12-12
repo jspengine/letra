@@ -36,7 +36,13 @@ import {
 } from "../domain-operations/service.js";
 import { fixtureDir } from "../test/workspace-fixture.js";
 import { createFileStore } from "./files/file-store.js";
-import { createMemoryStore, operationalStore, useOperationalStore } from "./index.js";
+import {
+	createMemoryStore,
+	databasePath,
+	operationalStore,
+	sqliteStoreFactory,
+	useOperationalStore,
+} from "./index.js";
 
 interface Adapter {
 	name: string;
@@ -71,9 +77,35 @@ function seededMemory(root: string): () => void {
 	return useOperationalStore(() => store);
 }
 
+/** ITEM-141: the same state in `letra.db`, written through the SQLite adapter, so every adapter starts equal. */
+function seededSqlite(root: string): () => void {
+	const files = createFileStore(root);
+	const snapshot = files.read();
+	const reports = join(fixtureDir(root), "reports", "security");
+	const documents = Object.fromEntries(
+		filesUnder(reports).map((file) => [
+			`reports/security/${file.slice(reports.length + 1).replace(/\\/g, "/")}`,
+			readFileSync(file, "utf8"),
+		]),
+	);
+	const sqlite = sqliteStoreFactory(root);
+	sqlite.apply({
+		decide: () => ({
+			result: null,
+			workflow: snapshot.workflow ?? undefined,
+			runs: snapshot.runs,
+			documents,
+			audit: files.audit(),
+		}),
+	});
+	expect(existsSync(databasePath(root))).toBe(true);
+	return useOperationalStore(sqliteStoreFactory);
+}
+
 const ADAPTERS: Adapter[] = [
 	{ name: "files", install: () => () => {} },
 	{ name: "memory", install: seededMemory },
+	{ name: "sqlite", install: seededSqlite },
 ];
 
 const common = { actor: "implementer", executorId: "bench" };

@@ -9,7 +9,7 @@
 	"types": "./dist/index.d.ts",
 	"files": ["dist"],
 	"engines": {
-		"node": ">=22"
+		"node": ">=22.13"
 	},
 	"scripts": {
 		"dev": "tsx src/index.ts",
