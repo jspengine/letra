@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { operationalStore } from "../storage/index.js";
 import { getLetraDir } from "../workspace/resolver.js";
 import type { SecurityBaseline, SecurityReviewReport } from "./scoped-review.js";
 
@@ -130,13 +131,13 @@ export function readSnapshot<T>(
 		return { ok: false, failure: "missing" };
 	const file = resolveSnapshotPath(root, ref.path);
 	if (!file) return { ok: false, failure: "unreadable" };
-	if (!existsSync(file)) return { ok: false, failure: "missing" };
-	let contents: string;
+	let contents: string | null;
 	try {
-		contents = readFileSync(file, "utf8");
+		contents = operationalStore(root).readDocument(relative(getLetraDir(root), file).split(sep).join("/"));
 	} catch {
 		return { ok: false, failure: "unreadable" };
 	}
+	if (contents === null) return { ok: false, failure: "missing" };
 	if (snapshotSha256(contents) !== ref.sha256) return { ok: false, failure: "hash-mismatch" };
 	try {
 		const value = JSON.parse(contents) as T;

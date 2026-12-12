@@ -1,7 +1,7 @@
 import { readdirSync, existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
-import type { writeWorkflow } from "../../commands/flow-init.js";
+import { loadWorkflow, type writeWorkflow } from "../../commands/flow-init.js";
 import type { HarnessManifest } from "../../harness/types.js";
 import type { listWorkspaces } from "../../workspace/index.js";
 import type {
@@ -102,7 +102,7 @@ export function createWorkspaceRoutes(dependencies: WorkspaceRouteDependencies):
 				const hasActive =
 					typeof active === "string" &&
 					active.length > 0 &&
-					existsSync(join(getLetraDir(active), "workflow.json"));
+					loadWorkflow(active) !== null;
 				const workspaces: Array<Record<string, unknown>> = hasActive
 					? registered.some((w) => String(w.root ?? "") === active)
 						? registered
@@ -123,14 +123,10 @@ export function createWorkspaceRoutes(dependencies: WorkspaceRouteDependencies):
 						const legacy = workspace as unknown as Record<string, unknown>;
 						const root = String(legacy.root || "");
 						const dataDir = root ? getLetraDir(root) : null;
-						const wfPath = dataDir ? join(dataDir, "workflow.json") : null;
 						let wf: Record<string, unknown> | null = null;
-						if (wfPath && existsSync(wfPath)) {
+						if (root) {
 							try {
-								wf = JSON.parse(readFileSync(wfPath, "utf-8")) as Record<
-									string,
-									unknown
-								>;
+								wf = loadWorkflow(root) as unknown as Record<string, unknown> | null;
 							} catch {}
 						}
 						const wfLocations =

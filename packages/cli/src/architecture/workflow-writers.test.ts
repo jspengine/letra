@@ -12,12 +12,13 @@ import { describe, expect, it } from "vitest";
  */
 const ALLOWED_WRITERS: Record<string, string> = {
 	"domain-operations/service.ts": "the domain operations themselves",
-	"domain-operations/passage-transaction.ts": "the passage transaction of the domain operations",
 	"domain-operations/orchestrator-gateway.ts":
 		"the orchestrator's gateway onto the domain operations",
 	"commands/flow-init.ts":
 		"defines writeWorkflow/saveWorkflow and updateWorkflowConfig, and bootstraps a new workflow",
 	"diagnostics/engine.ts": "health auto-fix (stage drift), with a snapshot before the write",
+	"commands/flow-workflow.ts":
+		"`letra flow workflow tools/locations`: workspace configuration from the terminal, through the operational store (ITEM-140); touches no item",
 	"commands/flow-serve.ts":
 		"webhook delivery status, through updateWorkflowConfig matched by webhook id (ITEM-79); touches no item",
 	"flow-serve/routes/workflow-routes.ts":

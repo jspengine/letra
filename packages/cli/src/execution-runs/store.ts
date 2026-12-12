@@ -1,25 +1,11 @@
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
 import type { RunEntity } from "@letra/types";
-import { createWorkspaceBoundary } from "../security/workspace-boundary.js";
-import { getLetraDir } from "../workspace/resolver.js";
-import { recoverWorkspaceTransaction, withWorkspaceTransactionLockSync } from "../domain-operations/workspace-transaction.js";
+import { operationalStore } from "../storage/index.js";
 
 const STORE_SCHEMA_VERSION = 1;
 
 export interface ExecutionRunStore {
 	schemaVersion: typeof STORE_SCHEMA_VERSION;
 	runs: RunEntity[];
-}
-
-function runStorePath(root: string): string {
-	const letraRoot = getLetraDir(resolve(root));
-	return createWorkspaceBoundary(letraRoot).assertPath(join(letraRoot, "runtime", "runs.json"));
-}
-
-function emptyStore(): ExecutionRunStore {
-	return { schemaVersion: STORE_SCHEMA_VERSION, runs: [] };
 }
 
 /**
@@ -37,21 +23,7 @@ export function isRunActiveForDirection(run: RunEntity, now = Date.now(), finish
 }
 
 export function readExecutionRuns(root: string): ExecutionRunStore {
-	recoverWorkspaceTransaction(root);
-	const path = runStorePath(root);
-	if (!existsSync(path)) return emptyStore();
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(readFileSync(path, "utf8"));
-	} catch {
-		throw new Error("INVALID_RUN_STORE: execution run store is not valid JSON");
-	}
-	if (!parsed || typeof parsed !== "object") throw new Error("INVALID_RUN_STORE: expected an object");
-	const value = parsed as Partial<ExecutionRunStore>;
-	if (value.schemaVersion !== STORE_SCHEMA_VERSION || !Array.isArray(value.runs)) {
-		throw new Error("INVALID_RUN_STORE: unsupported schema or missing runs array");
-	}
-	return value as ExecutionRunStore;
+	return { schemaVersion: STORE_SCHEMA_VERSION, runs: operationalStore(root).read().runs };
 }
 
 function validateRun(run: RunEntity): void {
@@ -89,62 +61,14 @@ function validateRun(run: RunEntity): void {
 	}
 }
 
+/** ITEM-140: one change of the Runs, applied by the operational store under its writer lock. */
 function withLockedRunStore<T>(root: string, update: (store: ExecutionRunStore) => { store: ExecutionRunStore; result: T }): T {
-	return withWorkspaceTransactionLockSync(root, () => withLockedRunStoreUnlocked(root, update));
-}
-function withLockedRunStoreUnlocked<T>(root: string, update: (store: ExecutionRunStore) => { store: ExecutionRunStore; result: T }): T {
-	const path = runStorePath(root);
-	mkdirSync(dirname(path), { recursive: true });
-	const lockPath = `${path}.lock`;	
-	let lockFd: number;
-	try {
-		lockFd = openSync(lockPath, "wx", 0o600);
-		writeFileSync(lockFd, JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-			let recovered = false;
-			try {
-				const lock = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: number };
-				if (Number.isInteger(lock.pid) && lock.pid! > 0) {
-					try { process.kill(lock.pid!, 0); } catch (probeError) {
-						if ((probeError as NodeJS.ErrnoException).code === "ESRCH") {
-							unlinkSync(lockPath);
-							recovered = true;
-						}
-					}
-				}
-			} catch {
-				// An unreadable lock may belong to a writer currently creating it; never remove it blindly.
-			}
-			if (!recovered) throw new Error("RUN_STORE_BUSY: another process is updating execution runs");
-			try {
-				lockFd = openSync(lockPath, "wx", 0o600);
-				writeFileSync(lockFd, JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
-			} catch {
-				throw new Error("RUN_STORE_BUSY: another process is updating execution runs");
-			}
-		} else {
-			throw error;
-		}
-	}
-
-	try {
-		const store = readExecutionRuns(root);
-		const updated = update(store);
-		const next = updated.store;
-		const temporaryPath = `${path}.${randomUUID()}.tmp`;
-		writeFileSync(temporaryPath, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
-	try {
-		renameSync(temporaryPath, path);
-	} catch (error) {
-		try { unlinkSync(temporaryPath); } catch { /* Preserve the original write error. */ }
-		throw error;
-	}
-		return updated.result;
-	} finally {
-		closeSync(lockFd);
-		try { unlinkSync(lockPath); } catch { /* Preserve the store result or original write error. */ }
-	}
+	return operationalStore(root).apply({
+		decide: (current) => {
+			const updated = update({ schemaVersion: STORE_SCHEMA_VERSION, runs: current.runs });
+			return { result: updated.result, runs: updated.store.runs };
+		},
+	});
 }
 
 /** Persist a validated Run as canonical workspace state using an atomic file replacement. */
