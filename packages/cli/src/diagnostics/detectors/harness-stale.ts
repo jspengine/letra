@@ -1,5 +1,5 @@
 import { normalizeStageZone } from "@letra/types";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { adapterDiagnosticFiles } from "../../adapters/registry.js";
 import type { Detector, DiagnosticResult } from "../types.js";

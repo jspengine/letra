@@ -52,44 +52,10 @@ const TEST_SUPPORT: Record<string, string> = {
 	"bench/run.ts": "benchmark temporary folder (bench:context, dev only)",
 };
 
-/**
- * Callers that still write with `node:fs` and move to the gate in the next PR of the
- * stack (adapters, init, sync, hooks, board, operations' spec edits). Empty at the end
- * of ITEM-139.
- */
-const PENDING_MIGRATION: Record<string, string> = {
-	"adapters/claude-session-hooks.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"adapters/claude-settings.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"adapters/generate.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"adapters/regenerate.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"agents/service.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"commands/ac.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"commands/decision.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"commands/flow-visualize.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"commands/init.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"commands/push.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"commands/spec.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"commands/sync.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"diagnostics/detectors/harness-stale.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"diagnostics/detectors/missing-dir.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"diagnostics/engine.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"diagnostics/snapshot.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"flow-serve/routes/workflow-routes.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"flow-serve/specs.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"identity/service.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"identity/signing.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"phases/runner.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"spec-catalog/service.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"spec-frontmatter/migrate.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"workspace/folders.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-	"workspace/index.ts": "pending: moves to the write gate (ITEM-139 PR 2)",
-};
-
 export const ALLOWED_FS_WRITERS: Readonly<Record<string, string>> = {
 	...GATE,
 	...OPERATIONAL_STATE,
 	...TEST_SUPPORT,
-	...PENDING_MIGRATION,
 };
 
 /** The `node:fs` functions that create, change, move or remove something on disk. */

@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { Item, Workflow } from "../commands/flow-init.js";
 import { getLetraDir } from "../workspace/resolver.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 import { loadSessionLog } from "../session-log.js";
 import { DEFAULT_CATALOG_CONFIG, type SpecCatalogConfig } from "./config.js";
 import { isDoneStage } from "../flow-definition/stage-kinds.js";
@@ -220,7 +221,7 @@ function readablePath(current: string, legacy: string): string {
 
 function removeLegacy(root: string, file: string): void {
 	try {
-		unlinkSync(legacyRootPath(root, file));
+		writeGateFor(root).remove(legacyRootPath(root, file));
 	} catch {
 		// nothing left at the root
 	}
@@ -296,17 +297,9 @@ function ensureDispositions(root: string, ids: string[], linkedItems: Map<string
 
 function writeDispositions(root: string, records: Record<string, SpecDispositionRecord>): void {
 	const path = dispositionsPathFor(root);
-	mkdirSync(join(path, ".."), { recursive: true });
 	const content = `${JSON.stringify({ schemaVersion: SPEC_CATALOG_SCHEMA_VERSION, records: Object.values(records).sort((a, b) => a.specId.localeCompare(b.specId)) }, null, 2)}\n`;
-	const tmpPath = `${path}.tmp.${Date.now()}`;
-	try {
-		writeFileSync(tmpPath, content, "utf8");
-		renameSync(tmpPath, path);
-		removeLegacy(root, SPEC_DISPOSITIONS_FILE);
-	} catch (err) {
-		try { unlinkSync(tmpPath); } catch { /* ignore cleanup error */ }
-		throw err;
-	}
+	writeGateFor(root).replaceFile(path, content);
+	removeLegacy(root, SPEC_DISPOSITIONS_FILE);
 }
 
 export function buildSpecCatalog(root: string, workflow: Workflow | null, options?: { config?: SpecCatalogConfig }): SpecCatalog {
@@ -406,7 +399,8 @@ export function buildSpecCatalog(root: string, workflow: Workflow | null, option
 export function writeSpecCatalog(root: string, workflow: Workflow | null): SpecCatalog {
 	const config = loadCatalogConfig(root);
 	const destination = pathFor(root);
-	mkdirSync(join(destination, ".."), { recursive: true });
+	const gate = writeGateFor(root);
+	gate.check(destination);
 	const catalog = buildSpecCatalog(root, workflow, { config });
 	// Write dispositions first so catalog mtime >= dispositions mtime (avoids CATALOG_STALE)
 	const letraDir = getLetraDir(root);
@@ -430,7 +424,7 @@ export function writeSpecCatalog(root: string, workflow: Workflow | null): SpecC
 	// Update generatedAt to be after dispositions write so CATALOG_STALE check passes
 	catalog.generatedAt = new Date().toISOString();
 	// Write catalog AFTER dispositions so its mtime is always >=
-	writeFileSync(destination, `${JSON.stringify(catalog, null, 2)}\n`, "utf8");
+	gate.writeFile(destination, `${JSON.stringify(catalog, null, 2)}\n`, "utf8");
 	removeLegacy(root, SPEC_CATALOG_FILE);
 	return catalog;
 }

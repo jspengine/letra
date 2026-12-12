@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -6,6 +6,7 @@ import { generateAdapters, renderAdapterFiles } from "./generate.js";
 import { retireLegacyVscodeMcp } from "./mcp-json-config.js";
 import { regenerateLocationAdapters } from "./regenerate.js";
 import { useWorkspaceFixture } from "../test/workspace-fixture.js";
+import { WriteOutsideWorkspaceError } from "../write-gate/index.js";
 
 // ITEM-128 (spec adaptador-copilot): the Copilot harness reads the project MCP config at `.mcp.json`.
 
@@ -81,6 +82,44 @@ describe("the Copilot adapter writes the MCP config where the Copilot harness re
 			regenerateLocationAdapters(root, { tools: ["vscode"], source: "sync" });
 			expect(existsSync(join(root, ".vscode", "mcp.json"))).toBe(false);
 			expect(json(".mcp.json").mcpServers.letra).toEqual(LETRA_STDIO);
+		});
+
+		// ITEM-139 AC4 (AC8 of ITEM-128): Letra's entry leaves .vscode/mcp.json only after
+		// .mcp.json was written and verified; otherwise Copilot would be left without Letra.
+		it("keeps .vscode/mcp.json as it was when .mcp.json cannot be merged", () => {
+			const before = legacy();
+			write(before);
+			writeFileSync(join(root, ".mcp.json"), "// not json");
+			generate(["vscode"]);
+			expect(readFileSync(join(root, ".vscode", "mcp.json"), "utf8")).toBe(before);
+			regenerateLocationAdapters(root, { tools: ["vscode"], source: "sync" });
+			expect(readFileSync(join(root, ".vscode", "mcp.json"), "utf8")).toBe(before);
+		});
+
+		it("keeps .vscode/mcp.json as it was when writing .mcp.json fails", () => {
+			const before = legacy();
+			write(before);
+			// A folder where .mcp.json should be: the write fails at the rename.
+			mkdirSync(join(root, ".mcp.json", "blocker"), { recursive: true });
+			expect(() => generate(["vscode"])).toThrow();
+			expect(readFileSync(join(root, ".vscode", "mcp.json"), "utf8")).toBe(before);
+			expect(() => regenerateLocationAdapters(root, { tools: ["vscode"], source: "sync" })).toThrow();
+			expect(readFileSync(join(root, ".vscode", "mcp.json"), "utf8")).toBe(before);
+		});
+
+		it("keeps .vscode/mcp.json as it was when .mcp.json points outside the workspace", () => {
+			const before = legacy();
+			write(before);
+			const outside = mkdtempSync(join(tmpdir(), "letra-copilot-outside-"));
+			try {
+				symlinkSync(outside, join(root, ".github"), "junction");
+				expect(() => generate(["vscode"])).toThrow(WriteOutsideWorkspaceError);
+				expect(readFileSync(join(root, ".vscode", "mcp.json"), "utf8")).toBe(before);
+				expect(existsSync(join(root, ".mcp.json"))).toBe(false);
+				expect(existsSync(join(outside, "copilot-instructions.md"))).toBe(false);
+			} finally {
+				rmSync(outside, { recursive: true, force: true });
+			}
 		});
 
 		it("does nothing for a project that does not use Copilot", () => {

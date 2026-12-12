@@ -7,6 +7,7 @@ import {
   statSync,
 } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
+import { writeGateFor } from "../write-gate/workspace.js";
 import { nextOf, type OperationNext } from "./compact-result.js";
 import { join, resolve } from "node:path";
 import type {
@@ -3577,23 +3578,17 @@ export function completeAcOperation(
       subject,
     );
   }
-  if (updatedSpec) {
-    const specTmp = `${specPath}.tmp`;
-    writeFileSync(specTmp, updatedSpec, "utf-8");
-    renameSync(specTmp, specPath);
-  }
-  if (updatedAcceptance) {
-    const acceptanceTmp = `${acceptancePath}.tmp`;
-    writeFileSync(acceptanceTmp, updatedAcceptance, "utf-8");
-    renameSync(acceptanceTmp, acceptancePath);
-  }
+  // ITEM-139: the spec files change through the write gate, verified before the rename.
+  const gate = writeGateFor(workspaceRoot);
+  if (updatedSpec) gate.replaceFile(specPath, updatedSpec);
+  if (updatedAcceptance) gate.replaceFile(acceptancePath, updatedAcceptance);
 
   const workflow = loadWorkflow(workspaceRoot);
   if (workflow?.tools?.length) {
     generateAdapters(workspaceRoot, workflow.tools, {
       source: "flow-ac",
       quiet: true,
-      confineWrites: true,
+      gate,
     });
   }
   const after = directionForRunAwareOperation(workspaceRoot, input);
@@ -5318,6 +5313,7 @@ export async function rollbackHandoffOperation(
 }
 
 function appendReviewAcceptanceCriteria(
+  workspaceRoot: string,
   specPath: string,
   acceptancePath: string | null,
   criteria: RequestReworkInput["acceptanceCriteria"],
@@ -5363,14 +5359,11 @@ function appendReviewAcceptanceCriteria(
   // Keep the compact acceptance projection in lockstep with the canonical
   // spec.  This prevents CLI, web and MCP readers from observing a different
   // pending-AC set immediately after a reviewer requests rework.
-  const specTmp = `${specPath}.tmp`;
-  writeFileSync(specTmp, nextSpec, "utf8");
-  if (acceptancePath && nextAcceptance !== null) {
-    const acceptanceTmp = `${acceptancePath}.tmp`;
-    writeFileSync(acceptanceTmp, nextAcceptance, "utf8");
-    renameSync(acceptanceTmp, acceptancePath);
-  }
-  renameSync(specTmp, specPath);
+  // ITEM-139: through the write gate, each file verified before its rename.
+  const gate = writeGateFor(workspaceRoot);
+  gate.check(specPath);
+  if (acceptancePath && nextAcceptance !== null) gate.replaceFile(acceptancePath, nextAcceptance);
+  gate.replaceFile(specPath, nextSpec);
   return normalized.map(({ id }) => id);
 }
 
@@ -5525,6 +5518,7 @@ export async function requestReworkOperation(
   if (mustCreateAcceptanceCriteria) {
     try {
       created = appendReviewAcceptanceCriteria(
+        workspaceRoot,
         specPath,
         acceptancePath,
         input.acceptanceCriteria,

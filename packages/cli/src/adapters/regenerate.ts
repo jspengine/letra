@@ -8,8 +8,10 @@
  * header is human-authored: it is reported as a conflict and never touched.
  * Regeneration never writes workflow state.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { WriteGate } from "../write-gate/index.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 import { ADAPTER_ARTIFACTS, ADAPTER_REGISTRY } from "./registry.js";
 import { renderAdapterFiles, retireLegacyVscodeMcpFile } from "./generate.js";
 import type { AdapterSource } from "./types.js";
@@ -58,7 +60,15 @@ export function detectGeneratedArtifacts(locationPath: string): string[] {
 
 export function regenerateLocationAdapters(
 	locationPath: string,
-	options: { tools?: string[]; contentRoot?: string; dryRun?: boolean; source?: AdapterSource; onlyInstructions?: boolean } = {},
+	options: {
+		tools?: string[];
+		contentRoot?: string;
+		dryRun?: boolean;
+		source?: AdapterSource;
+		onlyInstructions?: boolean;
+		/** The write gate (ITEM-139); defaults to the gate of the workspace of `contentRoot ?? locationPath`. */
+		gate?: WriteGate;
+	} = {},
 ): LocationRegeneration {
 	const configured = (options.tools ?? []).filter((tool) => tool in ADAPTER_REGISTRY);
 	const detected = new Set(detectGeneratedArtifacts(locationPath));
@@ -82,6 +92,9 @@ export function regenerateLocationAdapters(
 		// ITEM-27: the data dir gets the instructions only; the MCP config belongs to the project locations.
 		.filter((file) => !options.onlyInstructions || ADAPTER_ARTIFACTS[file.artifactId as keyof typeof ADAPTER_ARTIFACTS].kind === "instructions");
 
+	const gate = options.dryRun ? null : (options.gate ?? writeGateFor(options.contentRoot ?? locationPath));
+	// ITEM-139: every destination is checked before the first write, so a refusal has no partial effect.
+	for (const file of rendered) gate?.check(join(locationPath, file.path));
 	const files: AdapterFileResult[] = [];
 	for (const file of rendered) {
 		const target = join(locationPath, file.path);
@@ -96,12 +109,13 @@ export function regenerateLocationAdapters(
 			continue;
 		}
 		files.push({ path: target, artifactId: file.artifactId, action: exists ? "update" : "create" });
-		if (!options.dryRun) {
-			mkdirSync(dirname(target), { recursive: true });
-			writeFileSync(target, file.content, "utf8");
-		}
+		gate?.replaceFile(target, file.content);
 	}
-	// ITEM-128: the Copilot harness reads `.mcp.json`; the old `.vscode/mcp.json` entry of Letra goes.
-	if (!options.dryRun && !options.onlyInstructions && configured.includes("vscode")) retireLegacyVscodeMcpFile(locationPath, true);
+	// ITEM-128: the Copilot harness reads `.mcp.json`; the old `.vscode/mcp.json` entry of Letra goes,
+	// and only after `.mcp.json` was written and verified (ITEM-139 AC4).
+	if (gate && !options.onlyInstructions && configured.includes("vscode")) {
+		const mcpJson = rendered.find((file) => file.path === ".mcp.json");
+		retireLegacyVscodeMcpFile(locationPath, true, gate, mcpJson?.content);
+	}
 	return { location: locationPath, files };
 }

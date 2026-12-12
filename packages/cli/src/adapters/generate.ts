@@ -1,14 +1,8 @@
-import {
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	renameSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
-import { createWorkspaceBoundary } from "../security/workspace-boundary.js";
+import type { WriteGate } from "../write-gate/index.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 import {
 	appendCodexLiveContextInstructions,
 	mergeCodexProjectConfig,
@@ -42,7 +36,11 @@ export { supportedAdapterTools };
 export interface GenerateAdaptersOptions extends GenerateOptions {
 	quiet?: boolean;
 	verb?: "Created" | "Updated";
-	confineWrites?: boolean;
+	/**
+	 * The write gate (ITEM-139). Defaults to the gate of the workspace of
+	 * `contentRoot ?? workspaceDir ?? root`; `letra init` passes its own.
+	 */
+	gate?: WriteGate;
 	/** Workspace data root used to load agent registry when output goes under adapters/. */
 	contentRoot?: string;
 }
@@ -159,39 +157,40 @@ export function generateAdapters(
 	tools: string[],
 	options: GenerateAdaptersOptions,
 ): void {
-	const boundary = options.confineWrites ? createWorkspaceBoundary(root) : null;
+	const gate = options.gate ?? writeGateFor(options.contentRoot ?? options.workspaceDir ?? root);
 	const verb = options.verb ?? (options.source === "init" ? "Created" : "Updated");
 	const rendered = renderAdapterFiles(root, tools, options);
-	const staged: Array<{ file: RenderedAdapterFile; target: string; temp: string; backup: string | null }> = [];
+	// ITEM-139: every destination is checked before anything is written, so a refusal has no partial effect.
+	const staged = rendered.map((file, index) => {
+		const target = gate.check(join(root, file.path));
+		return {
+			file,
+			target,
+			temp: `${target}.letra-stage-${process.pid}-${index}`,
+			backup: existsSync(target) ? `${target}.letra-backup-${process.pid}-${index}` : null,
+		};
+	});
 	try {
-		for (let index = 0; index < rendered.length; index += 1) {
-			const file = rendered[index]!;
-			const requestedPath = join(root, file.path);
-			const target = boundary?.assertPath(requestedPath) ?? requestedPath;
-			const temp = `${target}.letra-stage-${process.pid}-${index}`;
-			const backup = existsSync(target) ? `${target}.letra-backup-${process.pid}-${index}` : null;
-			staged.push({ file, target, temp, backup });
+		for (const entry of staged) {
+			gate.writeFile(entry.temp, entry.file.content);
+			if (readFileSync(entry.temp, "utf8") !== entry.file.content) {
+				throw new Error(`O conteúdo gravado em ${entry.temp} não confere; nada foi trocado.`);
+			}
 		}
 		for (const entry of staged) {
-			const dir = join(entry.target, "..");
-			if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-			writeFileSync(entry.temp, entry.file.content);
-		}
-
-		for (const entry of staged) {
-			if (entry.backup) renameSync(entry.target, entry.backup);
-			renameSync(entry.temp, entry.target);
+			if (entry.backup) gate.rename(entry.target, entry.backup);
+			gate.rename(entry.temp, entry.target);
 		}
 	} catch (error) {
 		for (const entry of [...staged].reverse()) {
 			try {
 				if (entry.backup && existsSync(entry.backup)) {
-					if (existsSync(entry.target)) rmSync(entry.target, { force: true });
-					renameSync(entry.backup, entry.target);
+					gate.remove(entry.target);
+					gate.rename(entry.backup, entry.target);
 				} else if (!entry.backup && existsSync(entry.target) && !existsSync(entry.temp)) {
-					rmSync(entry.target, { force: true });
+					gate.remove(entry.target);
 				}
-				if (existsSync(entry.temp)) rmSync(entry.temp, { force: true });
+				gate.remove(entry.temp);
 			} catch {
 				// Preserve the original error; best-effort rollback is limited to adapter projections.
 			}
@@ -199,19 +198,36 @@ export function generateAdapters(
 		throw error;
 	}
 	for (const entry of staged) {
-		if (entry.backup) rmSync(entry.backup, { force: true });
+		if (entry.backup) gate.remove(entry.backup);
 		if (!options.quiet) console.log(`  ${chalk.gray(verb)} ${entry.file.path}`);
 	}
-	if (tools.includes("vscode")) retireLegacyVscodeMcpFile(root, options.quiet === true);
+	if (tools.includes("vscode")) {
+		const mcpJson = rendered.find((file) => file.path === MCP_JSON_PATH);
+		retireLegacyVscodeMcpFile(root, options.quiet === true, gate, mcpJson?.content);
+	}
 }
 
-/** ITEM-128: takes Letra's own entry out of the old `.vscode/mcp.json`, which the Copilot harness no longer reads. */
-export function retireLegacyVscodeMcpFile(root: string, quiet: boolean): void {
+const MCP_JSON_PATH = ".mcp.json";
+
+/**
+ * ITEM-128: takes Letra's own entry out of the old `.vscode/mcp.json`, which the Copilot harness no longer reads.
+ * ITEM-139 AC4: only once `.mcp.json` holds, on disk, the content just written (`writtenMcpJson`).
+ * Without that proof the old file stays as it was, so Copilot is never left without Letra.
+ */
+export function retireLegacyVscodeMcpFile(
+	root: string,
+	quiet: boolean,
+	gate: WriteGate,
+	writtenMcpJson: string | undefined,
+): void {
 	const legacy = join(root, ".vscode", "mcp.json");
 	if (!existsSync(legacy)) return;
+	if (writtenMcpJson === undefined) return;
+	const current = join(root, MCP_JSON_PATH);
+	if (!existsSync(current) || readFileSync(gate.check(current), "utf-8") !== writtenMcpJson) return;
 	const outcome = retireLegacyVscodeMcp(readFileSync(legacy, "utf-8"));
 	if (outcome.action === "keep") return;
-	if (outcome.action === "delete") rmSync(legacy, { force: true });
-	else writeFileSync(legacy, outcome.content);
+	if (outcome.action === "delete") gate.remove(legacy);
+	else gate.replaceFile(legacy, outcome.content);
 	if (!quiet) console.log(`  ${chalk.gray("Updated")} .vscode/mcp.json (a entrada do Letra saiu: o Copilot lê .mcp.json)`);
 }

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { surfacePayload } from "../domain-operations/compact-result.js";
@@ -8,6 +8,7 @@ import { logEntry } from "../session-log.js";
 import { validate } from "./validate.js";
 import { generateAdapters } from "../adapters/generate.js";
 import { getLetraDir } from "./../workspace/resolver.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 import { completeAcOperation } from "../domain-operations/service.js";
 import { resolveAgentDirection } from "../agent-direction/service.js";
 import { withWorkspaceOf } from "../workspace/entry.js";
@@ -92,7 +93,7 @@ export function markAcById(root: string, acId: string, specName?: string, itemId
 	}
 
 	lines[lineIdx] = lines[lineIdx].replace(/^- \[ \]/, "- [x]");
-	writeFileSync(specFile, lines.join("\n"), "utf-8");
+	writeGateFor(root).replaceFile(specFile, lines.join("\n"));
 
 	const linkedItemId = workflow?.items.find((i) => i.spec === spec)?.id;
 	logEntry(root, "ac_done", `AC ${acId} marcado como concluído em ${spec}`, {

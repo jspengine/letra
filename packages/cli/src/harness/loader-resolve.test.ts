@@ -78,19 +78,21 @@ describe("harness resolution", () => {
 		});
 	});
 
-	describe("ensureLetraDirs", () => {
-		it("creates only workspaces/", async () => {
-			const { ensureLetraDirs } = await import("../workspace/index.js");
-			ensureLetraDirs();
+	describe("initWorkspace", () => {
+		it("creates only workspaces/<name> in ~/.letra", async () => {
+			const { initWorkspace } = await import("../workspace/index.js");
+			initWorkspace("Demo");
 			expect(readdirSync(join(home, ".letra"))).toEqual(["workspaces"]);
+			expect(readdirSync(join(home, ".letra", "workspaces"))).toEqual(["demo"]);
 		});
 	});
 
 	describe("ensureDefaultHarness", () => {
 		it("copies the default harness into the workspace and nowhere else", async () => {
 			const { ensureDefaultHarness } = await import("../workspace/index.js");
+			const { writeGateForNewWorkspace } = await import("../write-gate/workspace.js");
 			const ws = join(sandbox, "ws");
-			const dest = ensureDefaultHarness(ws, VERSION);
+			const dest = ensureDefaultHarness(ws, writeGateForNewWorkspace(ws), VERSION);
 
 			expect(dest).toBe(join(ws, "harness", VERSION));
 			expect(readdirSync(join(dest, "flows")).length).toBeGreaterThan(0);

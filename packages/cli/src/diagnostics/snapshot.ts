@@ -1,14 +1,8 @@
-import {
-	readFileSync,
-	writeFileSync,
-	mkdirSync,
-	existsSync,
-	readdirSync,
-	rmSync,
-	statSync,
-} from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { getLetraDir } from "../workspace/resolver.js";
+import type { WriteGate } from "../write-gate/index.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 import type { Snapshot } from "./types.js";
 
 const SNAPSHOTS_DIR = "snapshots";
@@ -18,13 +12,13 @@ const TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export class SnapshotStore {
 	private rootDir: string;
 	private snapshotsDir: string;
+	private gate: WriteGate;
 
 	constructor(rootDir: string) {
 		this.rootDir = rootDir;
 		this.snapshotsDir = join(getLetraDir(rootDir), SNAPSHOTS_DIR);
-		if (!existsSync(this.snapshotsDir)) {
-			mkdirSync(this.snapshotsDir, { recursive: true });
-		}
+		this.gate = writeGateFor(rootDir);
+		if (!existsSync(this.snapshotsDir)) this.gate.mkdir(this.snapshotsDir);
 		this.cleanup();
 		this.enforceMax();
 	}
@@ -46,11 +40,7 @@ export class SnapshotStore {
 			diagnosticTitle,
 			files,
 		};
-		writeFileSync(
-			join(this.snapshotsDir, `${id}.json`),
-			JSON.stringify(snapshot, null, 0),
-			"utf-8",
-		);
+		this.gate.writeFile(join(this.snapshotsDir, `${id}.json`), JSON.stringify(snapshot, null, 0), "utf-8");
 
 		this.enforceMax();
 
@@ -66,7 +56,7 @@ export class SnapshotStore {
 		const restoredFiles: string[] = [];
 		for (const file of snapshot.files) {
 			const absolutePath = join(this.rootDir, file.path);
-			writeFileSync(absolutePath, file.before, "utf-8");
+			this.gate.writeFile(absolutePath, file.before, "utf-8");
 			restoredFiles.push(file.path);
 		}
 		return { ok: true, restoredFiles };
@@ -81,7 +71,7 @@ export class SnapshotStore {
 		const redoneFiles: string[] = [];
 		for (const file of snapshot.files) {
 			const absolutePath = join(this.rootDir, file.path);
-			writeFileSync(absolutePath, file.after, "utf-8");
+			this.gate.writeFile(absolutePath, file.after, "utf-8");
 			redoneFiles.push(file.path);
 		}
 		return { ok: true, redoneFiles };
@@ -134,7 +124,7 @@ export class SnapshotStore {
 		while (entries.length > MAX_SNAPSHOTS) {
 			const oldest = entries.shift();
 			if (oldest) {
-				rmSync(join(this.snapshotsDir, oldest));
+				this.gate.remove(join(this.snapshotsDir, oldest));
 			}
 		}
 	}
@@ -148,7 +138,7 @@ export class SnapshotStore {
 				const filePath = join(this.snapshotsDir, file);
 				const snapshot: Snapshot = JSON.parse(readFileSync(filePath, "utf-8"));
 				if (new Date(snapshot.timestamp).getTime() < cutoff) {
-					rmSync(filePath);
+					this.gate.remove(filePath);
 				}
 			} catch {
 				/* skip corrupt files */

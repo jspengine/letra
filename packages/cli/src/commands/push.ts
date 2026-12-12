@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import chalk from "chalk";
 import { resolveWorkspaceRoot, isWorkspaceMode } from "../workspace/resolver.js";

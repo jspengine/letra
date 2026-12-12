@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { Command } from "commander";
 import chalk from "chalk";
@@ -7,6 +7,7 @@ import { applyClaudeSessionHooks } from "../adapters/claude-session-hooks.js";
 import { regenerateLocationAdapters } from "../adapters/regenerate.js";
 import { applyUsageHook, type UsageHookResult } from "../adapters/claude-settings.js";
 import { getLetraDir, resolveWorkspaceRoot } from "./../workspace/resolver.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 
 /**
  * Regenerate the agent instruction files of every location of the active
@@ -79,7 +80,7 @@ export function removeLegacyFocusFiles(rootPath: string, dryRun: boolean): strin
 	const removed: string[] = [];
 	for (const file of candidates) {
 		if (!existsSync(file)) continue;
-		if (!dryRun) rmSync(file, { force: true });
+		if (!dryRun) writeGateFor(rootPath).remove(file);
 		removed.push(file);
 	}
 	return removed;

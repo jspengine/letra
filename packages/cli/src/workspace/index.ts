@@ -1,11 +1,4 @@
-import {
-	existsSync,
-	mkdirSync,
-	readdirSync,
-	copyFileSync,
-	writeFileSync,
-	readFileSync,
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import crypto from "node:crypto";
@@ -29,6 +22,8 @@ export function getWorkspacePath(name: string): string {
 
 import { getDefaultHarnessSource, isHarnessDir } from "./resolution.js";
 import { governanceSkeleton } from "./governance-skeleton.js";
+import type { WriteGate } from "../write-gate/index.js";
+import { writeGateForNewWorkspace } from "../write-gate/workspace.js";
 
 export const CANONICAL_WORKSPACE_DIRS = [
 	"harness",
@@ -50,11 +45,6 @@ export const CANONICAL_WORKSPACE_FILES = [
 	"glossary.md",
 ] as const;
 
-/** The only folder `~/.letra` ever holds directly is `workspaces/`. */
-export function ensureLetraDirs(): void {
-	mkdirSync(getWorkspacesDir(), { recursive: true });
-}
-
 export interface WorkspaceInfo {
 	id: string;
 	name: string;
@@ -65,19 +55,6 @@ export interface WorkspaceInfo {
 	harnessVersion: string;
 	/** Folders and repositories of the workspace (130.1). Starts empty: nothing is registered implicitly. */
 	folders: Array<{ name: string; path: string; remote?: string }>;
-}
-
-function copyDir(src: string, dest: string): void {
-	mkdirSync(dest, { recursive: true });
-	for (const entry of readdirSync(src, { withFileTypes: true })) {
-		const s = join(src, entry.name);
-		const d = join(dest, entry.name);
-		if (entry.isDirectory()) {
-			copyDir(s, d);
-		} else {
-			copyFileSync(s, d);
-		}
-	}
 }
 
 export function slugifyWorkspaceName(input: string): string {
@@ -92,16 +69,18 @@ export function slugifyWorkspaceName(input: string): string {
 	);
 }
 
+/** Lays out a workspace directory through `gate`, the gate `letra init` opened for it (ITEM-139). */
 export function ensureExternalWorkspaceLayout(
 	workspaceDir: string,
-	defaults?: {
+	defaults: {
 		workspace?: Record<string, unknown>;
 		workflow?: Record<string, unknown>;
 	},
+	gate: WriteGate,
 ): void {
-	mkdirSync(workspaceDir, { recursive: true });
+	gate.mkdir(workspaceDir);
 	for (const dir of CANONICAL_WORKSPACE_DIRS) {
-		mkdirSync(join(workspaceDir, dir), { recursive: true });
+		gate.mkdir(join(workspaceDir, dir));
 	}
 
 	const fallbackFiles: Record<string, string> = {
@@ -123,7 +102,7 @@ export function ensureExternalWorkspaceLayout(
 	};
 	for (const file of CANONICAL_WORKSPACE_FILES) {
 		const path = join(workspaceDir, file);
-		if (!existsSync(path)) writeFileSync(path, fallbackFiles[file], "utf-8");
+		if (!existsSync(path)) gate.writeFile(path, fallbackFiles[file], "utf-8");
 	}
 }
 
@@ -131,7 +110,7 @@ export function ensureExternalWorkspaceLayout(
  * Copies the default harness the CLI ships into `<workspace>/harness/<version>`, where the
  * workspace can customize it. Never writes outside the workspace.
  */
-export function ensureDefaultHarness(workspaceDir: string, version = "v0.2.0"): string {
+export function ensureDefaultHarness(workspaceDir: string, gate: WriteGate, version = "v0.2.0"): string {
 	const dest = join(getHarnessDir(workspaceDir), version);
 	if (isHarnessDir(dest)) return dest;
 
@@ -140,14 +119,17 @@ export function ensureDefaultHarness(workspaceDir: string, version = "v0.2.0"): 
 		throw new Error(`Default harness not found at ${src}`);
 	}
 
-	copyDir(src, dest);
+	gate.copyDir(src, dest);
 	return dest;
 }
 
-export function initWorkspace(name: string): { workspaceDir: string; info: WorkspaceInfo } {
-	ensureLetraDirs();
-
+/**
+ * Creates `~/.letra/workspaces/<name>`. Only `letra init` calls it (ITEM-138); the write gate
+ * receives the new root here, explicitly (ITEM-139). `gate` defaults to one for that directory alone.
+ */
+export function initWorkspace(name: string, gate?: WriteGate): { workspaceDir: string; info: WorkspaceInfo } {
 	const workspaceDir = getWorkspacePath(slugifyWorkspaceName(name));
+	const writer = gate ?? writeGateForNewWorkspace(workspaceDir);
 	if (existsSync(workspaceDir)) {
 		throw new Error(`Workspace "${name}" already exists at ${workspaceDir}`);
 	}
@@ -165,10 +147,8 @@ export function initWorkspace(name: string): { workspaceDir: string; info: Works
 		harnessVersion,
 		folders: [],
 	};
-	ensureExternalWorkspaceLayout(workspaceDir, {
-		workspace: info as unknown as Record<string, unknown>,
-	});
-	ensureDefaultHarness(workspaceDir, harnessVersion);
+	ensureExternalWorkspaceLayout(workspaceDir, { workspace: info as unknown as Record<string, unknown> }, writer);
+	ensureDefaultHarness(workspaceDir, writer, harnessVersion);
 
 	return { workspaceDir, info };
 }

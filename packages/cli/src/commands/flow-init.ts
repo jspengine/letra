@@ -6,6 +6,7 @@ import { ADAPTER_REGISTRY } from "../adapters/registry.js";
 import ora from "ora";
 import { generateAdapters } from "../adapters/generate.js";
 import { generateHermesAdapter } from "../adapters/hermes.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 import { logEntry } from "../session-log.js";
 import { DiagnosticEngine } from "../diagnostics/engine.js";
 import { loadHealthRecord, mergeScanResults, saveHealthRecord } from "../health-record.js";
@@ -355,6 +356,7 @@ export interface WriteWorkflowOptions {
 	skipLog?: boolean;
 	skipEngine?: boolean;
 	quiet?: boolean;
+	/** @deprecated Every adapter write is confined by the write gate since ITEM-139; ignored. */
 	confineAdapterWrites?: boolean;
 	resolution?: import("../workspace/resolver.js").WorkspaceResolution;
 	/** Revision observed immediately before the mutation. Checked under the write lock. */
@@ -479,7 +481,6 @@ async function writeWorkflowUnlocked(
 		skipLog,
 		skipEngine,
 		quiet,
-		confineAdapterWrites,
 		resolution,
 	} = options;
 
@@ -557,7 +558,6 @@ async function writeWorkflowUnlocked(
 			graveIssueCount: graveIssueCount > 0 ? graveIssueCount : undefined,
 			workspaceDir: resolution?.workspaceDir,
 			quiet,
-			confineWrites: confineAdapterWrites,
 		};
 		generateAdapters(root, workflow.tools, adapterOpts);
 
@@ -565,10 +565,7 @@ async function writeWorkflowUnlocked(
 		if (workflow.tools.includes("hermes")) {
 			const hermesContent = generateHermesAdapter(root);
 			if (hermesContent) {
-				const hermesPath = join(root, ".hermes", "instructions.md");
-				const hermesDir = join(hermesPath, "..");
-				if (!existsSync(hermesDir)) mkdirSync(hermesDir, { recursive: true });
-				writeFileSync(hermesPath, hermesContent, "utf-8");
+				writeGateFor(resolution?.workspaceDir ?? root).writeFile(join(root, ".hermes", "instructions.md"), hermesContent, "utf-8");
 				filesUpdated.push(".hermes/instructions.md");
 			}
 		}

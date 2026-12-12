@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { Command } from "commander";
 import { logEntry } from "../session-log.js";
 import { getLetraDir } from "./../workspace/resolver.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 
 function sanitizeTitle(title: string): string {
 	return title
@@ -26,10 +27,6 @@ export default function decisionCommand() {
 			const decisionsDir = join(getLetraDir(root), "decisions");
 			const slug = sanitizeTitle(title);
 			const filePath = join(decisionsDir, `${slug}.md`);
-
-			if (!existsSync(decisionsDir)) {
-				mkdirSync(decisionsDir, { recursive: true });
-			}
 
 			if (existsSync(filePath)) {
 				console.log(
@@ -56,7 +53,7 @@ What was decided?
 What are the trade-offs? What does this enable or prevent?
 `;
 
-			writeFileSync(filePath, content);
+			writeGateFor(root).writeFile(filePath, content);
 			logEntry(root, "decision", `Decisão registrada: ${title}`, {
 				details: { decisionFile: `.letra/decisions/${slug}.md` },
 			});

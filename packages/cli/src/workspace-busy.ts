@@ -3,7 +3,22 @@
  * reach the caller as a refusal (JSON, exit 1) with the command to repeat,
  * instead of killing the process with a stack trace and no answer.
  */
+import { WriteOutsideWorkspaceError } from "./write-gate/index.js";
+
 export const WORKSPACE_BUSY_ERROR = "WORKSPACE_TRANSACTION_BUSY";
+
+/** The refusal printed for a write the gate refused (ITEM-139 AC5). */
+export function writeOutsideRefusal(error: WriteOutsideWorkspaceError): Record<string, unknown> {
+	return {
+		outcome: "rejected",
+		reasonCode: error.code,
+		reason: error.message,
+		requestedPath: error.requestedPath,
+		realPath: error.realPath,
+		allowedRoots: error.allowedRoots,
+		humanRequired: true,
+	};
+}
 
 /** Quotes an argument so the repeated command survives bash and PowerShell. */
 function quoteArg(arg: string): string {
@@ -32,6 +47,13 @@ export function isWorkspaceBusyError(error: unknown): boolean {
  */
 export function installWorkspaceBusyHandler(argv: readonly string[] = process.argv.slice(2)): void {
 	const handle = (error: unknown) => {
+		// ITEM-139 AC5: the write gate's refusal is an answer, not a crash: the message says
+		// what was asked, where it lands and what is allowed, without a stack trace.
+		if (error instanceof WriteOutsideWorkspaceError) {
+			if (argv.includes("--json")) process.stdout.write(`${JSON.stringify(writeOutsideRefusal(error), null, 2)}\n`);
+			console.error(error.message);
+			process.exit(1);
+		}
 		if (!isWorkspaceBusyError(error)) {
 			console.error(error);
 			process.exit(1);

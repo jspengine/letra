@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { SnapshotStore } from "./snapshot.js";
 import { acStaleDetector } from "./detectors/ac-stale.js";
@@ -9,6 +9,7 @@ import { acFalsePosDetector } from "./detectors/ac-false-pos.js";
 import { missingSpecLinkDetector } from "./detectors/missing-spec-link.js";
 import { writeWorkflow } from "../commands/flow-init.js";
 import { getLetraDir } from "../workspace/resolver.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 import type { DiagnosticResult } from "./types.js";
 
 export type DiagnosticType = "info" | "warning" | "error";
@@ -97,7 +98,7 @@ export class DiagnosticEngine {
 										skipEngine: true,
 									});
 								} else {
-									writeFileSync(absPath, file.after, "utf-8");
+									writeGateFor(this.rootDir).writeFile(absPath, file.after, "utf-8");
 								}
 							}
 							newApplied.add(result.id);
@@ -156,8 +157,7 @@ export class DiagnosticEngine {
 			const fullPath = join(dataDir, dir);
 			if (!existsSync(fullPath)) {
 				try {
-					const { mkdirSync } = require("node:fs");
-					mkdirSync(fullPath, { recursive: true });
+					writeGateFor(this.rootDir).mkdir(fullPath);
 				} catch {
 					/* best effort */
 				}
