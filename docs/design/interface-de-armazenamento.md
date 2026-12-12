@@ -199,6 +199,18 @@ direção, board, hooks, MCP ou resume importar `storage/files/` ou montar o cam
 arquivo de estado. Há três exceções com motivo: o guard de hooks compara caminhos, o board
 observa o arquivo para saber de mudanças e o plano de setup mostra o arquivo que criaria.
 
+## Adaptador SQLite (ITEM-141)
+
+`storage/sqlite/` guarda o estado em `~/.letra/workspaces/<ws>/letra.db` (`node:sqlite`, WAL).
+
+- **Escolha do adaptador:** `defaultStoreFactory` usa SQLite quando o workspace tem `letra.db` e arquivos nos demais. Um workspace novo (`letra init`) nasce com `letra.db` e sem `workflow.json`, `runs.json`, `session-log.json`, `workflow.v*.json` nem `backups/`. Não há migração.
+- **Esquema:** `schema_meta`, `workflow_versions` (a definição como JSON, com `workflow_id`, `number`, `based_on_version_id`, `content_hash`), `workflow_head`, `items`, `runs`, `audit_log`, `idempotency`, `documents`. O JSON de cada linha é a única fonte; as colunas de consulta (estágio, claim, lease, status) são geradas dele e indexadas.
+- **`apply`** é `BEGIN IMMEDIATE`, lê, `decide`, grava, `COMMIT`. O lock vem antes da leitura: dois processos que leram a mesma revisão são serializados, e o segundo lê o que o primeiro gravou. Não há arquivo de lock, journal nem checagem de PID.
+- **`exclusive`** segura uma transação de escrita pela ação assíncrona; `apply` dentro dela vira SAVEPOINT. Uma `apply` chamada de dentro de um `decide` do mesmo processo (a direção lê assim) entra na transação aberta.
+- **Claim:** item e Run entram numa `apply` só (`claimOperation`); a direção é comparada de novo dentro dela, sob o lock.
+- **Documentos:** `readDocument`/`documents` guardam os snapshots de Security e o registro de saúde (`health-record.json`).
+- **Node:** `engines >=22.13`, checado em `runtime/enforce-node-version.ts` antes de qualquer outro import; `node:sqlite` só é carregado em `storage/sqlite/node-sqlite.ts`, depois de instalar o filtro de `process.emitWarning` que cala só o `ExperimentalWarning` do SQLite.
+
 ### Ainda fora da interface (fora do AC1, para o 130.6)
 
 Estes módulos ainda leem `workflow.json` direto. Não fazem parte dos chamadores do AC1, mas

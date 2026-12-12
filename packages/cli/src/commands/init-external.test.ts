@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { storedWorkflow } from "../test/stored-workflow.js";
 
 /** The governance files and templates both modes must write (ITEM-12 AC3). */
 const GOVERNANCE_FILES = [
@@ -70,7 +71,10 @@ describe("init keeps Letra data outside the project by default (ITEM-12)", () =>
 		await init(dir, { yes: true });
 
 		const dataDir = join(homeDir, ".letra", "workspaces", "meu-projeto");
-		expect(existsSync(join(dataDir, "workflow.json"))).toBe(true);
+		expect(existsSync(join(dataDir, "letra.db"))).toBe(true);
+		// ITEM-141 AC6: the state is in the database, not in files.
+		for (const gone of ["workflow.json", "runs.json", "session-log.json", "backups"])
+			expect(existsSync(join(dataDir, gone))).toBe(false);
 		expect(existsSync(join(dir, ".letra-link"))).toBe(false);
 		expect(existsSync(join(dir, ".letra"))).toBe(false);
 		const registered = JSON.parse(readFileSync(join(dataDir, "workspace.json"), "utf8"));
@@ -101,12 +105,7 @@ describe("init keeps Letra data outside the project by default (ITEM-12)", () =>
 		const { init } = await loadInit();
 		const dir = project("with-agents");
 		await init(dir, { yes: true, tool: "claude-code" });
-		const workflow = JSON.parse(
-			readFileSync(
-				join(homeDir, ".letra", "workspaces", "with-agents", "workflow.json"),
-				"utf8",
-			),
-		);
+		const workflow = storedWorkflow(join(homeDir, ".letra", "workspaces", "with-agents"));
 		expect(workflow.tools).toEqual(["claude-code"]);
 		expect(existsSync(join(dir, "CLAUDE.md"))).toBe(true);
 		// ITEM-100: nothing for the tools that were not chosen.
@@ -138,6 +137,6 @@ describe("init keeps Letra data outside the project by default (ITEM-12)", () =>
 		const old = project("old-format");
 		mkdirSync(join(old, ".letra"));
 		await init(old, { yes: true });
-		expect(existsSync(join(homeDir, ".letra", "workspaces", "old-format", "workflow.json"))).toBe(true);
+		expect(existsSync(join(homeDir, ".letra", "workspaces", "old-format", "letra.db"))).toBe(true);
 	});
 });

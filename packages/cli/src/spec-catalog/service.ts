@@ -5,6 +5,7 @@ import { getLetraDir } from "../workspace/resolver.js";
 import { loadSessionLog } from "../session-log.js";
 import { DEFAULT_CATALOG_CONFIG, type SpecCatalogConfig } from "./config.js";
 import { isDoneStage } from "../flow-definition/stage-kinds.js";
+import { operationalStore } from "../storage/index.js";
 
 export const SPEC_CATALOG_SCHEMA_VERSION = "1" as const;
 export const SPEC_CATALOG_FILE = "spec-catalog.json" as const;
@@ -625,12 +626,10 @@ export function validateSpecCatalog(root: string, workflow: Workflow | null = nu
 			if (dispMtime > catalogMtime + STALE_TOLERANCE_MS) {
 				issues.push({ code: "CATALOG_STALE", message: "spec-dispositions.json foi modificado após a geração do catálogo. Regenere com 'letra spec catalog'." });
 			}
-			const workflowPath = join(getLetraDir(root), "workflow.json");
-			if (existsSync(workflowPath)) {
-				const wfStat = statSync(workflowPath);
-				if (wfStat.mtimeMs > catalogMtime + STALE_TOLERANCE_MS) {
-					issues.push({ code: "CATALOG_STALE", message: "workflow.json foi modificado após a geração do catálogo. Regenere com 'letra spec catalog'." });
-				}
+			// ITEM-141: the workflow is in the operational store, not in a file with an mtime; it says itself when it last changed.
+			const changedAt = Date.parse(operationalStore(root).read().workflow?.updatedAt ?? "");
+			if (Number.isFinite(changedAt) && changedAt > catalogMtime + STALE_TOLERANCE_MS) {
+				issues.push({ code: "CATALOG_STALE", message: "O workflow foi modificado após a geração do catálogo. Regenere com 'letra spec catalog'." });
 			}
 		} catch {
 			// stat failures are non-fatal

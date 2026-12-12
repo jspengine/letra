@@ -2,17 +2,17 @@ import { normalizeStageZone } from "@letra/types";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Detector, DiagnosticResult } from "../types.js";
-import { getLetraDir } from "./../../workspace/resolver.js";
+import { loadWorkflow } from "../../commands/flow-init.js";
+import { getLetraDir } from "../../workspace/resolver.js";
 import { isPreparationStage } from "../../flow-definition/stage-kinds.js";
 
 export const missingSpecLinkDetector: Detector = {
 	name: "missing-spec-link",
 	async run(rootDir: string): Promise<DiagnosticResult[]> {
 		const results: DiagnosticResult[] = [];
-		const workflowFile = join(getLetraDir(rootDir), "workflow.json");
-		if (!existsSync(workflowFile)) return results;
+		const workflow = loadWorkflow(rootDir);
+		if (!workflow) return results;
 
-		const workflow = JSON.parse(readFileSync(workflowFile, "utf-8"));
 		const items = workflow.items || [];
 		const stages = workflow.stages || [];
 		const specLinks = workflow.specLinks || {};
@@ -51,7 +51,7 @@ export const missingSpecLinkDetector: Detector = {
 
 						const exact = specDirs.find((d) => d === kebab);
 						if (exact) {
-							const before = readFileSync(workflowFile, "utf-8");
+							const before = JSON.stringify(workflow, null, 2);
 							const wf = JSON.parse(before);
 							const target = wf.items.find((i: { id: string }) => i.id === item.id);
 							if (target) {
@@ -76,7 +76,7 @@ export const missingSpecLinkDetector: Detector = {
 							(d) => kebab.includes(d) || d.includes(kebab),
 						);
 						if (partial) {
-							const before = readFileSync(workflowFile, "utf-8");
+							const before = JSON.stringify(workflow, null, 2);
 							const wf = JSON.parse(before);
 							const target = wf.items.find((i: { id: string }) => i.id === item.id);
 							if (target) {

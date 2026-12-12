@@ -9,6 +9,7 @@ import { createLetraMcpServer } from "../mcp/server.js";
 import { adversaryWorkspace, cleanupAdversaryWorkspaces } from "../test/adversary-workspace.js";
 import { executorForClientName, executorForTool, preferredExecutorForTools } from "./executor-ids.js";
 import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
+import { storedWorkflow } from "../test/stored-workflow.js";
 
 // ITEM-105 (spec executor-neutro): the executor follows the tool, with no fixed default.
 
@@ -81,7 +82,7 @@ describe("the preferred executor comes from the chosen tools (AC2)", () => {
 			mkdirSync(dir, { recursive: true });
 			await init(dir, { yes: true, ...(tool ? { tool } : {}) });
 			const workspaceDir = join(homeDir, ".letra", "workspaces", name);
-			return { dir, workspaceDir, state: JSON.parse(readFileSync(join(workspaceDir, STATE_FILE), "utf8")) as { preferredExecutor?: string } };
+			return { dir, workspaceDir, state: storedWorkflow(workspaceDir) as { preferredExecutor?: string } };
 		}
 
 		it.each([

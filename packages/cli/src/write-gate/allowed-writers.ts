@@ -35,7 +35,6 @@ const OPERATIONAL_STATE: Record<string, string> = {
 		"rotating backups of the workflow written by the store, and their prune (state, ITEM-140)",
 	"workflow-versions/service.ts":
 		"workflow definitions, drafts and published versions (state, not yet behind the store)",
-	"health-record.ts": "health record (state, not yet behind the store)",
 	"orchestrator/orchestrator.ts": "the orchestrator's item locks (state, not yet behind the store)",
 	"domain-operations/service.ts":
 		"spec.md/acceptance.md edits of complete_ac and request_rework (not state; moves to the write gate, ITEM-139 PR 2)",

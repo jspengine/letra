@@ -2,7 +2,8 @@ import { normalizeStageZone } from "@letra/types";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Detector, DiagnosticResult } from "../types.js";
-import { getLetraDir } from "./../../workspace/resolver.js";
+import { loadWorkflow } from "../../commands/flow-init.js";
+import { getLetraDir } from "../../workspace/resolver.js";
 import { isPreparationStage, lastFlowStage } from "../../flow-definition/stage-kinds.js";
 
 const STALE_AC_PATTERN = /-\s\[ \]\s\*\*`([^`]+)`\*\*/g;
@@ -12,11 +13,9 @@ export const stageDriftDetector: Detector = {
 	name: "stage-drift",
 	async run(rootDir: string): Promise<DiagnosticResult[]> {
 		const results: DiagnosticResult[] = [];
-		const workflowFile = join(getLetraDir(rootDir), "workflow.json");
+		const workflow = loadWorkflow(rootDir);
+		if (!workflow) return results;
 
-		if (!existsSync(workflowFile)) return results;
-
-		const workflow = JSON.parse(readFileSync(workflowFile, "utf-8"));
 		const items = workflow.items || [];
 		const stages = workflow.stages || [];
 
@@ -51,7 +50,7 @@ export const stageDriftDetector: Detector = {
 					certainty: 0.85,
 					detector: "stage-drift",
 					autoFix: async () => {
-						const before = readFileSync(workflowFile, "utf-8");
+						const before = JSON.stringify(workflow, null, 2);
 						const newWorkflow = JSON.parse(before);
 						const target = newWorkflow.items.find(
 							(i: { id: string }) => i.id === item.id,

@@ -27,6 +27,8 @@ export function getWorkspacePath(name: string): string {
 	return join(getWorkspacesDir(), name);
 }
 
+import type { Workflow } from "../commands/flow-init.js";
+import { createSqliteStore } from "../storage/sqlite/sqlite-store.js";
 import { getDefaultHarnessSource, isHarnessDir } from "./resolution.js";
 import { governanceSkeleton } from "./governance-skeleton.js";
 
@@ -41,8 +43,9 @@ export const CANONICAL_WORKSPACE_DIRS = [
 	"cache",
 ] as const;
 
+/** `letra.db` holds the operational state (ITEM-141); there is no workflow.json, runs.json or session-log.json. */
 export const CANONICAL_WORKSPACE_FILES = [
-	"workflow.json",
+	"letra.db",
 	"workspace.json",
 	"context.md",
 	"constitution.md",
@@ -105,26 +108,36 @@ export function ensureExternalWorkspaceLayout(
 	}
 
 	const fallbackFiles: Record<string, string> = {
-		"workflow.json": JSON.stringify(
-			defaults?.workflow ?? {
-				version: "1.0",
-				name: "Workspace",
-				createdAt: new Date().toISOString(),
-				updatedAt: new Date().toISOString(),
-				stages: [],
-				items: [],
-				tools: [],
-			},
-			null,
-			2,
-		),
 		"workspace.json": JSON.stringify(defaults?.workspace ?? {}, null, 2),
 		...governanceSkeleton(),
 	};
 	for (const file of CANONICAL_WORKSPACE_FILES) {
+		if (file === "letra.db") continue;
 		const path = join(workspaceDir, file);
-		if (!existsSync(path)) writeFileSync(path, fallbackFiles[file], "utf-8");
+		if (!existsSync(path)) writeFileSync(path, fallbackFiles[file] as string, "utf-8");
 	}
+	createStateDatabase(workspaceDir, (defaults?.workflow as unknown as Workflow | undefined) ?? undefined);
+}
+
+/**
+ * ITEM-141: a workspace is born with its `letra.db`, holding the initial workflow. A
+ * workspace that already keeps its state in files (an older one) is left as it is: there
+ * is no migration, and a database next to the files would hide them.
+ */
+function createStateDatabase(workspaceDir: string, initial?: Workflow): void {
+	const database = join(workspaceDir, "letra.db");
+	if (existsSync(database) || existsSync(join(workspaceDir, "workflow.json"))) return;
+	const now = new Date().toISOString();
+	const workflow: Workflow = initial ?? {
+		version: "1.0",
+		name: "Workspace",
+		createdAt: now,
+		updatedAt: now,
+		stages: [],
+		items: [],
+		tools: [],
+	};
+	createSqliteStore(database).apply({ decide: () => ({ result: null, workflow }) });
 }
 
 /**
