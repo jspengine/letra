@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Command } from "commander";
-import backupsCommand from "./commands/backups.js";
-import { saveWorkflow, type Workflow } from "./commands/flow-init.js";
+import backupsCommand from "../../commands/backups.js";
+import { saveWorkflow, type Workflow } from "../../commands/flow-init.js";
 import { DEFAULT_BACKUP_RETENTION, pruneWorkflowBackups } from "./workflow-backups.js";
-import { fixtureDir } from "./test/workspace-fixture.js";
+import { fixtureDir } from "../../test/workspace-fixture.js";
 
 const roots: string[] = [];
 afterEach(() => {

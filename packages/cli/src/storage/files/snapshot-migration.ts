@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Item, Workflow } from "../commands/flow-init.js";
-import { commitWorkspaceTransaction } from "../domain-operations/workspace-transaction.js";
-import { getLetraDir } from "../workspace/resolver.js";
+import type { Item, Workflow } from "../../commands/flow-init.js";
+import { commitWorkspaceTransaction } from "./workspace-transaction.js";
+import { getLetraDir } from "../../workspace/resolver.js";
 import {
 	securityReportFingerprint,
 	type SecurityBaseline,
 	type SecurityReviewReport,
-} from "./scoped-review.js";
+} from "../../security/scoped-review.js";
 import {
 	buildBaselineSnapshot,
 	buildReviewSnapshot,
@@ -16,7 +16,7 @@ import {
 	snapshotSha256,
 	type SecurityBaselineRef,
 	type SecurityReviewRef,
-} from "./snapshot-store.js";
+} from "../../security/snapshot-store.js";
 
 /**
  * ITEM-88 migration: items written before the snapshots had their own files

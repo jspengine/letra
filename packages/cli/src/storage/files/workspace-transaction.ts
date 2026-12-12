@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { getLetraDir } from "../workspace/resolver.js";
+import { getLetraDir } from "../../workspace/resolver.js";
 
 export interface TransactionFileWrite { path: string; expectedHash: string | null; contents: string; }
 export interface TransactionAppend { path: string; dedupeToken: string; line: string; }
@@ -134,7 +134,8 @@ function project(root: string, journal: Journal): void {
     try { writeSync(fd, append.line.endsWith("\n") ? append.line : append.line + "\n"); } finally { closeSync(fd); }
   }
 }
-function recoverUnderLock(root: string): void {
+/** Rolls a committed journal forward; the caller holds the lock. */
+export function recoverUnderLock(root: string): void {
   const location = paths(root);
   const journal = readJournal(location.journal);
   if (!journal) return;
