@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync 
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadWorkflow, saveWorkflow, type Item, type Workflow } from "../commands/flow-init.js";
-import { setWorkspaceTransactionFailureInjectorForTests } from "../domain-operations/workspace-transaction.js";
+import { setWorkspaceTransactionFailureInjectorForTests } from "../storage/files/workspace-transaction.js";
 import { GateChecker } from "../harness/gate-checker.js";
 import { syntheticBaseline } from "../bench/fixture.js";
 import { securityReportFingerprint } from "./scoped-review.js";

@@ -1,7 +1,6 @@
-import { getLetraDir } from "../workspace/resolver.js";
 import chalk from "chalk";
 import { join, resolve } from "node:path";
-import { readFileSync, writeFileSync } from "node:fs";
+import { loadWorkflow, saveWorkflow } from "./flow-init.js";
 import {
 	createWorkflowDefinition,
 	createWorkflowDraft,
@@ -296,8 +295,9 @@ export function workflowAdaptersCommand(
 	options: { tools?: string; list?: boolean },
 ): void {
 	try {
-		const workflowPath = join(getLetraDir(root), "workflow.json");
-		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
+		// ITEM-140: read and written through the operational store.
+		const workflow = loadWorkflow(root);
+		if (!workflow) throw new Error("No workflow");
 
 		if (options.list || !options.tools) {
 			console.log(chalk.bold(`Adapters ativos: ${workflow.tools?.join(", ") ?? "nenhum"}`));
@@ -306,7 +306,7 @@ export function workflowAdaptersCommand(
 
 		workflow.tools = options.tools.split(",").map((t: string) => t.trim());
 		workflow.updatedAt = new Date().toISOString();
-		writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
+		saveWorkflow(root, workflow);
 		console.log(chalk.green(`✓ Adapters atualizados: ${workflow.tools.join(", ")}`));
 	} catch (error) {
 		console.log(chalk.red(`Erro: ${(error as Error).message}`));
@@ -322,8 +322,9 @@ export function workflowLocationsCommand(
 	options: { add?: string; remove?: string; list?: boolean },
 ): void {
 	try {
-		const workflowPath = join(getLetraDir(root), "workflow.json");
-		const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
+		// ITEM-140: read and written through the operational store.
+		const workflow = loadWorkflow(root);
+		if (!workflow) throw new Error("No workflow");
 
 		if (options.list || (!options.add && !options.remove)) {
 			const locations = workflow.locations ?? [];
@@ -341,16 +342,16 @@ export function workflowLocationsCommand(
 		if (!workflow.locations) workflow.locations = [];
 
 		if (options.add) {
-			workflow.locations.push({ id: `${workflow.locations.length + 1}`, path: options.add, label: options.add });
+			workflow.locations.push({ id: `${workflow.locations.length + 1}`, path: options.add, label: options.add, adapters: [] });
 			workflow.updatedAt = new Date().toISOString();
-			writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
+			saveWorkflow(root, workflow);
 			console.log(chalk.green(`✓ Location adicionada: ${options.add}`));
 		}
 
 		if (options.remove) {
-			workflow.locations = workflow.locations.filter((l: any) => l.id !== options.remove && l.path !== options.remove);
+			workflow.locations = workflow.locations.filter((l) => l.id !== options.remove && l.path !== options.remove);
 			workflow.updatedAt = new Date().toISOString();
-			writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
+			saveWorkflow(root, workflow);
 			console.log(chalk.green(`✓ Location removida: ${options.remove}`));
 		}
 	} catch (error) {

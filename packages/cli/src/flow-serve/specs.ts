@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Workflow } from "../commands/flow-init.js";
 import { validateSpecStructure } from "../validation/structure.js";
 import { getLetraDir } from "./../workspace/resolver.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 import { readSpecCatalog } from "../spec-catalog/service.js";
 
 export interface ResolvedSpec {
@@ -57,14 +58,12 @@ export function stripSitrepSnapshots(content: string): string {
 }
 
 export function writeSpec(workspaceDir: string, id: string, content: string): void {
-	const specDir = join(workspaceDir, "specs", id);
-	if (!existsSync(specDir)) mkdirSync(specDir, { recursive: true });
-	writeFileSync(join(specDir, "spec.md"), content, "utf-8");
+	writeGateFor(workspaceDir).writeFile(join(workspaceDir, "specs", id, "spec.md"), content, "utf-8");
 }
 
 export function clearSpec(workspaceDir: string, id: string): void {
 	const specFile = join(workspaceDir, "specs", id, "spec.md");
-	if (existsSync(specFile)) writeFileSync(specFile, "", "utf-8");
+	if (existsSync(specFile)) writeGateFor(workspaceDir).writeFile(specFile, "", "utf-8");
 }
 
 export function validateSpec(workspaceDir: string, id: string) {

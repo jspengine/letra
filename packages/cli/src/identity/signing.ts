@@ -1,8 +1,9 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { join } from "node:path";
 import { getLetraDir } from "../workspace/resolver.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 import { resolveLocalIdentity } from "./service.js";
 
 export interface SignedOperationProof {
@@ -24,18 +25,19 @@ function proofPayload(root: string, actor: string, operation: string, details: u
 function privateKeyFor(root: string) {
 	const directory = keyDirectory(root);
 	const path = join(directory, "private.pem");
-	mkdirSync(directory, { recursive: true });
+	const gate = writeGateFor(root);
+	gate.mkdir(directory);
 	if (!existsSync(path)) {
 		const keys = generateKeyPairSync("ed25519", {
 			privateKeyEncoding: { type: "pkcs8", format: "pem" },
 			publicKeyEncoding: { type: "spki", format: "pem" },
 		});
-		try { writeFileSync(path, keys.privateKey, { flag: "wx", mode: 0o600 }); }
+		try { gate.writeFile(path, keys.privateKey, { flag: "wx", mode: 0o600 }); }
 		catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
 	}
 	const privateKey = createPrivateKey(readFileSync(path));
 	const publicPath = join(directory, "public.pem");
-	if (!existsSync(publicPath)) writeFileSync(publicPath, createPublicKey(privateKey).export({ type: "spki", format: "pem" }), { flag: "wx" });
+	if (!existsSync(publicPath)) gate.writeFile(publicPath, createPublicKey(privateKey).export({ type: "spki", format: "pem" }), { flag: "wx" });
 	return privateKey;
 }
 
@@ -57,7 +59,6 @@ export function assertSignedOperation(root: string, actor: string, operation: st
 	const valid = verify(null, proofPayload(root, actor, operation, details, proof.issuedAt, proof.nonce), createPublicKey(readFileSync(publicPath)), Buffer.from(proof.signature, "base64url"));
 	if (!valid) throw new Error("SIGNED_OPERATION_INVALID");
 	const usedDirectory = join(keyDirectory(root), "used");
-	mkdirSync(usedDirectory, { recursive: true });
-	try { writeFileSync(join(usedDirectory, proof.nonce), proof.issuedAt, { flag: "wx", mode: 0o600 }); }
+	try { writeGateFor(root).writeFile(join(usedDirectory, proof.nonce), proof.issuedAt, { flag: "wx", mode: 0o600 }); }
 	catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("SIGNED_OPERATION_REPLAYED"); throw error; }
 }

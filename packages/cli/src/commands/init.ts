@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,8 @@ import {
 } from "../workspace/index.js";
 import { clearWorkspaceCache } from "./../workspace/resolver.js";
 import { addFolder } from "../workspace/folders.js";
+import type { WriteGate } from "../write-gate/index.js";
+import { writeGateForNewWorkspace } from "../write-gate/workspace.js";
 import { findWorkspacesForFolder } from "../workspace/find.js";
 import { resolveCliActor } from "../identity/agent-runtime.js";
 import { PUBLISH_INITIAL_VERSION_COMMAND, prepareInitialWorkflowVersion, publishInitialWorkflowVersion } from "../workflow-versions/bootstrap.js";
@@ -243,13 +245,13 @@ async function chooseSetup(root: string, options: InitOptions, flags: ValidInitF
 }
 
 /** Writes the governance skeletons and heuristics config into a data dir (ITEM-101). */
-function writeGovernanceTemplates(dataDir: string, lang: string | null, projectType: string): void {
-	mkdirSync(join(dataDir, "decisions"), { recursive: true });
-	mkdirSync(join(dataDir, "specs"), { recursive: true });
+function writeGovernanceTemplates(gate: WriteGate, dataDir: string, lang: string | null, projectType: string): void {
+	gate.mkdir(join(dataDir, "decisions"));
+	gate.mkdir(join(dataDir, "specs"));
 	for (const [file, content] of Object.entries(governanceSkeleton(lang))) {
-		writeFileSync(join(dataDir, file), content, "utf-8");
+		gate.writeFile(join(dataDir, file), content, "utf-8");
 	}
-	writeFileSync(join(dataDir, "config.json"), adaptConfig(projectType));
+	gate.writeFile(join(dataDir, "config.json"), adaptConfig(projectType));
 }
 
 /** ITEM-101: which governance files still have nothing in them, so the person knows what to fill. */
@@ -281,18 +283,18 @@ function printToolSummary(root: string, setup: InitSetup): void {
  * Undoes a failed external init: the workspace directory (with its registered folder) and the
  * adapter files this run created in the project. What the project already had is left alone.
  */
-function undoExternalInit(root: string, workspaceDir: string, created: string[]): void {
+function undoExternalInit(gate: WriteGate, root: string, workspaceDir: string, created: string[]): void {
 	try {
-		rmSync(workspaceDir, { recursive: true, force: true });
+		gate.remove(workspaceDir, { recursive: true });
 	} catch {
 		// Best effort: the original error is what the person needs to see.
 	}
 	for (const relative of created) {
 		const path = join(root, relative);
-		rmSync(path, { force: true });
+		gate.remove(path);
 		for (let dir = dirname(path); dir !== root && dir.startsWith(root); dir = dirname(dir)) {
 			try {
-				rmdirSync(dir);
+				gate.removeEmptyDir(dir);
 			} catch {
 				break;
 			}
@@ -351,12 +353,14 @@ async function initExternal(
 	const candidates = allAdapterFiles();
 	const presentBefore = new Set(candidates.filter((file) => existsSync(join(root, file))));
 	const createdByThisRun = () => candidates.filter((file) => existsSync(join(root, file)) && !presentBefore.has(file));
+	// ITEM-139: the one place the write gate receives a new root: the workspace init creates and the folder it registers.
+	const gate = writeGateForNewWorkspace(workspaceDir, [root]);
 	try {
-		mkdirSync(root, { recursive: true });
-		const { info } = initWorkspace(name);
+		gate.mkdir(root);
+		const { info } = initWorkspace(name, gate);
 		const lang = detectLanguage(root);
 		// ITEM-12 AC3: the same governance files and templates as the local mode.
-		writeGovernanceTemplates(workspaceDir, lang, setup.projectType);
+		writeGovernanceTemplates(gate, workspaceDir, lang, setup.projectType);
 		// 130.1: the folder where init ran is the first folder of the workspace. No link file, no .letra/.
 		addFolder(slugifyWorkspaceName(name), root);
 		const workflow = externalWorkspaceWorkflow(name, root, info.harnessVersion);
@@ -366,7 +370,7 @@ async function initExternal(
 		const preferredExecutor = preferredExecutorForTools(setup.tools);
 		if (preferredExecutor) workflow.preferredExecutor = preferredExecutor;
 		if (lang) workflow.language = lang;
-		writeFileSync(join(workspaceDir, "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
+		gate.writeFile(join(workspaceDir, "workflow.json"), JSON.stringify(workflow, null, 2), "utf-8");
 		// ITEM-19 AC3: instruction files already in the project (e.g. from a
 		// previous workspace) become the new workspace's bootstrap.
 		const { regenerateWorkspaceAdapters } = await import("./sync.js");
@@ -400,7 +404,7 @@ async function initExternal(
 	} catch (error) {
 		spinner.fail(chalk.red("Failed to create workspace"));
 		if (error instanceof Error) console.error(chalk.red(`  ${error.message}`));
-		undoExternalInit(root, workspaceDir, createdByThisRun());
+		undoExternalInit(gate, root, workspaceDir, createdByThisRun());
 		process.exitCode = 1;
 		return;
 	}

@@ -1,5 +1,5 @@
 import { normalizeStageZone } from "@letra/types";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { addFolder } from "../../workspace/folders.js";
 import type {

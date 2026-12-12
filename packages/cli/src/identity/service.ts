@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { getLetraDir } from "../workspace/resolver.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 
 export interface LocalIdentity {
 	id: string;
@@ -57,8 +58,7 @@ export function resolveLocalIdentity(workspaceRoot: string): LocalIdentity {
 		createdAt: new Date().toISOString(),
 	};
 
-	mkdirSync(identityDir, { recursive: true });
-	writeFileSync(identityPath, JSON.stringify(identity, null, 2), "utf8");
+	writeGateFor(workspaceRoot).writeFile(identityPath, JSON.stringify(identity, null, 2), "utf8");
 
 	return identity;
 }

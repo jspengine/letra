@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { getLetraDir } from "../../workspace/resolver.js";
+import { writeGateFor } from "../../write-gate/workspace.js";
 import type { Detector, DiagnosticResult } from "../types.js";
 
 const REQUIRED_DIRS = [
@@ -44,7 +45,7 @@ export const missingDirDetector: Detector = {
 				for (const required of REQUIRED_DIRS) {
 					const dirPath = join(dataDir, required.path);
 					if (existsSync(dirPath)) continue;
-					mkdirSync(dirPath, { recursive: true });
+					writeGateFor(rootDir).mkdir(dirPath);
 					dirs.push(required.path);
 				}
 				return {

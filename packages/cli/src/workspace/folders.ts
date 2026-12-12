@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { writeGateForWorkspace } from "../write-gate/workspace.js";
 import { getWorkspacePath } from "./index.js";
 import { parseWorkspaceFile, type WorkspaceFile, type WorkspaceFolder } from "./schema.js";
 
@@ -35,16 +36,9 @@ export function describeFolder(path: string): { path: string; remote?: string; i
 	return { path: root, ...(remote ? { remote } : {}), isRepository: true };
 }
 
-/** Atomic rewrite: temporary file, then rename, so a failure never leaves a half-written file. */
+/** Verified rewrite through the write gate (ITEM-139): a failure never leaves a half-written file. */
 function writeWorkspaceFile(file: string, content: WorkspaceFile): void {
-	const tmp = `${file}.${process.pid}.tmp`;
-	try {
-		writeFileSync(tmp, `${JSON.stringify(content, null, 2)}\n`, "utf-8");
-		renameSync(tmp, file);
-	} catch (error) {
-		if (existsSync(tmp)) unlinkSync(tmp);
-		throw error;
-	}
+	writeGateForWorkspace(dirname(file)).replaceFile(file, `${JSON.stringify(content, null, 2)}\n`);
 }
 
 function workspaceFilePath(workspaceName: string): string {

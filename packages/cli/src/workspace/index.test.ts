@@ -7,6 +7,7 @@ import {
 	CANONICAL_WORKSPACE_FILES,
 	ensureExternalWorkspaceLayout,
 } from "./index.js";
+import { writeGateForNewWorkspace } from "../write-gate/workspace.js";
 
 const dirs: string[] = [];
 
@@ -35,7 +36,7 @@ describe("external workspace layout", () => {
 				items: [],
 				tools: [],
 			},
-		});
+		}, writeGateForNewWorkspace(dataDir));
 
 		for (const dir of CANONICAL_WORKSPACE_DIRS) {
 			expect(existsSync(join(dataDir, dir))).toBe(true);

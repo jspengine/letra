@@ -1,11 +1,11 @@
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { logEntry } from "../session-log.js";
 import type { PhaseDef } from "../harness/types.js";
 import type { Item } from "../commands/flow-init.js";
 import { GateChecker } from "../harness/gate-checker.js";
 import { getLetraDir } from "./../workspace/resolver.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 
 export interface PhaseActionResult {
 	ok: boolean;
@@ -39,8 +39,6 @@ export class PhaseActionRunner {
 						break;
 					}
 					case "agent-prompt": {
-						const promptDir = getLetraDir(root);
-						if (!existsSync(promptDir)) mkdirSync(promptDir, { recursive: true });
 						const content = [
 							`# Phase Prompt: ${phaseDef.label}`,
 							"",
@@ -50,7 +48,7 @@ export class PhaseActionRunner {
 							`Item: ${item.id}`,
 							`Phase: ${phaseDef.id}`,
 						].join("\n");
-						writeFileSync(join(getLetraDir(root), "phase-prompt.md"), content, "utf-8");
+						writeGateFor(root).writeFile(join(getLetraDir(root), "phase-prompt.md"), content, "utf-8");
 						const label = `agent-prompt: ${action.prompt}`;
 						results.push(label);
 						logEntry(root, "system", `action:${label}`, {
@@ -61,14 +59,13 @@ export class PhaseActionRunner {
 					}
 					case "generate-report": {
 						const reportDir = join(getLetraDir(root), "reports");
-						if (!existsSync(reportDir)) mkdirSync(reportDir, { recursive: true });
 						const reportContent = [
 							`# Report: ${item.id} - ${phaseDef.label}`,
 							`Generated: ${new Date().toISOString()}`,
 							`Template: ${action.template}`,
 						].join("\n");
 						const reportPath = join(reportDir, `${item.id}-${phaseDef.id}.md`);
-						writeFileSync(reportPath, reportContent, "utf-8");
+						writeGateFor(root).writeFile(reportPath, reportContent, "utf-8");
 						const label = `generate-report: ${action.template}`;
 						results.push(label);
 						logEntry(root, "system", `action:${label}`, {
@@ -83,7 +80,7 @@ export class PhaseActionRunner {
 							details: { phase: phaseDef.id },
 						});
 						const notifyPath = join(getLetraDir(root), "human-notify.md");
-						writeFileSync(
+						writeGateFor(root).writeFile(
 							notifyPath,
 							`# Human Notification\n\n${action.message}\n\nItem: ${item.id}\nPhase: ${phaseDef.id}`,
 							"utf-8",
