@@ -1,9 +1,14 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { getLetraDir } from "../workspace/resolver.js";
+import type { Workflow } from "../commands/flow-init.js";
+import { operationalStore } from "../storage/index.js";
 import type { WriteGate } from "../write-gate/index.js";
 import { writeGateFor } from "../write-gate/workspace.js";
 import type { Snapshot } from "./types.js";
+
+/** The logical name diagnostics give the workflow in a fix; it is never a file on disk. */
+const WORKFLOW_DOCUMENT = ".letra/workflow.json";
 
 const SNAPSHOTS_DIR = "snapshots";
 const MAX_SNAPSHOTS = 20;
@@ -55,8 +60,7 @@ export class SnapshotStore {
 		const snapshot: Snapshot = JSON.parse(readFileSync(filePath, "utf-8"));
 		const restoredFiles: string[] = [];
 		for (const file of snapshot.files) {
-			const absolutePath = join(this.rootDir, file.path);
-			this.gate.writeFile(absolutePath, file.before, "utf-8");
+			this.write(file.path, file.before);
 			restoredFiles.push(file.path);
 		}
 		return { ok: true, restoredFiles };
@@ -70,11 +74,23 @@ export class SnapshotStore {
 		const snapshot: Snapshot = JSON.parse(readFileSync(filePath, "utf-8"));
 		const redoneFiles: string[] = [];
 		for (const file of snapshot.files) {
-			const absolutePath = join(this.rootDir, file.path);
-			this.gate.writeFile(absolutePath, file.after, "utf-8");
+			this.write(file.path, file.after);
 			redoneFiles.push(file.path);
 		}
 		return { ok: true, redoneFiles };
+	}
+
+	/**
+	 * The workflow is state, not a file of the project: the diagnostics name it by the logical
+	 * path `.letra/workflow.json`, and it goes back through the operational store (ITEM-141).
+	 */
+	private write(path: string, contents: string): void {
+		if (path === WORKFLOW_DOCUMENT) {
+			const workflow = JSON.parse(contents) as Workflow;
+			operationalStore(this.rootDir).apply({ decide: () => ({ result: null, workflow }) });
+			return;
+		}
+		this.gate.writeFile(join(this.rootDir, path), contents, "utf-8");
 	}
 
 	list(): Snapshot[] {

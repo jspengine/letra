@@ -1,7 +1,8 @@
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Detector, DiagnosticResult } from "../types.js";
-import { getLetraDir } from "./../../workspace/resolver.js";
+import { loadWorkflow } from "../../commands/flow-init.js";
+import { getLetraDir } from "../../workspace/resolver.js";
 
 const ITEM_REF_PATTERN = /\bITEM-\d+\b/g;
 const API_REF_PATTERN = /\/api\/[a-z][a-z-\/]*(?=["\s)])/gi;
@@ -15,7 +16,7 @@ export const crossSpecDepDetector: Detector = {
 		if (!existsSync(specsDir)) return results;
 
 		const specs = new Map<string, { content: string; updatedAt: string }>();
-		const itemToSpec = loadItemToSpec(join(getLetraDir(rootDir), "workflow.json"));
+		const itemToSpec = loadItemToSpec(rootDir);
 
 		const dirs = readdirSync(specsDir, { withFileTypes: true }).filter(
 			(d) => d.isDirectory() && !d.name.startsWith("_"),
@@ -54,11 +55,11 @@ export const crossSpecDepDetector: Detector = {
 	},
 };
 
-function loadItemToSpec(workflowPath: string): Map<string, string> {
+function loadItemToSpec(rootDir: string): Map<string, string> {
 	const map = new Map<string, string>();
 	try {
-		const wf = JSON.parse(readFileSync(workflowPath, "utf-8"));
-		if (wf.items) {
+		const wf = loadWorkflow(rootDir);
+		if (wf?.items) {
 			for (const item of wf.items) {
 				if (item.id && item.spec) {
 					map.set(item.id, item.spec);

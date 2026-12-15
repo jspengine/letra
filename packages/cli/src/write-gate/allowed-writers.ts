@@ -18,6 +18,12 @@ const GATE: Record<string, string> = {
  * backups, the transaction journal and its locks) happens in `storage/files/`; the
  * callers go through `storage/index.ts`. One entry per file, with what it writes.
  */
+/** Writes that cannot go through the gate. */
+const NOT_GATEABLE: Record<string, string> = {
+	"runtime/enforce-node-version.ts":
+		"writeSync to stderr (fd 2) before process.exit when Node is too old; not a file, and must be synchronous (ITEM-141)",
+};
+
 const OPERATIONAL_STATE: Record<string, string> = {
 	"storage/files/file-store.ts":
 		"file adapter of the operational store: the legacy runs.json.lock (state, ITEM-140)",
@@ -29,7 +35,6 @@ const OPERATIONAL_STATE: Record<string, string> = {
 		"rotating backups of the workflow written by the store, and their prune (state, ITEM-140)",
 	"workflow-versions/service.ts":
 		"workflow definitions, drafts and published versions (state, not yet behind the store)",
-	"health-record.ts": "health record (state, not yet behind the store)",
 	"orchestrator/orchestrator.ts": "the orchestrator's item locks (state, not yet behind the store)",
 	"domain-operations/service.ts":
 		"spec.md/acceptance.md edits of complete_ac and request_rework (not state; moves to the write gate, ITEM-139 PR 2)",
@@ -55,6 +60,7 @@ const TEST_SUPPORT: Record<string, string> = {
 export const ALLOWED_FS_WRITERS: Readonly<Record<string, string>> = {
 	...GATE,
 	...OPERATIONAL_STATE,
+	...NOT_GATEABLE,
 	...TEST_SUPPORT,
 };
 

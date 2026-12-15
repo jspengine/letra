@@ -3,15 +3,15 @@ import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Detector, DiagnosticResult } from "../types.js";
 import { searchInSource, walkDir } from "../shared/file-search.js";
-import { getLetraDir } from "./../../workspace/resolver.js";
+import { loadWorkflow } from "../../commands/flow-init.js";
+import { getLetraDir } from "../../workspace/resolver.js";
 
 const DONE_AC_PATTERN = /-\s\[x\]\s\*\*`([^`]+)`\*\*/g;
 
-function loadActiveStages(workflowPath: string): Set<string> {
+function loadActiveStages(rootDir: string): Set<string> {
 	try {
-		const raw = readFileSync(workflowPath, "utf-8");
-		const wf = JSON.parse(raw);
-		const stages = wf.stages || [];
+		const wf = loadWorkflow(rootDir);
+		const stages = wf?.stages || [];
 		const hasZoneInfo = stages.some((s: { zone?: string }) => s.zone);
 		const active = new Set<string>();
 		if (hasZoneInfo) {
@@ -43,13 +43,12 @@ export const specCodeDriftDetector: Detector = {
 	devOnly: true,
 	async run(rootDir: string): Promise<DiagnosticResult[]> {
 		const results: DiagnosticResult[] = [];
-		const workflowPath = join(getLetraDir(rootDir), "workflow.json");
 		const specsDir = join(getLetraDir(rootDir), "specs");
 
-		if (!existsSync(workflowPath) || !existsSync(specsDir)) return results;
+		if (!loadWorkflow(rootDir) || !existsSync(specsDir)) return results;
 
-		const activeStages = loadActiveStages(workflowPath);
-		const specStages = loadSpecStages(workflowPath);
+		const activeStages = loadActiveStages(rootDir);
+		const specStages = loadSpecStages(rootDir);
 		const specDirs = readdirSync(specsDir, { withFileTypes: true }).filter(
 			(d) => d.isDirectory() && !d.name.startsWith("_"),
 		);
@@ -99,12 +98,11 @@ export const specCodeDriftDetector: Detector = {
 	},
 };
 
-function loadSpecStages(workflowPath: string): Map<string, string> {
+function loadSpecStages(rootDir: string): Map<string, string> {
 	const map = new Map<string, string>();
 	try {
-		const raw = readFileSync(workflowPath, "utf-8");
-		const wf = JSON.parse(raw);
-		if (!wf.items || !Array.isArray(wf.items)) return map;
+		const wf = loadWorkflow(rootDir);
+		if (!wf?.items || !Array.isArray(wf.items)) return map;
 		for (const item of wf.items) {
 			if (item.spec && item.stage) {
 				map.set(item.spec, item.stage);

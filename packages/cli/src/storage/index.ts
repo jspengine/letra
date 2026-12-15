@@ -2,26 +2,46 @@
  * ITEM-140: the one composition point of the operational store.
  *
  * Every caller gets its store from `operationalStore(root)`. Production uses
- * the file adapter; a test (or, in 130.6, the SQLite adapter) installs another
- * factory with `useOperationalStore`. No other module picks an adapter.
+ * SQLite when the workspace has a `letra.db` and files otherwise (ITEM-141); a
+ * test installs another factory with `useOperationalStore`. No other module picks an adapter.
  */
-import { resolve } from "node:path";
-import { resolveDataDir } from "../workspace/resolver.js";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { getLetraDir, resolveDataDir } from "../workspace/resolver.js";
 import { createFileStore } from "./files/file-store.js";
 import type { OperationalStore } from "./operational-store.js";
+import { createSqliteStore } from "./sqlite/sqlite-store.js";
 
 export type OperationalStoreFactory = (workspaceRoot: string) => OperationalStore;
 
 export const fileStoreFactory: OperationalStoreFactory = createFileStore;
 
-let factory: OperationalStoreFactory = fileStoreFactory;
+/** ITEM-141: `letra.db` inside the workspace data dir. */
+export function databasePath(workspaceRoot: string): string {
+	return join(getLetraDir(workspaceRoot), "letra.db");
+}
+
+export const sqliteStoreFactory: OperationalStoreFactory = (workspaceRoot) =>
+	createSqliteStore(databasePath(workspaceRoot));
+
+/**
+ * The default: a workspace that has a `letra.db` keeps its state there, any other
+ * keeps the files it always had. There is no migration (ADR of the epic 130): a
+ * workspace is born with one or the other.
+ */
+export const defaultStoreFactory: OperationalStoreFactory = (workspaceRoot) =>
+	existsSync(databasePath(workspaceRoot))
+		? sqliteStoreFactory(workspaceRoot)
+		: fileStoreFactory(workspaceRoot);
+
+let factory: OperationalStoreFactory = defaultStoreFactory;
 /** Stores of a non-default factory, one per workspace data dir (an in-memory store must outlive a call). */
 let cache = new Map<string, OperationalStore>();
 
 /** The operational store of the workspace at `workspaceRoot`. */
 export function operationalStore(workspaceRoot: string): OperationalStore {
 	const root = resolve(workspaceRoot);
-	if (factory === fileStoreFactory) return createFileStore(root);
+	if (factory === defaultStoreFactory) return defaultStoreFactory(root);
 	const key = resolve(resolveDataDir(root) ?? root);
 	let store = cache.get(key);
 	if (!store) {

@@ -52,7 +52,13 @@ import {
   shellArg,
 } from "./operation-commands.js";
 import { generateAdapters } from "../adapters/generate.js";
-import { loadWorkflow, MAX_STORED_REWORKS, writeWorkflow } from "../commands/flow-init.js";
+import {
+  loadWorkflow,
+  MAX_STORED_REWORKS,
+  runWorkflowDiagnostics,
+  saveWorkflow,
+  writeWorkflow,
+} from "../commands/flow-init.js";
 import { entryStage, type StageKind } from "../flow-definition/stage-kinds.js";
 import { validate, type ValidationSummary } from "../commands/validate.js";
 import { resolveActiveFlow } from "../flow-definition/resolve.js";
@@ -2345,42 +2351,73 @@ async function claimOperationLocked(
   const capturesBaseline = (stage?.hooks?.on_enter ?? []).some(
     (hook) => hook.auto && hook.action === "capture_baseline",
   );
-  if (capturesBaseline && !isUsableBaseline(item.securityBaselineRef))
-    stageItemBaseline(
-      workflow,
-      item,
-      captureSecurityBaseline(securityExecutionRoot(workspaceRoot, workflow)),
-    );
-  // ITEM-58 AC1: item claim and Run are written under one workspace lock,
-  // taken before any write, so a busy lock refuses cleanly instead of leaving
-  // the item claimed without a Run; a failed Run write undoes the claim.
-  const pristine = loadWorkflow(workspaceRoot);
+  // The baseline is captured before the lock (it reads the source tree) and staged
+  // on the workflow the transaction writes.
+  const baseline =
+    capturesBaseline && !isUsableBaseline(item.securityBaselineRef)
+      ? captureSecurityBaseline(securityExecutionRoot(workspaceRoot, workflow))
+      : null;
+  // ITEM-58 AC1, ITEM-141 AC3: the item claim and its Run are ONE store change.
+  // The store takes its write lock before it reads (BEGIN IMMEDIATE in SQLite), so two
+  // sessions claiming the same item are serialized and the second one reads the first
+  // one's claim; the direction is compared again inside, under the lock. A busy store
+  // refuses cleanly, and nothing of the claim survives without its Run: in SQLite the
+  // whole change rolls back, and a store that cannot (files) restores the item.
+  let pristine: Workflow | null = null;
   let after: AgentDirectionSnapshot = before;
   let claimedRun: RunEntity | undefined;
   let lockedOutcome: OperationResult | null;
   try {
-    lockedOutcome = await operationalStore(workspaceRoot).exclusive(async (): Promise<OperationResult | null> => {
-    workflow.updatedAt = now.toISOString();
-    const writeResult = await writeWorkflow(workspaceRoot, {
-      workflow,
-      source: "flow-claim",
-      itemId: item.id,
-      skipSitrep: true,
-      skipLog: true,
-      skipAdapters: true,
-      quiet: true,
-      confineAdapterWrites: true,
-      expectedRevision: before.revision,
-    });
-    if (!writeResult.ok)
-      return rejected(
-        workspaceRoot,
-        before,
-        "CLAIM_WRITE_FAILED",
-        writeResult.error ?? "Falha ao persistir claim.",
-        input,
-        subject,
-      );
+    lockedOutcome = operationalStore(workspaceRoot).apply<OperationResult | null>({
+      decide: (): { result: OperationResult | null } => {
+    // Same direction the operations compare (ITEM-39), now read under the write lock.
+    const lockedDirection = resolveOperationDirection(workspaceRoot, { itemId: item.id });
+    if (lockedDirection.revision !== before.revision)
+      return {
+        result: rejected(
+          workspaceRoot,
+          before,
+          "CLAIM_WRITE_FAILED",
+          `DIRECTION_STALE: expected ${before.revision}, current ${lockedDirection.revision}`,
+          input,
+          subject,
+        ),
+      };
+    // ITEM-141 AC8: the claim is built on the workflow as it is now, under the lock,
+    // and changes only the claimed item. The workflow read before the lock may miss
+    // a change another session committed to a different item since then; the
+    // direction compared above is scoped to this item and would not notice it.
+    pristine = loadWorkflow(workspaceRoot);
+    const current = loadWorkflow(workspaceRoot);
+    const currentItem = current?.items.find((candidate) => candidate.id === item.id);
+    if (!current || !currentItem)
+      return {
+        result: rejected(
+          workspaceRoot,
+          before,
+          "CLAIM_WRITE_FAILED",
+          `Item ${item.id} não encontrado no estado atual do workspace.`,
+          input,
+          subject,
+        ),
+      };
+    copyClaimFields(item, currentItem);
+    if (baseline) stageItemBaseline(current, currentItem, baseline);
+    current.updatedAt = now.toISOString();
+    try {
+      saveWorkflow(workspaceRoot, current);
+    } catch (error) {
+      return {
+        result: rejected(
+          workspaceRoot,
+          before,
+          "CLAIM_WRITE_FAILED",
+          error instanceof Error ? error.message : "Falha ao persistir claim.",
+          input,
+          subject,
+        ),
+      };
+    }
     after = directionForOperation(workspaceRoot, input);
     if (item.workflowVersionId) {
       const nowIso = now.toISOString();
@@ -2487,37 +2524,34 @@ async function claimOperationLocked(
         // ITEM-58 AC1: the item claim must not survive without its Run.
         let undone = false;
         if (pristine) {
-          const restored = await writeWorkflow(workspaceRoot, {
-            workflow: pristine,
-            source: "flow-claim",
-            itemId: item.id,
-            skipSitrep: true,
-            skipLog: true,
-            skipAdapters: true,
-            quiet: true,
-            confineAdapterWrites: true,
-            expectedRevision: directionForOperation(workspaceRoot, input).revision,
-          });
-          undone = restored.ok;
+          try {
+            saveWorkflow(workspaceRoot, pristine);
+            undone = true;
+          } catch {
+            undone = false;
+          }
         }
         const cause = error instanceof Error ? error.message : "Falha ao persistir a Run do claim.";
-        return rejected(
-          workspaceRoot,
-          before,
-          "RUN_CLAIM_WRITE_FAILED",
-          undone
-            ? `${cause} O claim do item foi desfeito; repita o comando.`
-            : `${cause} Não foi possível desfazer o claim do item.`,
-          input,
-          subject,
-          { nextCommand: claimCommand(item.id, actorForClaim, input.capability, input, before.revision) },
-        );
+        return {
+          result: rejected(
+            workspaceRoot,
+            before,
+            "RUN_CLAIM_WRITE_FAILED",
+            undone
+              ? `${cause} O claim do item foi desfeito; repita o comando.`
+              : `${cause} Não foi possível desfazer o claim do item.`,
+            input,
+            subject,
+            { nextCommand: claimCommand(item.id, actorForClaim, input.capability, input, before.revision) },
+          ),
+        };
       }
     }
-      return null;
+      return { result: null };
+      },
     });
   } catch (error) {
-    if (!(error instanceof Error) || error.message !== "WORKSPACE_TRANSACTION_BUSY") throw error;
+    if (!(error instanceof Error) || !error.message.startsWith("WORKSPACE_TRANSACTION_BUSY")) throw error;
     return rejected(
       workspaceRoot,
       before,
@@ -2529,6 +2563,8 @@ async function claimOperationLocked(
     );
   }
   if (lockedOutcome) return lockedOutcome;
+  // The scan that followed every claim write (health record, auto-fix) runs once it has committed.
+  await runWorkflowDiagnostics(workspaceRoot, undefined, true);
   const entry = audit(workspaceRoot, "agent_claim_requested", before, {
     outcome: "accepted",
     reasonCode: "CLAIM_ACCEPTED",
@@ -2780,7 +2816,9 @@ export async function nextWorkOperation(
         expectedRevision: (await retryBusy(() => directionForOperation(workspaceRoot, { itemId: item.id }))).revision,
         ...(input.idempotencyKey ? { idempotencyKey: `${input.idempotencyKey}:${item.id}` } : {}),
       });
-      if (claimed.reasonCode !== "WORKSPACE_BUSY") break;
+      // Busy, or another claim committed between reading the revision and the claim (ITEM-141):
+      // read the revision again; the retry then sees that claim and refuses with CLAIM_CONFLICT.
+      if (claimed.reasonCode !== "WORKSPACE_BUSY" && claimed.reasonCode !== "DIRECTION_STALE") break;
       await new Promise((done) => setTimeout(done, 40 + busy * 30));
     }
     if (claimed?.outcome === "accepted") {
@@ -3249,6 +3287,28 @@ function isUsableBaseline(
   ref: Workflow["items"][number]["securityBaselineRef"],
 ): boolean {
   return isUsableBaselineRef(ref);
+}
+
+/**
+ * ITEM-141 AC8: the fields a claim sets on its item, copied from the item the
+ * claim validated onto the same item as the transaction reads it. Nothing else of
+ * the workflow comes from the copy read before the lock.
+ */
+function copyClaimFields(from: Item, to: Item): void {
+  to.claimedBy = from.claimedBy;
+  to.claimedAt = from.claimedAt;
+  to.claimExecutorId = from.claimExecutorId;
+  to.claimCapability = from.claimCapability;
+  to.claimRevision = from.claimRevision;
+  to.claimTtlMinutes = from.claimTtlMinutes;
+  to.claimExpiresAt = from.claimExpiresAt;
+  // The claim of the handoff recipient accepts the handoff (ITEM-56: late or on time).
+  if (from.handoff && to.handoff && from.handoff.timestamp === to.handoff.timestamp)
+    to.handoff = from.handoff;
+  if (!to.workflowVersionId && from.workflowVersionId) {
+    to.workflowVersionId = from.workflowVersionId;
+    to.workflowVersionNumber = from.workflowVersionNumber;
+  }
 }
 
 /** The idempotency store keeps the summary of a security review, never the report. */

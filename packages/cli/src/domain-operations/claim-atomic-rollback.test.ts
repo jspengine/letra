@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { storedWorkflow } from "../test/stored-workflow.js";
 import { workspaceDirOfFolder } from "../test/workspace-of-folder.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,7 +65,7 @@ describe("AC1 — a failed Run write undoes the item claim", () => {
 		expect(refusal.reason).toContain("O claim do item foi desfeito");
 		expect(refusal.nextCommand).toMatch(/^letra operation claim ITEM-1 /);
 
-		const item = JSON.parse(readFileSync(join(workspaceDir, "workflow.json"), "utf8")).items[0];
+		const item = storedWorkflow(workspaceDir).items[0];
 		expect(item.claimedBy).toBeUndefined();
 
 		// Repeating the command (as nextCommand says) now succeeds with a Run.

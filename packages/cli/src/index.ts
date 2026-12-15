@@ -1,3 +1,4 @@
+import "./runtime/enforce-node-version.js";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

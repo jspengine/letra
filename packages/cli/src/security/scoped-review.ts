@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import type { Item } from "../commands/flow-init.js";
 import type { Policy } from "../harness/types.js";
 import { getLetraDir, resolveWorkspaceRoot } from "../workspace/resolver.js";
+import { operationalStore } from "../storage/index.js";
 import { readItemBaseline, serializeSnapshot, snapshotSha256 } from "./snapshot-store.js";
 
 export type SecuritySeverity = "critical" | "high" | "moderate" | "low" | "info";
@@ -518,9 +519,8 @@ export function securityWorkspaceFingerprint(root: string): string {
 /** Resolve the source tree for Security, never the externalized harness data directory. */
 export function resolveSecurityExecutionRoot(root: string): string {
 	try {
-		const workflowPath = join(getLetraDir(root), "workflow.json");
-		const workflow = JSON.parse(readFileSync(workflowPath, "utf8")) as { locations?: Array<{ path?: string }> };
-		if (workflow.locations?.length === 1 && workflow.locations[0]?.path) return resolve(workflow.locations[0].path);
+		const workflow = operationalStore(root).read().workflow as { locations?: Array<{ path?: string }> } | null;
+		if (workflow?.locations?.length === 1 && workflow.locations[0]?.path) return resolve(workflow.locations[0].path);
 	} catch { /* a workspace without locations falls back to its resolved location */ }
 	return resolve(root);
 }
