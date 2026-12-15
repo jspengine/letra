@@ -11,7 +11,12 @@ function workflowExists(root: string): Workflow | null {
 	return loadWorkflow(root);
 }
 
-export async function backlogAdd(root: string, description: string, spec?: string, requestedId?: string): Promise<void> {
+export async function backlogAdd(
+	root: string,
+	description: string,
+	spec?: string,
+	requestedId?: string,
+): Promise<void> {
 	if (!description) {
 		console.log(chalk.red("Description is required"));
 		process.exit(1);
@@ -33,7 +38,18 @@ export async function backlogAdd(root: string, description: string, spec?: strin
 	// to confirm only where it declares `presence: required`.
 	const actor = resolveCliActor(root);
 	const onBehalfOf = resolveCliOnBehalfOf(root, actor);
-	const proof = await presenceProofFor(root, { actor, onBehalfOf }, effectiveItemActionPolicy(root, { action: "create" }), PRESENCE_OPERATIONS.create, itemActionPresenceDetails({ itemId: requestedId ?? null, stage: null, expectedRevision: direction.revision }), { summary: `Criar o item "${description}".`, expected: "criar" });
+	const proof = await presenceProofFor(
+		root,
+		{ actor, onBehalfOf },
+		effectiveItemActionPolicy(root, { action: "create" }),
+		PRESENCE_OPERATIONS.create,
+		itemActionPresenceDetails({
+			itemId: requestedId ?? null,
+			stage: null,
+			expectedRevision: direction.revision,
+		}),
+		{ summary: `Criar o item "${description}".`, expected: "criar" },
+	);
 	const operation = await createItemOperation(root, {
 		id: requestedId,
 		description,
@@ -49,44 +65,83 @@ export async function backlogAdd(root: string, description: string, spec?: strin
 		return;
 	}
 	const created = operation.createdItem;
-	console.log(`  ${chalk.green("✓")} Item ${chalk.cyan(created?.id ?? requestedId ?? "criado")} added to ${chalk.cyan(workflow.stages[0].name)}`);
+	console.log(
+		`  ${chalk.green("✓")} Item ${chalk.cyan(created?.id ?? requestedId ?? "criado")} added to ${chalk.cyan(workflow.stages[0].name)}`,
+	);
 }
 
-export function backlogList(root: string): void {
+export interface BacklogListOptions {
+	wide?: boolean;
+	json?: boolean;
+	stage?: string;
+	open?: boolean;
+}
+
+function wrapDescription(description: string, width: number): string[] {
+	const lines: string[] = [];
+	for (const paragraph of description.split(/\r?\n/)) {
+		let line = "";
+		for (const character of paragraph) {
+			if (Array.from(line).length === width) {
+				lines.push(line);
+				line = "";
+			}
+			line += character;
+		}
+		lines.push(line);
+	}
+	return lines;
+}
+
+export function backlogList(root: string, options: BacklogListOptions = {}): void {
 	const workflow = workflowExists(root);
 	if (!workflow) {
-		console.log(chalk.yellow("No workflow found. Run 'letra flow init --quick' first"));
+		console.log(
+			options.json
+				? "[]"
+				: chalk.yellow("No workflow found. Run 'letra flow init --quick' first"),
+		);
 		return;
 	}
 
-	if (workflow.items.length === 0) {
+	const finalStages = new Set(
+		workflow.stages.filter((stage) => stage.zone === "done").map((stage) => stage.id),
+	);
+	const items = workflow.items.filter(
+		(item) =>
+			(!options.stage || item.stage === options.stage) &&
+			(!options.open ||
+				(!finalStages.has(item.stage) && !item.description.includes("[ARCHIVED]"))),
+	);
+	const now = Date.now();
+	const rows = items.map((item) => ({
+		id: item.id,
+		description: item.description,
+		stage: item.stage,
+		spec: item.spec ?? null,
+		age: Math.floor((now - new Date(item.createdAt).getTime()) / 86_400_000),
+	}));
+	if (options.json) {
+		console.log(JSON.stringify(rows, null, 2));
+		return;
+	}
+	if (rows.length === 0) {
 		console.log(chalk.yellow("No items in backlog"));
 		return;
 	}
 
-	const stageNames = new Map(workflow.stages.map((s) => [s.id, s.name]));
-
+	const stageNames = new Map(workflow.stages.map((stage) => [stage.id, stage.name]));
+	const width = Math.max(1, (process.stdout.columns || 80) - 2);
 	console.log("");
-	console.log(
-		`  ${chalk.bold("ID")}       ${chalk.bold("Description".padEnd(30))} ${chalk.bold("Stage".padEnd(15))} ${chalk.bold("Age")}`,
-	);
-	console.log(`  ${"─".repeat(75)}`);
-
-	for (const item of workflow.items) {
-		const stageName = stageNames.get(item.stage) || item.stage;
-		const created = new Date(item.createdAt);
-		const age = Math.floor((Date.now() - created.getTime()) / (1000 * 60 * 60 * 24));
-		const ageStr = age === 0 ? "today" : `${age}d`;
-
-		const desc =
-			item.description.length > 28
-				? `${item.description.slice(0, 27)}…`
-				: item.description.padEnd(30);
-
-		const claimIcon = item.claimedBy ? "🤖" : "  ";
+	for (const item of rows) {
+		const age = item.age === 0 ? "today" : `${item.age}d`;
 		console.log(
-			`  ${chalk.cyan(item.id.padEnd(7))} ${desc} ${claimIcon} ${chalk.yellow(stageName.padEnd(15))} ${chalk.gray(ageStr)}`,
+			`  ${chalk.cyan(item.id)} | ${chalk.yellow(stageNames.get(item.stage) ?? item.stage)} | ${chalk.gray(age)}`,
 		);
+		const lines = options.wide
+			? [item.description.replace(/\r?\n/g, " ")]
+			: wrapDescription(item.description, width);
+		for (const line of lines) console.log(`  ${line}`);
 	}
 	console.log("");
 }
@@ -101,7 +156,10 @@ export function backlogActionAdd(
 	return backlogAdd(root, description, spec, requestedId);
 }
 
-export function backlogActionList(targetPath: string | undefined): void {
+export function backlogActionList(
+	targetPath: string | undefined,
+	options: BacklogListOptions = {},
+): void {
 	const root = resolve(process.cwd(), targetPath || ".");
-	backlogList(root);
+	backlogList(root, options);
 }
