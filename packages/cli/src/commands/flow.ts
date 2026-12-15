@@ -2,7 +2,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { resolve } from "node:path";
 import { resolveCliActor } from "../identity/agent-runtime.js";
-import { backlogActionAdd, backlogActionList } from "./flow-backlog.js";
+import { backlogActionAdd, backlogActionList, type BacklogListOptions } from "./flow-backlog.js";
 import { flowBoardAction } from "./flow-board.js";
 import { flowDiffAction } from "./flow-edit-diff.js";
 import { flowExportAction } from "./flow-export-import.js";
@@ -62,8 +62,12 @@ export default function flowCommand() {
 	backlog
 		.command("list")
 		.description("List all items with stage and age")
-		.action(() => {
-			backlogActionList(undefined);
+		.option("--wide", "Show complete descriptions on one line")
+		.option("--json", "Output items as JSON")
+		.option("--stage <id>", "Filter by stage ID")
+		.option("--open", "Exclude final stages and archived items")
+		.action((options: BacklogListOptions) => {
+			backlogActionList(undefined, options);
 		});
 
 	const importCmd = backlog.command("import").description("Import issues from external sources");
