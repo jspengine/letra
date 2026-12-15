@@ -1,7 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import type { DiagnosticResult } from "./diagnostics/types.js";
-import { getLetraDir } from "./workspace/resolver.js";
+import { operationalStore } from "./storage/index.js";
 
 export type HealthStatus = "novo" | "ciente" | "descartado" | "resolvido";
 
@@ -29,17 +27,17 @@ const RECORD_FILE = "health-record.json";
 const SCHEMA_VERSION = 1;
 const CLEANUP_DAYS = 90;
 
-function recordPath(root: string): string {
-	return join(getLetraDir(root), RECORD_FILE);
+/** The record is a document of the operational store: a file with the files adapter, a row in letra.db otherwise (ITEM-141). */
+function readRecord(root: string): string | null {
+	return operationalStore(root).readDocument(RECORD_FILE);
 }
 
 export function loadHealthRecord(root: string): HealthRecord {
-	const file = recordPath(root);
-	if (!existsSync(file)) {
+	const raw = readRecord(root);
+	if (raw === null) {
 		return { schemaVersion: SCHEMA_VERSION, lastScanAt: new Date().toISOString(), entries: [] };
 	}
 	try {
-		const raw = readFileSync(file, "utf-8");
 		const record = JSON.parse(raw) as HealthRecord;
 		if (!record.entries) record.entries = [];
 		return record;
@@ -49,10 +47,13 @@ export function loadHealthRecord(root: string): HealthRecord {
 }
 
 export function saveHealthRecord(root: string, record: HealthRecord): void {
-	const dir = getLetraDir(root);
-	if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 	record.lastScanAt = new Date().toISOString();
-	writeFileSync(recordPath(root), JSON.stringify(record, null, 2), "utf-8");
+	operationalStore(root).apply({
+		decide: () => ({
+			result: null,
+			documents: { [RECORD_FILE]: JSON.stringify(record, null, 2) },
+		}),
+	});
 }
 
 function hashResult(result: DiagnosticResult): string {

@@ -77,7 +77,7 @@ export function normalizedHash(path: string): string | null {
 export function inspectWorkspaceIntegrity(root: string): WorkspaceIntegrityReport {
 	const resolution = resolveWorkspaceRoot(resolve(root));
 	const pathsTried = resolution.workspaceDir
-		? [join(resolution.workspaceDir, "workflow.json")]
+		? [join(resolution.workspaceDir, existsSync(join(resolution.workspaceDir, "letra.db")) ? "letra.db" : "workflow.json")]
 		: [];
 	const drifts: WorkspaceDrift[] = [];
 

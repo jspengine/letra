@@ -27,10 +27,6 @@ export default function specLintCommand(): Command {
 
       const workspaceRoot = process.env.LETRA_WORKSPACE_ROOT || cwd;
 
-      if (!readFileSync(join(letraDir, "workflow.json"), "utf-8")) {
-        // Just check existence
-      }
-
       const { results, hasErrors } = validateAllSpecsFrontmatter(workspaceRoot);
 
       if (results.size === 0) {
