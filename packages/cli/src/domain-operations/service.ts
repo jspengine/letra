@@ -2351,26 +2351,25 @@ async function claimOperationLocked(
   const capturesBaseline = (stage?.hooks?.on_enter ?? []).some(
     (hook) => hook.auto && hook.action === "capture_baseline",
   );
-  if (capturesBaseline && !isUsableBaseline(item.securityBaselineRef))
-    stageItemBaseline(
-      workflow,
-      item,
-      captureSecurityBaseline(securityExecutionRoot(workspaceRoot, workflow)),
-    );
+  // The baseline is captured before the lock (it reads the source tree) and staged
+  // on the workflow the transaction writes.
+  const baseline =
+    capturesBaseline && !isUsableBaseline(item.securityBaselineRef)
+      ? captureSecurityBaseline(securityExecutionRoot(workspaceRoot, workflow))
+      : null;
   // ITEM-58 AC1, ITEM-141 AC3: the item claim and its Run are ONE store change.
   // The store takes its write lock before it reads (BEGIN IMMEDIATE in SQLite), so two
   // sessions claiming the same item are serialized and the second one reads the first
   // one's claim; the direction is compared again inside, under the lock. A busy store
   // refuses cleanly, and nothing of the claim survives without its Run: in SQLite the
   // whole change rolls back, and a store that cannot (files) restores the item.
-  const pristine = loadWorkflow(workspaceRoot);
+  let pristine: Workflow | null = null;
   let after: AgentDirectionSnapshot = before;
   let claimedRun: RunEntity | undefined;
   let lockedOutcome: OperationResult | null;
   try {
     lockedOutcome = operationalStore(workspaceRoot).apply<OperationResult | null>({
       decide: (): { result: OperationResult | null } => {
-    workflow.updatedAt = now.toISOString();
     // Same direction the operations compare (ITEM-39), now read under the write lock.
     const lockedDirection = resolveOperationDirection(workspaceRoot, { itemId: item.id });
     if (lockedDirection.revision !== before.revision)
@@ -2384,8 +2383,29 @@ async function claimOperationLocked(
           subject,
         ),
       };
+    // ITEM-141 AC8: the claim is built on the workflow as it is now, under the lock,
+    // and changes only the claimed item. The workflow read before the lock may miss
+    // a change another session committed to a different item since then; the
+    // direction compared above is scoped to this item and would not notice it.
+    pristine = loadWorkflow(workspaceRoot);
+    const current = loadWorkflow(workspaceRoot);
+    const currentItem = current?.items.find((candidate) => candidate.id === item.id);
+    if (!current || !currentItem)
+      return {
+        result: rejected(
+          workspaceRoot,
+          before,
+          "CLAIM_WRITE_FAILED",
+          `Item ${item.id} não encontrado no estado atual do workspace.`,
+          input,
+          subject,
+        ),
+      };
+    copyClaimFields(item, currentItem);
+    if (baseline) stageItemBaseline(current, currentItem, baseline);
+    current.updatedAt = now.toISOString();
     try {
-      saveWorkflow(workspaceRoot, workflow);
+      saveWorkflow(workspaceRoot, current);
     } catch (error) {
       return {
         result: rejected(
@@ -3267,6 +3287,28 @@ function isUsableBaseline(
   ref: Workflow["items"][number]["securityBaselineRef"],
 ): boolean {
   return isUsableBaselineRef(ref);
+}
+
+/**
+ * ITEM-141 AC8: the fields a claim sets on its item, copied from the item the
+ * claim validated onto the same item as the transaction reads it. Nothing else of
+ * the workflow comes from the copy read before the lock.
+ */
+function copyClaimFields(from: Item, to: Item): void {
+  to.claimedBy = from.claimedBy;
+  to.claimedAt = from.claimedAt;
+  to.claimExecutorId = from.claimExecutorId;
+  to.claimCapability = from.claimCapability;
+  to.claimRevision = from.claimRevision;
+  to.claimTtlMinutes = from.claimTtlMinutes;
+  to.claimExpiresAt = from.claimExpiresAt;
+  // The claim of the handoff recipient accepts the handoff (ITEM-56: late or on time).
+  if (from.handoff && to.handoff && from.handoff.timestamp === to.handoff.timestamp)
+    to.handoff = from.handoff;
+  if (!to.workflowVersionId && from.workflowVersionId) {
+    to.workflowVersionId = from.workflowVersionId;
+    to.workflowVersionNumber = from.workflowVersionNumber;
+  }
 }
 
 /** The idempotency store keeps the summary of a security review, never the report. */

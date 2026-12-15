@@ -49,55 +49,35 @@ export const missingSpecLinkDetector: Detector = {
 							.filter((d) => d.isDirectory())
 							.map((d) => d.name);
 
-						const exact = specDirs.find((d) => d === kebab);
-						if (exact) {
-							const before = JSON.stringify(workflow, null, 2);
-							const wf = JSON.parse(before);
-							const target = wf.items.find((i: { id: string }) => i.id === item.id);
-							if (target) {
-								target.spec = exact;
-								if (!wf.specLinks) wf.specLinks = {};
-								wf.specLinks[exact] = { path: `specs/${exact}/spec.md` };
-								wf.updatedAt = new Date().toISOString();
-								return {
-									files: [
-										{
-											path: ".letra/workflow.json",
-											before,
-											after: JSON.stringify(wf, null, 2),
-										},
-									],
-									snapshotId: "auto-fix",
-								};
-							}
-						}
+						const spec =
+							specDirs.find((d) => d === kebab) ??
+							specDirs.find((d) => kebab.includes(d) || d.includes(kebab));
+						if (!spec) return { files: [], snapshotId: "no-op" };
 
-						const partial = specDirs.find(
-							(d) => kebab.includes(d) || d.includes(kebab),
-						);
-						if (partial) {
-							const before = JSON.stringify(workflow, null, 2);
-							const wf = JSON.parse(before);
-							const target = wf.items.find((i: { id: string }) => i.id === item.id);
-							if (target) {
-								target.spec = partial;
-								if (!wf.specLinks) wf.specLinks = {};
-								wf.specLinks[partial] = { path: `specs/${partial}/spec.md` };
-								wf.updatedAt = new Date().toISOString();
-								return {
-									files: [
-										{
-											path: ".letra/workflow.json",
-											before,
-											after: JSON.stringify(wf, null, 2),
-										},
-									],
-									snapshotId: "auto-fix",
-								};
-							}
-						}
-
-						return { files: [], snapshotId: "no-op" };
+						// ITEM-141 AC9: the fix is built on the workflow as it is when the fix
+						// runs, not on the copy the scan read. Fixes of one scan are applied one
+						// after the other, and a fix built on the scan's copy would undo the
+						// links the earlier fixes (or another session) wrote in between.
+						const current = loadWorkflow(rootDir);
+						if (!current) return { files: [], snapshotId: "no-op" };
+						const before = JSON.stringify(current, null, 2);
+						const wf = JSON.parse(before);
+						const target = wf.items.find((i: { id: string }) => i.id === item.id);
+						if (!target || target.spec) return { files: [], snapshotId: "no-op" };
+						target.spec = spec;
+						if (!wf.specLinks) wf.specLinks = {};
+						wf.specLinks[spec] = { path: `specs/${spec}/spec.md` };
+						wf.updatedAt = new Date().toISOString();
+						return {
+							files: [
+								{
+									path: ".letra/workflow.json",
+									before,
+									after: JSON.stringify(wf, null, 2),
+								},
+							],
+							snapshotId: "auto-fix",
+						};
 					},
 				});
 				continue;
