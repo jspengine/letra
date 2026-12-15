@@ -11,12 +11,7 @@ function workflowExists(root: string): Workflow | null {
 	return loadWorkflow(root);
 }
 
-export async function backlogAdd(
-	root: string,
-	description: string,
-	spec?: string,
-	requestedId?: string,
-): Promise<void> {
+export async function backlogAdd(root: string, description: string, spec?: string, requestedId?: string): Promise<void> {
 	if (!description) {
 		console.log(chalk.red("Description is required"));
 		process.exit(1);
@@ -38,18 +33,7 @@ export async function backlogAdd(
 	// to confirm only where it declares `presence: required`.
 	const actor = resolveCliActor(root);
 	const onBehalfOf = resolveCliOnBehalfOf(root, actor);
-	const proof = await presenceProofFor(
-		root,
-		{ actor, onBehalfOf },
-		effectiveItemActionPolicy(root, { action: "create" }),
-		PRESENCE_OPERATIONS.create,
-		itemActionPresenceDetails({
-			itemId: requestedId ?? null,
-			stage: null,
-			expectedRevision: direction.revision,
-		}),
-		{ summary: `Criar o item "${description}".`, expected: "criar" },
-	);
+	const proof = await presenceProofFor(root, { actor, onBehalfOf }, effectiveItemActionPolicy(root, { action: "create" }), PRESENCE_OPERATIONS.create, itemActionPresenceDetails({ itemId: requestedId ?? null, stage: null, expectedRevision: direction.revision }), { summary: `Criar o item "${description}".`, expected: "criar" });
 	const operation = await createItemOperation(root, {
 		id: requestedId,
 		description,
@@ -65,9 +49,7 @@ export async function backlogAdd(
 		return;
 	}
 	const created = operation.createdItem;
-	console.log(
-		`  ${chalk.green("✓")} Item ${chalk.cyan(created?.id ?? requestedId ?? "criado")} added to ${chalk.cyan(workflow.stages[0].name)}`,
-	);
+	console.log(`  ${chalk.green("✓")} Item ${chalk.cyan(created?.id ?? requestedId ?? "criado")} added to ${chalk.cyan(workflow.stages[0].name)}`);
 }
 
 export interface BacklogListOptions {
@@ -80,15 +62,20 @@ export interface BacklogListOptions {
 function wrapDescription(description: string, width: number): string[] {
 	const lines: string[] = [];
 	for (const paragraph of description.split(/\r?\n/)) {
-		let line = "";
-		for (const character of paragraph) {
-			if (Array.from(line).length === width) {
-				lines.push(line);
-				line = "";
+		const characters = Array.from(paragraph);
+		while (characters.length > width) {
+			let end = width;
+			if (!/\s/u.test(characters[width])) {
+				for (let index = width - 1; index >= 0; index--) {
+					if (/\s/u.test(characters[index])) {
+						end = index + 1;
+						break;
+					}
+				}
 			}
-			line += character;
+			lines.push(characters.splice(0, end).join(""));
 		}
-		lines.push(line);
+		lines.push(characters.join(""));
 	}
 	return lines;
 }
@@ -133,10 +120,11 @@ export function backlogList(root: string, options: BacklogListOptions = {}): voi
 	const stageNames = new Map(workflow.stages.map((stage) => [stage.id, stage.name]));
 	const width = Math.max(1, (process.stdout.columns || 80) - 2);
 	console.log("");
-	for (const item of rows) {
+	for (const [index, item] of rows.entries()) {
+		const claimIcon = items[index].claimedBy ? "\u{1f916} " : "";
 		const age = item.age === 0 ? "today" : `${item.age}d`;
 		console.log(
-			`  ${chalk.cyan(item.id)} | ${chalk.yellow(stageNames.get(item.stage) ?? item.stage)} | ${chalk.gray(age)}`,
+			`  ${chalk.cyan(item.id)} ${claimIcon}| ${chalk.yellow(stageNames.get(item.stage) ?? item.stage)} | ${chalk.gray(age)}`,
 		);
 		const lines = options.wide
 			? [item.description.replace(/\r?\n/g, " ")]
