@@ -21,7 +21,7 @@
 - [ ] test
 - [ ] chore
 
-**Spec vinculada:** `.letra/specs/[nome-da-spec]/spec.md`
+**Item e spec vinculados:** `ITEM-[n]`, `specs/[nome-da-spec]/spec.md` (no workspace do Letra)
 <!-- Se não houver spec, apague esta linha. Toda feature nova deve ter spec. -->
 
 **Checklist antes do merge:**
@@ -34,3 +34,25 @@
 
 **Como testar:**
 <!-- Comando ou passo a passo para validar a funcionalidade. -->
+
+## CONFORMIDADE CONSTITUCIONAL
+
+<!-- Constituição vigente: docs/foundation/CONSTITUTION.md. Detalhes: docs/process/COMPLIANCE_CHECKLIST.md -->
+<!-- Marque PASS, FAIL, N/A (com justificativa) ou UNKNOWN e indique a evidência. UNKNOWN não equivale a PASS; FAIL material não resolvido bloqueia o merge. -->
+
+**Versão da Constituição consultada:** `1.0.0`
+
+| Cláusula | Resultado | Evidência |
+|---|---|---|
+| CON-001 Identidade e escopo | | |
+| CON-002 Independência e camadas | | |
+| CON-003 Autorização, gates e versões | | |
+| CON-004 Contrato vigente e aceitação verificável | | |
+| CON-005 Identidade, histórico e evidências | | |
+| CON-006 Autonomia local, dados e segredos | | |
+| CON-007 Menor solução completa e testes | | |
+| CON-008 Conflitos e exceções | | |
+
+**Gates e decisões humanas:** <!-- quais, quem, sobre qual versão -->
+**Exceções aprovadas:** <!-- EXC-… em docs/foundation/exceptions/, ou "nenhuma" -->
+**Riscos e limitações:**
