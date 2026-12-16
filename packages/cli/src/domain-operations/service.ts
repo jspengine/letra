@@ -3290,6 +3290,31 @@ function isUsableBaseline(
 }
 
 /**
+ * ITEM-141 AC10: the workflow an operation writes, built on the workflow as the
+ * transaction reads it under the lock, with only the operation's item replaced.
+ * The item was prepared from a copy read before the lock; the direction compared
+ * under the lock is scoped to that item, so the item itself is still current, but
+ * the rest of that copy may miss a change another session committed to a
+ * different item. Writing the whole copy would erase that change.
+ */
+function workflowWithOperationItem(
+  current: Workflow | null,
+  item: Item,
+  updatedAt: string,
+): Workflow {
+  const index = current?.items.findIndex((candidate) => candidate.id === item.id) ?? -1;
+  if (!current || index < 0)
+    throw new Error(`ITEM_NOT_FOUND: item ${item.id} não existe no estado atual do workspace.`);
+  return {
+    ...current,
+    items: current.items.map((candidate, at) =>
+      at === index ? structuredClone(item) : candidate,
+    ),
+    updatedAt,
+  };
+}
+
+/**
  * ITEM-141 AC8: the fields a claim sets on its item, copied from the item the
  * claim validated onto the same item as the transaction reads it. Nothing else of
  * the workflow comes from the copy read before the lock.
@@ -4743,7 +4768,11 @@ export function requestPassageOperation(
         const runsChanged = Boolean(nextRun) || closedByPassage.length > 0;
         return {
           result: undefined,
-          workflow: nextWorkflow,
+          workflow: workflowWithOperationItem(
+            current.workflow,
+            nextItem,
+            nextWorkflow.updatedAt ?? now.toISOString(),
+          ),
           ...(runsChanged
             ? {
                 runs: current.runs.map(
@@ -6156,7 +6185,7 @@ export async function decideGateOperation(
           throw new Error("DIRECTION_STALE");
         return {
           result: undefined,
-          workflow,
+          workflow: workflowWithOperationItem(current.workflow, item, nowIso),
           ...(stagedDocuments && stagedDocuments.size > 0
             ? { documents: Object.fromEntries(stagedDocuments) }
             : {}),
