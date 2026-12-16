@@ -6,7 +6,15 @@
  *
  * It runs the real `init`, then real operations, with an isolated home.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -148,11 +156,23 @@ describe("a new workspace keeps its state only in letra.db (ITEM-141 AC6)", () =
 			decide: (current) => {
 				const workflow = current.workflow;
 				if (!workflow) throw new Error("init stored no workflow");
-				const work = workflow.stages.find((stage) => stage.zone === "doing") ?? workflow.stages[1];
+				const work =
+					workflow.stages.find((stage) => stage.zone === "doing") ?? workflow.stages[1];
 				if (!work) throw new Error("init stored no work stage");
 				workflow.items.push(
-					{ id: "ITEM-1", description: "alpha", stage: work.id, createdAt: new Date().toISOString() },
-					{ id: "ITEM-2", description: "other", stage: work.id, spec: "alpha", createdAt: new Date().toISOString() },
+					{
+						id: "ITEM-1",
+						description: "alpha",
+						stage: work.id,
+						createdAt: new Date().toISOString(),
+					},
+					{
+						id: "ITEM-2",
+						description: "other",
+						stage: work.id,
+						spec: "alpha",
+						createdAt: new Date().toISOString(),
+					},
 				);
 				return { result: null, workflow };
 			},
@@ -161,7 +181,8 @@ describe("a new workspace keeps its state only in letra.db (ITEM-141 AC6)", () =
 		const output = await engine.runAll();
 		const fix = output.fixes.find((entry) => entry.id === "missing-spec-link_ITEM-1");
 		expect(fix, JSON.stringify(output)).toBeDefined();
-		const item = (id: string) => store.read().workflow!.items.find((candidate) => candidate.id === id)!;
+		const item = (id: string) =>
+			store.read().workflow!.items.find((candidate) => candidate.id === id)!;
 		// The engine queues the fix's write (it may run inside another write's lock).
 		await vi.waitFor(() => expect(item("ITEM-1").spec).toBe("alpha"));
 
@@ -180,7 +201,9 @@ describe("a new workspace keeps its state only in letra.db (ITEM-141 AC6)", () =
 		const later = "CHANGED AFTER THE FIX";
 		store.apply({
 			decide: (current) => {
-				current.workflow!.items.find((candidate) => candidate.id === "ITEM-2")!.description = later;
+				current.workflow!.items.find(
+					(candidate) => candidate.id === "ITEM-2",
+				)!.description = later;
 				return { result: null, workflow: current.workflow! };
 			},
 		});
@@ -211,19 +234,38 @@ describe("a new workspace keeps its state only in letra.db (ITEM-141 AC6)", () =
 			decide: (current) => {
 				const workflow = current.workflow;
 				if (!workflow) throw new Error("init stored no workflow");
-				const work = workflow.stages.find((stage) => stage.zone === "doing") ?? workflow.stages[1];
+				const work =
+					workflow.stages.find((stage) => stage.zone === "doing") ?? workflow.stages[1];
 				if (!work) throw new Error("init stored no work stage");
-				delete workflow.specLinks;
+				// Stored without the key: JSON drops an undefined field.
+				workflow.specLinks = undefined;
 				workflow.items.push(
-					{ id: "ITEM-1", description: "alpha", stage: work.id, createdAt: new Date().toISOString() },
-					{ id: "ITEM-2", description: "other", stage: "backlog", createdAt: new Date().toISOString() },
-					{ id: "ITEM-3", description: "third", stage: "backlog", createdAt: new Date().toISOString() },
+					{
+						id: "ITEM-1",
+						description: "alpha",
+						stage: work.id,
+						createdAt: new Date().toISOString(),
+					},
+					{
+						id: "ITEM-2",
+						description: "other",
+						stage: "backlog",
+						createdAt: new Date().toISOString(),
+					},
+					{
+						id: "ITEM-3",
+						description: "third",
+						stage: "backlog",
+						createdAt: new Date().toISOString(),
+					},
 				);
 				return { result: null, workflow };
 			},
 		});
 		const engine = new DiagnosticEngine(project);
-		const fix = (await engine.runAll()).fixes.find((entry) => entry.id === "missing-spec-link_ITEM-1");
+		const fix = (await engine.runAll()).fixes.find(
+			(entry) => entry.id === "missing-spec-link_ITEM-1",
+		);
 		expect(fix).toBeDefined();
 		const workflow = () => store.read().workflow!;
 		const item = (id: string) => workflow().items.find((candidate) => candidate.id === id)!;
@@ -235,7 +277,10 @@ describe("a new workspace keeps its state only in letra.db (ITEM-141 AC6)", () =
 				decide: (current) => {
 					const next = current.workflow!;
 					next.items.find((candidate) => candidate.id === id)!.spec = spec;
-					next.specLinks = { ...(next.specLinks ?? {}), [spec]: { path: `specs/${spec}/spec.md` } };
+					next.specLinks = {
+						...(next.specLinks ?? {}),
+						[spec]: { path: `specs/${spec}/spec.md` },
+					};
 					return { result: null, workflow: next };
 				},
 			});
@@ -268,19 +313,83 @@ describe("a new workspace keeps its state only in letra.db (ITEM-141 AC6)", () =
 		store.apply({
 			decide: (current) => {
 				const workflow = current.workflow!;
-				const work = workflow.stages.find((stage) => stage.zone === "doing") ?? workflow.stages[1]!;
-				delete workflow.specLinks;
-				workflow.items.push({ id: "ITEM-1", description: "alpha", stage: work.id, createdAt: new Date().toISOString() });
+				const work =
+					workflow.stages.find((stage) => stage.zone === "doing") ?? workflow.stages[1]!;
+				// Stored without the key: JSON drops an undefined field.
+				workflow.specLinks = undefined;
+				workflow.items.push({
+					id: "ITEM-1",
+					description: "alpha",
+					stage: work.id,
+					createdAt: new Date().toISOString(),
+				});
 				return { result: null, workflow };
 			},
 		});
 		const engine = new DiagnosticEngine(project);
-		const fix = (await engine.runAll()).fixes.find((entry) => entry.id === "missing-spec-link_ITEM-1");
+		const fix = (await engine.runAll()).fixes.find(
+			(entry) => entry.id === "missing-spec-link_ITEM-1",
+		);
 		await vi.waitFor(() => expect(store.read().workflow!.specLinks).toBeDefined());
 
 		expect((await engine.undo(fix!.snapshotId)).ok).toBe(true);
 		expect(store.read().workflow!.specLinks).toBeUndefined();
 		expect((await engine.redo(fix!.snapshotId)).ok).toBe(true);
-		expect(store.read().workflow!.specLinks).toEqual({ alpha: { path: "specs/alpha/spec.md" } });
+		expect(store.read().workflow!.specLinks).toEqual({
+			alpha: { path: "specs/alpha/spec.md" },
+		});
+	}, 60_000);
+
+	// R4 finding 3 (P3): two answers of undo/redo that had no case of their own.
+	it("undo of a snapshot whose workflow change is gone from the store fails and changes nothing", async () => {
+		const { project, dataDir } = await newWorkspace();
+		const { operationalStore } = await import("../index.js");
+		const { DiagnosticEngine } = await import("../../diagnostics/engine.js");
+		const engine = new DiagnosticEngine(project);
+		mkdirSync(join(dataDir, "snapshots"), { recursive: true });
+		writeFileSync(join(project, "notes.md"), "after");
+		const snapshot = {
+			id: "1_missing-document",
+			timestamp: new Date().toISOString(),
+			diagnosticId: "missing-document",
+			diagnosticTitle: "missing document",
+			files: [{ path: "notes.md", before: "before", after: "after" }],
+			state: {
+				document: "diagnostics/snapshots/1_missing-document.json",
+				itemIds: ["ITEM-1"],
+			},
+		};
+		writeFileSync(join(dataDir, "snapshots", `${snapshot.id}.json`), JSON.stringify(snapshot));
+		const before = operationalStore(project).read().workflow;
+
+		expect(await engine.undo(snapshot.id)).toEqual({ ok: false, restoredFiles: [] });
+		expect(readFileSync(join(project, "notes.md"), "utf8")).toBe("after");
+		expect(operationalStore(project).read().workflow).toEqual(before);
+	}, 60_000);
+
+	it("undo of a legacy snapshot restores its project files and ignores the workflow entry", async () => {
+		const { project, dataDir } = await newWorkspace();
+		const { operationalStore } = await import("../index.js");
+		const { DiagnosticEngine } = await import("../../diagnostics/engine.js");
+		const engine = new DiagnosticEngine(project);
+		mkdirSync(join(dataDir, "snapshots"), { recursive: true });
+		writeFileSync(join(project, "notes.md"), "after");
+		const snapshot = {
+			id: "1_legacy",
+			timestamp: new Date().toISOString(),
+			diagnosticId: "legacy",
+			diagnosticTitle: "legacy",
+			files: [
+				{ path: ".letra/workflow.json", before: '{"items":[]}', after: '{"items":[]}' },
+				{ path: "notes.md", before: "before", after: "after" },
+			],
+		};
+		writeFileSync(join(dataDir, "snapshots", `${snapshot.id}.json`), JSON.stringify(snapshot));
+		const before = operationalStore(project).read().workflow;
+
+		expect(await engine.undo(snapshot.id)).toEqual({ ok: true, restoredFiles: ["notes.md"] });
+		expect(readFileSync(join(project, "notes.md"), "utf8")).toBe("before");
+		expect(existsSync(join(project, ".letra", "workflow.json"))).toBe(false);
+		expect(operationalStore(project).read().workflow).toEqual(before);
 	}, 60_000);
 });
