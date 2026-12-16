@@ -20,6 +20,12 @@ export interface Snapshot {
 	diagnosticId: string;
 	diagnosticTitle: string;
 	files: { path: string; before: string; after: string }[];
+	/**
+	 * ITEM-141 AC11: when the fix changed the workflow, the key of the store
+	 * document (in `letra.db`) that holds only what it changed, and the ids of
+	 * the items it touched. The snapshot file never carries the workflow.
+	 */
+	state?: { document: string; itemIds: string[] };
 }
 
 export interface Detector {
