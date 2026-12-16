@@ -22,6 +22,12 @@ interface FieldChange {
 	before?: unknown;
 	after?: unknown;
 	fields?: Record<string, FieldChange>;
+	/**
+	 * ITEM-141 AC13: with `fields`, the side on which the object did not exist (the
+	 * fix created or removed the whole map). Going to that side removes the object
+	 * only when none of its keys is left, so keys added by others survive.
+	 */
+	absent?: "before" | "after";
 }
 
 /**
@@ -49,8 +55,16 @@ function fieldChanges(before: Record<string, unknown>, after: Record<string, unk
 	const changes: Record<string, FieldChange> = {};
 	for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
 		if (ignored.has(key) || same(before[key], after[key])) continue;
-		if (isPlainObject(before[key]) && isPlainObject(after[key])) {
-			changes[key] = { fields: fieldChanges(before[key], after[key]) };
+		const was = before[key];
+		const is = after[key];
+		const objectOrAbsent = (value: unknown) => value === undefined || isPlainObject(value);
+		if ((isPlainObject(was) || isPlainObject(is)) && objectOrAbsent(was) && objectOrAbsent(is)) {
+			const change: FieldChange = {
+				fields: fieldChanges((was ?? {}) as Record<string, unknown>, (is ?? {}) as Record<string, unknown>),
+			};
+			if (was === undefined) change.absent = "before";
+			if (is === undefined) change.absent = "after";
+			changes[key] = change;
 			continue;
 		}
 		const change: FieldChange = {};
@@ -89,7 +103,8 @@ function setField(target: Record<string, unknown>, key: string, change: FieldCha
 	if (change.fields) {
 		const nested = isPlainObject(target[key]) ? target[key] : {};
 		for (const [inner, field] of Object.entries(change.fields)) setField(nested, inner, field, side);
-		target[key] = nested;
+		if (change.absent === side && Object.keys(nested).length === 0) delete target[key];
+		else target[key] = nested;
 		return;
 	}
 	if (side in change) target[key] = structuredClone(change[side]);
@@ -127,7 +142,9 @@ function changeSide(change: WorkflowChange, side: "before" | "after"): Record<st
 function fieldsSide(fields: Record<string, FieldChange>, side: "before" | "after"): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	for (const [key, field] of Object.entries(fields)) {
-		if (field.fields) out[key] = fieldsSide(field.fields, side);
+		if (field.fields) {
+			if (field.absent !== side) out[key] = fieldsSide(field.fields, side);
+		}
 		else if (side in field) out[key] = field[side];
 	}
 	return out;
@@ -192,35 +209,34 @@ export class SnapshotStore {
 	}
 
 	async restore(snapshotId: string): Promise<{ ok: boolean; restoredFiles: string[] }> {
-		const filePath = join(this.snapshotsDir, `${snapshotId}.json`);
-		if (!existsSync(filePath)) {
-			return { ok: false, restoredFiles: [] };
-		}
-		const snapshot: Snapshot = JSON.parse(readFileSync(filePath, "utf-8"));
-		const restoredFiles: string[] = [];
-		for (const file of snapshot.files) {
-			this.write(file.path, file.before);
-			restoredFiles.push(file.path);
-		}
-		if (snapshot.state && this.applyStateChange(snapshot.state.document, "before"))
-			restoredFiles.push(WORKFLOW_DOCUMENT);
-		return { ok: true, restoredFiles };
+		const applied = this.apply(snapshotId, "before");
+		return { ok: applied.ok, restoredFiles: applied.files };
 	}
 
 	async redo(snapshotId: string): Promise<{ ok: boolean; redoneFiles: string[] }> {
+		const applied = this.apply(snapshotId, "after");
+		return { ok: applied.ok, redoneFiles: applied.files };
+	}
+
+	/**
+	 * Undo (`before`) or redo (`after`) of a snapshot. A legacy snapshot that still
+	 * carries the workflow as a file has that entry ignored (no migration), and a
+	 * workflow change whose store document is gone fails instead of reporting success.
+	 */
+	private apply(snapshotId: string, side: "before" | "after"): { ok: boolean; files: string[] } {
 		const filePath = join(this.snapshotsDir, `${snapshotId}.json`);
-		if (!existsSync(filePath)) {
-			return { ok: false, redoneFiles: [] };
-		}
+		if (!existsSync(filePath)) return { ok: false, files: [] };
 		const snapshot: Snapshot = JSON.parse(readFileSync(filePath, "utf-8"));
-		const redoneFiles: string[] = [];
+		if (snapshot.state && !operationalStore(this.rootDir).readDocument(snapshot.state.document))
+			return { ok: false, files: [] };
+		const files: string[] = [];
 		for (const file of snapshot.files) {
-			this.write(file.path, file.after);
-			redoneFiles.push(file.path);
+			if (file.path === WORKFLOW_DOCUMENT) continue;
+			this.write(file.path, file[side]);
+			files.push(file.path);
 		}
-		if (snapshot.state && this.applyStateChange(snapshot.state.document, "after"))
-			redoneFiles.push(WORKFLOW_DOCUMENT);
-		return { ok: true, redoneFiles };
+		if (snapshot.state && this.applyStateChange(snapshot.state.document, side)) files.push(WORKFLOW_DOCUMENT);
+		return { ok: true, files };
 	}
 
 	/** Project files go back through the write gate; the workflow never comes from a file. */

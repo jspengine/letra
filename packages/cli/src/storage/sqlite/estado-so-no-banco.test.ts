@@ -197,4 +197,90 @@ describe("a new workspace keeps its state only in letra.db (ITEM-141 AC6)", () =
 		expect(JSON.parse(workflowEntry.after).items).toEqual([{ id: "ITEM-1", spec: "alpha" }]);
 		expect(JSON.parse(workflowEntry.before).items).toEqual([{ id: "ITEM-1" }]);
 	}, 60_000);
+
+	// ITEM-141 AC13 (review R3, finding 2): when the first automatic link created the
+	// `specLinks` map, the change kept the whole map as one value, so undo and redo
+	// removed or replaced it, erasing the links other items got afterwards.
+	it("undo/redo of the first automatic link keep later specLinks of other items", async () => {
+		const { project, dataDir } = await newWorkspace();
+		const { operationalStore } = await import("../index.js");
+		const { DiagnosticEngine } = await import("../../diagnostics/engine.js");
+		const store = operationalStore(project);
+		mkdirSync(join(dataDir, "specs", "alpha"), { recursive: true });
+		store.apply({
+			decide: (current) => {
+				const workflow = current.workflow;
+				if (!workflow) throw new Error("init stored no workflow");
+				const work = workflow.stages.find((stage) => stage.zone === "doing") ?? workflow.stages[1];
+				if (!work) throw new Error("init stored no work stage");
+				delete workflow.specLinks;
+				workflow.items.push(
+					{ id: "ITEM-1", description: "alpha", stage: work.id, createdAt: new Date().toISOString() },
+					{ id: "ITEM-2", description: "other", stage: "backlog", createdAt: new Date().toISOString() },
+					{ id: "ITEM-3", description: "third", stage: "backlog", createdAt: new Date().toISOString() },
+				);
+				return { result: null, workflow };
+			},
+		});
+		const engine = new DiagnosticEngine(project);
+		const fix = (await engine.runAll()).fixes.find((entry) => entry.id === "missing-spec-link_ITEM-1");
+		expect(fix).toBeDefined();
+		const workflow = () => store.read().workflow!;
+		const item = (id: string) => workflow().items.find((candidate) => candidate.id === id)!;
+		await vi.waitFor(() => expect(item("ITEM-1").spec).toBe("alpha"));
+		expect(Object.keys(workflow().specLinks ?? {})).toEqual(["alpha"]);
+
+		const link = (id: string, spec: string) =>
+			store.apply({
+				decide: (current) => {
+					const next = current.workflow!;
+					next.items.find((candidate) => candidate.id === id)!.spec = spec;
+					next.specLinks = { ...(next.specLinks ?? {}), [spec]: { path: `specs/${spec}/spec.md` } };
+					return { result: null, workflow: next };
+				},
+			});
+		link("ITEM-2", "beta");
+
+		// Undo removes only alpha: ITEM-2 keeps its spec and its registry entry.
+		expect((await engine.undo(fix!.snapshotId)).ok).toBe(true);
+		expect(item("ITEM-1").spec).toBeUndefined();
+		expect(item("ITEM-2").spec).toBe("beta");
+		expect(workflow().specLinks).toEqual({ beta: { path: "specs/beta/spec.md" } });
+
+		// A link added between undo and redo survives the redo too.
+		link("ITEM-3", "gamma");
+		expect((await engine.redo(fix!.snapshotId)).ok).toBe(true);
+		expect(item("ITEM-1").spec).toBe("alpha");
+		expect(item("ITEM-2").spec).toBe("beta");
+		expect(workflow().specLinks).toEqual({
+			alpha: { path: "specs/alpha/spec.md" },
+			beta: { path: "specs/beta/spec.md" },
+			gamma: { path: "specs/gamma/spec.md" },
+		});
+	}, 60_000);
+
+	it("undo of the first automatic link removes the map it created when nothing else is in it", async () => {
+		const { project, dataDir } = await newWorkspace();
+		const { operationalStore } = await import("../index.js");
+		const { DiagnosticEngine } = await import("../../diagnostics/engine.js");
+		const store = operationalStore(project);
+		mkdirSync(join(dataDir, "specs", "alpha"), { recursive: true });
+		store.apply({
+			decide: (current) => {
+				const workflow = current.workflow!;
+				const work = workflow.stages.find((stage) => stage.zone === "doing") ?? workflow.stages[1]!;
+				delete workflow.specLinks;
+				workflow.items.push({ id: "ITEM-1", description: "alpha", stage: work.id, createdAt: new Date().toISOString() });
+				return { result: null, workflow };
+			},
+		});
+		const engine = new DiagnosticEngine(project);
+		const fix = (await engine.runAll()).fixes.find((entry) => entry.id === "missing-spec-link_ITEM-1");
+		await vi.waitFor(() => expect(store.read().workflow!.specLinks).toBeDefined());
+
+		expect((await engine.undo(fix!.snapshotId)).ok).toBe(true);
+		expect(store.read().workflow!.specLinks).toBeUndefined();
+		expect((await engine.redo(fix!.snapshotId)).ok).toBe(true);
+		expect(store.read().workflow!.specLinks).toEqual({ alpha: { path: "specs/alpha/spec.md" } });
+	}, 60_000);
 });

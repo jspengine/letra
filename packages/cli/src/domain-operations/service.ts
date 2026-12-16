@@ -3290,25 +3290,42 @@ function isUsableBaseline(
 }
 
 /**
- * ITEM-141 AC10: the workflow an operation writes, built on the workflow as the
- * transaction reads it under the lock, with only the operation's item replaced.
- * The item was prepared from a copy read before the lock; the direction compared
- * under the lock is scoped to that item, so the item itself is still current, but
- * the rest of that copy may miss a change another session committed to a
- * different item. Writing the whole copy would erase that change.
+ * ITEM-141 AC10/AC12: the workflow an operation writes, built on the workflow as
+ * the transaction reads it under the lock. The operation prepared its item from a
+ * copy read before the lock (`original` → `prepared`); only the fields it changed
+ * are applied to the item as it is now. Every other item, and every other field
+ * of this item (e.g. `tasks` edited meanwhile, which the direction revision does
+ * not cover), stays as committed. A field the operation changed that was also
+ * changed meanwhile is a real conflict: the change is refused and nothing is
+ * written.
  */
 function workflowWithOperationItem(
   current: Workflow | null,
-  item: Item,
+  original: Item,
+  prepared: Item,
   updatedAt: string,
 ): Workflow {
-  const index = current?.items.findIndex((candidate) => candidate.id === item.id) ?? -1;
+  const index = current?.items.findIndex((candidate) => candidate.id === prepared.id) ?? -1;
   if (!current || index < 0)
-    throw new Error(`ITEM_NOT_FOUND: item ${item.id} não existe no estado atual do workspace.`);
+    throw new Error(`ITEM_NOT_FOUND: item ${prepared.id} não existe no estado atual do workspace.`);
+  const now = current.items[index] as unknown as Record<string, unknown>;
+  const was = original as unknown as Record<string, unknown>;
+  const will = prepared as unknown as Record<string, unknown>;
+  const merged: Record<string, unknown> = structuredClone(now);
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  for (const key of new Set([...Object.keys(was), ...Object.keys(will)])) {
+    if (same(was[key], will[key])) continue;
+    if (!same(now[key], was[key]))
+      throw new Error(
+        `ITEM_CHANGED_CONCURRENTLY: o campo ${key} do item ${prepared.id} mudou depois da leitura.`,
+      );
+    if (will[key] === undefined) delete merged[key];
+    else merged[key] = structuredClone(will[key]);
+  }
   return {
     ...current,
     items: current.items.map((candidate, at) =>
-      at === index ? structuredClone(item) : candidate,
+      at === index ? (merged as unknown as Item) : candidate,
     ),
     updatedAt,
   };
@@ -4770,6 +4787,7 @@ export function requestPassageOperation(
           result: undefined,
           workflow: workflowWithOperationItem(
             current.workflow,
+            item,
             nextItem,
             nextWorkflow.updatedAt ?? now.toISOString(),
           ),
@@ -6030,6 +6048,8 @@ export async function decideGateOperation(
     return rejectedByPolicy(workspaceRoot, before, commitment, input, subject);
   const targetActor = targetStage?.roles[0]?.id;
   const sourceStage = item.stage;
+  // ITEM-141 AC12: the item as read, so the transaction applies only what the decision changes.
+  const originalItem = structuredClone(item);
   item.stage = targetStageId;
   runClaimFreeEnterHooks(workspaceRoot, workflow, item, targetStage);
   item.handoff = targetActor
@@ -6185,7 +6205,7 @@ export async function decideGateOperation(
           throw new Error("DIRECTION_STALE");
         return {
           result: undefined,
-          workflow: workflowWithOperationItem(current.workflow, item, nowIso),
+          workflow: workflowWithOperationItem(current.workflow, originalItem, item, nowIso),
           ...(stagedDocuments && stagedDocuments.size > 0
             ? { documents: Object.fromEntries(stagedDocuments) }
             : {}),
