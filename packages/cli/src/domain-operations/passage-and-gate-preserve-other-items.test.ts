@@ -172,6 +172,16 @@ const editPassageField: Concurrent = (workflow) => {
 	} as unknown as NonNullable<Workflow["items"][number]["repetitionState"]>;
 };
 
+/** Another session sets the handoff of ITEM-1, which the gate decision also sets: a real conflict (AC12). */
+const editGateField: Concurrent = (workflow) => {
+	itemOf(workflow, FIXTURE_ITEM_ID).handoff = {
+		from: "human:other",
+		to: "reviewer",
+		summary: CONCURRENT,
+		at: new Date().toISOString(),
+	} as unknown as NonNullable<Workflow["items"][number]["handoff"]>;
+};
+
 function itemOf(workflow: Workflow, id: string): Workflow["items"][number] {
 	return workflow.items.find((item) => item.id === id)!;
 }
@@ -338,7 +348,7 @@ describe("ITEM-141 AC12 — passage and gate decision keep concurrent edits of t
 		const { result, db, injected, runId } = passage(editPassageField);
 
 		expect(injected()).toBe(true);
-		expect(result).toMatchObject({ outcome: "rejected" });
+		expectAuditedConflict(result);
 		const state = db.read();
 		const item = itemOf(state.workflow!, FIXTURE_ITEM_ID);
 		// The concurrent change stays; nothing of the passage landed, item or Run.
@@ -349,4 +359,30 @@ describe("ITEM-141 AC12 — passage and gate decision keep concurrent edits of t
 			workflowStageId: "qa",
 		});
 	});
+
+	it("a gate decision refuses a concurrent change to a field it also changes, and writes nothing", async () => {
+		const { result, db, injected, runId } = await gateApproval(editGateField);
+
+		expect(injected()).toBe(true);
+		expectAuditedConflict(result);
+		const state = db.read();
+		const item = itemOf(state.workflow!, FIXTURE_ITEM_ID);
+		expect(item.stage).toBe("review");
+		expect(item.handoff).toMatchObject({ summary: CONCURRENT });
+		expect(state.runs.find((run) => run.id === runId)).toMatchObject({
+			status: "waiting-human",
+			gateDecisions: [],
+		});
+	});
 });
+
+/** R4 finding 3: passage and gate answer a conflict the same way, audited and with the direction to read again. */
+function expectAuditedConflict(result: {
+	auditId: string;
+	reasonCode: string;
+	nextCommand?: string;
+}) {
+	expect(result).toMatchObject({ outcome: "rejected", reasonCode: "ITEM_CHANGED_CONCURRENTLY" });
+	expect(result.auditId).not.toBe("not-committed");
+	expect(result.nextCommand).toContain("letra direction");
+}
