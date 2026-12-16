@@ -194,7 +194,7 @@ SQLite (trocar `fileStoreFactory` pelo factory do SQLite, ou escolher pela prese
 - `domain-operations/passage-transaction.ts` foi removido. Era código morto (nenhum import),
   com um segundo journal e uma gravação própria de `idempotency.json`.
 
-O teste `architecture/estado-pela-interface.test.ts` falha se um módulo de operações,
+O teste `architecture/state-through-store-interface.test.ts` falha se um módulo de operações,
 direção, board, hooks, MCP ou resume importar `storage/files/` ou montar o caminho de um
 arquivo de estado. Há três exceções com motivo: o guard de hooks compara caminhos, o board
 observa o arquivo para saber de mudanças e o plano de setup mostra o arquivo que criaria.

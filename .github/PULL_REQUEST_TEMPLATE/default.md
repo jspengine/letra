@@ -29,6 +29,7 @@
 - [ ] `npm run typecheck` (zero erros)
 - [ ] `npm test` (verde)
 - [ ] `letra validate` (verde)
+- [ ] Nomes de arquivos, classes, métodos e propriedades em inglês ([convenções](../../docs/process/CODING_CONVENTIONS.md))
 - [ ] Acceptance criteria da spec marcados como `[x]`
 - [ ] PR aponta para a branch correta (`development` ou `main`)
 
