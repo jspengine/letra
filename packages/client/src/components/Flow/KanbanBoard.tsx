@@ -148,6 +148,7 @@ function ItemCard({
 	onDragEnd: (e: React.DragEvent) => void;
 }) {
 	const slug = computeSlug(item, specs, workflow);
+	const lastMigration = item.workflowMigrationHistory?.at(-1);
 	const projection = projectKanbanCard(item, workflow, activeFlow, specs, agents);
 	const isHumanGate = humanGateStageIds(workflow, activeFlow).has(item.stage);
 	const state = computeItemState(itemOperationalState(item, workflow, activeFlow));
@@ -259,6 +260,11 @@ function ItemCard({
 					<h3 className="line-clamp-3 text-body-sm font-semibold leading-snug text-[var(--color-text-primary)]">
 						{title}
 					</h3>
+					{lastMigration && (
+						<p className="text-caption text-[var(--color-text-secondary)]">
+							Última migração: {lastMigration.fromStageId} → {lastMigration.toStageId}
+						</p>
+					)}
 				</div>
 
 				<div className="flex min-w-0 flex-wrap items-center gap-1.5 text-caption text-[var(--color-text-secondary)]">
@@ -408,6 +414,10 @@ export default function KanbanBoard({
 		gate: gateStages.has(stage.id),
 	}));
 
+	const stageIds = new Set(stageCols.map((column) => column.id));
+	const pinnedWithoutStage = new Set(workflow.itemsWithoutStage);
+	const isUnplaced = (item: Item) => pinnedWithoutStage.has(item.id) || !stageIds.has(item.stage);
+
 	const filterMap: Record<string, (item: Item) => boolean> = {
 		all: () => true,
 		attention: (it) => {
@@ -429,12 +439,14 @@ export default function KanbanBoard({
 			);
 		});
 	const emptyState = emptyStateForFilter(filter);
+	const unplacedItems = visibleItems.filter(isUnplaced);
 
 	function renderColumn(col: (typeof stageCols)[0]) {
-		const items = workflow.items.filter((it) => it.stage === col.id).filter(activeFilter);
+		const columnItems = workflow.items.filter((item) => item.stage === col.id && !isUnplaced(item));
+		const items = columnItems.filter(activeFilter);
 		const isOver = dragOver === col.id;
 		const isHumanGate = col.gate;
-		const hasAnyItems = workflow.items.some((it) => it.stage === col.id);
+		const hasAnyItems = columnItems.length > 0;
 
 		return (
 			<div
@@ -469,7 +481,7 @@ export default function KanbanBoard({
 														isHumanGate && hasAnyItems && "animate-pulse",
 													)}
 												>
-													{workflow.items.filter((it) => it.stage === col.id).length}
+													{columnItems.length}
 												</Badge>
 											</div>
 											<Tooltip content={col.id} position="bottom">
@@ -591,6 +603,32 @@ export default function KanbanBoard({
 			) : (
 				<div className="flex min-w-0 gap-4 pb-2 [scrollbar-width:thin]">
 					{stageCols.map(renderColumn)}
+					{unplacedItems.length > 0 && (
+						<section aria-label="Sem coluna" className="w-[18rem] min-w-[18rem] space-y-2">
+							<h2 className="px-1 text-xs font-semibold">Sem coluna</h2>
+							<div className="app-board-dropzone flex flex-col gap-2 p-2">
+								{unplacedItems.map((item) => {
+									const migration = item.workflowMigrationHistory?.at(-1);
+									return (
+										<button
+											key={item.id}
+											type="button"
+											className="app-board-card w-full rounded border p-3 text-left text-sm"
+											onClick={() => onSelectItem(item.id)}
+										>
+											<span className="block font-semibold">{item.id} · {item.description}</span>
+											<span className="block text-caption">Estágio: {item.stage}</span>
+											{migration && (
+												<span className="block text-caption">
+													Última migração: {migration.fromStageId} → {migration.toStageId}
+												</span>
+											)}
+										</button>
+									);
+								})}
+							</div>
+						</section>
+					)}
 				</div>
 			)}
 			{onAddItem && (
