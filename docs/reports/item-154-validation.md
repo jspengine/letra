@@ -2,25 +2,37 @@
 
 ## Situação
 
-AC1–AC5 concluídos no Letra. AC6 bloqueado, AC7 pendente. PR em rascunho por decisão do responsável humano. Os encerramentos dos ITEM-139 a 142 permanecem pendentes; a continuidade da implementação foi autorizada explicitamente.
+AC1 a AC6 concluídos no Letra. AC7 (qualidade) tem a verificação registrada abaixo.
 
-## Prova na cópia do letra-mvp
+## Prova na cópia do letra-mvp (AC6)
 
-O teste `storage/state-migration-copy.test.ts` copia a pasta de dados para uma home temporária. A migração recebe exclusivamente o caminho da cópia; o portão de gravação fica confinado a ela. Não foi executada migração no workspace original.
+O teste `storage/state-migration-copy.test.ts` copia a pasta de dados para uma home temporária. A migração recebe só o caminho da cópia, e o portão de gravação fica confinado a ela. Nenhuma migração foi executada no workspace original.
 
-A aplicação recusou `WORKFLOW_CONTENT_TAMPERED` na versão publicada `workflow-c49f2461-720a-4dad-b4a3-79e76c8649ae/versions/v2.json`. O arquivo [item-154-migration-report.json](item-154-migration-report.json) contém a simulação e a recusa. A versão não foi reparada nem seu hash recalculado.
+Execução de 17/12/2026, às 14:05 UTC:
 
-A comparação dos hashes do workspace vivo também detectou atividade concorrente. Por isso `originalUnchanged` é `false`: esse campo informa que não foi possível certificar uma origem quiescente, e não que a migração escreveu no original. Uma tentativa anterior identificou mudança de `health-record.json` durante a cópia. A prova deverá ser repetida com a versão íntegra e os escritores do workspace suspensos.
+- **Origem parada.** O board (`letra flow serve`) foi fechado e nenhum outro processo gravou no workspace durante a prova. Isso foi conferido por 45 s antes da execução, sem nenhum arquivo modificado.
+- **Resultado.** A simulação e a aplicação conferem em todas as entidades, e `originalUnchanged: true`: os sha256 de todos os arquivos do original são iguais antes e depois.
 
-Para repetir, defina `LETRA_MIGRATION_COPY_SOURCE` e `LETRA_MIGRATION_COPY_REPORT` e execute o teste opt-in. O relógio do teste considera claims e leases expirados em 2100, sem editar seus registros na origem. O teste opt-in não é executado no CI comum.
+| Entidade | Origem | Destino | sha256 |
+| --- | ---: | ---: | --- |
+| items | 158 | 158 | igual |
+| runs | 93 | 93 | igual |
+| log | 56.740 | 56.740 | igual |
+| idempotency | 224 | 224 | igual |
+| documents | 103 | 103 | igual |
+| workflowVersions | 13 | 13 | igual |
 
-## Evidências locais
+A `stateRevision` é igual na origem e no destino. O relatório completo está em [item-154-migration-report.json](item-154-migration-report.json), sha256 `abbc2027ec493ea05329860ddf112cf55d3e3b8b2c22d9acc2322afbdcf409ed`. O caminho temporário da cópia aparece nele como `<isolated-copy>`.
 
-- 76 testes focados aprovados: migração, contratos dos adaptadores, concorrência SQLite e portão de gravação.
-- CLI publicada `@letra-ai/cli@0.15.0` executada em fixture migrada e home isolada: recusou sem alterar arquivos. O teste usa `LETRA_LEGACY_CLI` e não baixa pacotes no CI.
-- Typecheck da CLI e da UI aprovado.
-- A suíte completa no Windows registrou 184 arquivos aprovados, 4 com falhas e 1 ignorado; houve timeouts, falhas de limpeza EPERM e as falhas conhecidas de desempenho do session-log e do executor Codex. A comparação com a base é registrada no PR.
+**Primeira tentativa (rascunho do Codex):** recusada com `WORKFLOW_CONTENT_TAMPERED`, como deveria. A versão publicada v2 do workflow do letra-mvp tinha sido editada à mão depois da publicação: o nome da etapa `Design` virou `SPEC` e mudaram duas preferências de executor. Também havia uma cópia `versions/v2-back.json`. Com autorização humana, a v2 voltou ao conteúdo publicado, que é o de `draft-revisions/r1.json` e confere com o `contentHash` gravado. O `v2-back.json` saiu de `versions/`. As cópias dos arquivos alterados ficaram fora do workspace. Por isso a contagem de versões caiu de 14 para 13. O hash não foi recalculado.
 
-## Pendências para revisão
+Para repetir a prova, defina `LETRA_MIGRATION_COPY_SOURCE` e `LETRA_MIGRATION_COPY_REPORT` e execute o teste opt-in com os escritores do workspace parados. O relógio do teste considera claims e leases expirados em 2100, sem editar os registros na origem. O teste opt-in não roda no CI comum.
 
-Restaurar a versão publicada íntegra por operação autorizada e repetir AC6. Completar AC7 com CI verde e comparação com a base. O handoff de entrega concluída ao reviewer não foi solicitado.
+## Qualidade (AC7)
+
+- `npm run typecheck`: código 0.
+- `npm test` no Windows, com a branch atualizada com o `main` (#121 e #122): 1.975 testes aprovados e 4 com falha.
+  - Duas falhas são as conhecidas do Windows: `orchestrator/codex-executor.test.ts` e o desempenho de `session-log.test.ts`.
+  - As outras duas, em `commands/flow-serve.integration.test.ts`, foram de carga: isolado (`--maxWorkers=1`), o arquivo passa com 20/20.
+- Biome nos 7 arquivos `.ts` alterados (cópias LF): nenhum erro.
+- CI do PR: ver os checks do último push.

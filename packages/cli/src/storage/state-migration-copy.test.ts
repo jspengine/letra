@@ -13,6 +13,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { applyStateMigration, previewStateMigration } from "./state-migration.js";
+/** The report goes into the repository: the temporary path of the copy is not recorded. */
+function redactCopyPath(report: string, copy: string): string {
+	return report
+		.split(JSON.stringify(copy).slice(1, -1))
+		.join("<isolated-copy>")
+		.split(copy)
+		.join("<isolated-copy>");
+}
 function hashes(root: string): Record<string, string> {
 	return Object.fromEntries(
 		readdirSync(root, { recursive: true, withFileTypes: true })
@@ -49,14 +57,17 @@ it.skipIf(!process.env.LETRA_MIGRATION_COPY_SOURCE)(
 			if (output)
 				writeFileSync(
 					output,
-					JSON.stringify(
-						{
-							originalUnchanged: true,
-							claimsExpiredByTestClock: "2100-01-01",
-							...migrated,
-						},
-						null,
-						2,
+					redactCopyPath(
+						JSON.stringify(
+							{
+								originalUnchanged: true,
+								claimsExpiredByTestClock: "2100-01-01",
+								...migrated,
+							},
+							null,
+							2,
+						),
+						copy,
 					),
 				);
 		} catch (error) {
