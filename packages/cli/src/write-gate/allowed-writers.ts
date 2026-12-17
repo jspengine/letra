@@ -33,8 +33,6 @@ const OPERATIONAL_STATE: Record<string, string> = {
 		"audit trail of the store: daily JSONL appends, legacy session-log.json, prune (state, ITEM-140)",
 	"storage/files/workflow-backups.ts":
 		"rotating backups of the workflow written by the store, and their prune (state, ITEM-140)",
-	"workflow-versions/service.ts":
-		"workflow definitions, drafts and published versions (state, not yet behind the store)",
 };
 
 /** Test and benchmark support: writes only to temporary folders the test creates. Not shipped behaviour. */
