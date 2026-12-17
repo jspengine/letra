@@ -22,6 +22,8 @@
 
 A aplicação cria um backup integral com manifesto SHA-256, grava e confere um banco temporário e só então instala `letra.db`. Os arquivos antigos de estado ficam intactos em `legacy-0.15/`. Specs, versões publicadas e `workspace.json` permanecem no lugar. Um banco existente com estado ou uma versão publicada com `contentHash` divergente recusam a migração; restaure a versão íntegra pelo procedimento autorizado antes de tentar novamente. Rodar novamente informa “já migrado”.
 
+Se a migração for interrompida (queda de energia, processo encerrado), rode `migrate-state --apply` de novo. Um diário em `migration-journal.json` registra a fase em que ela parou. Se o banco já estava instalado, a nova execução só conclui. Caso contrário, devolve os arquivos de `legacy-0.15/` ao lugar, apaga o banco temporário e o backup parcial, confere tudo com o manifesto tirado antes do início e então migra de novo. Quando não é seguro recuperar sozinha, ela recusa com `MIGRATION_INTERRUPTED` e indica o procedimento manual a partir do backup. O relatório e a auditoria indicam o backup pelo nome da pasta (`migration-backup-<id>`), dentro da pasta de dados, sem o caminho absoluto da máquina.
+
 Para projetos novos, use `letra init` e registre os repositórios com `letra folder add <pasta>`. Layouts anteriores que ainda não tenham um workspace nomeado não estão cobertos por esta migração.
 
 ### O que mudou

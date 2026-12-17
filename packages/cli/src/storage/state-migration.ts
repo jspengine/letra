@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 import { normalizeLogEntry } from "./files/audit-files.js";
 import { loadNodeSqlite } from "./sqlite/node-sqlite.js";
 import { workflowContentHash, type WorkflowVersion } from "../workflow-versions/service.js";
-import { createWriteGate } from "../write-gate/index.js";
+import { createWriteGate, type WriteGate } from "../write-gate/index.js";
 import { randomUUID } from "node:crypto";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -74,6 +74,11 @@ function collect(
 }
 /** Lê a origem sem recuperação ou normalizações que possam gravar arquivos. */
 export function previewStateMigration(workspaceRoot: string) {
+	const journal = readMigrationJournal(getLetraDir(workspaceRoot));
+	if (journal)
+		throw new Error(
+			`MIGRATION_INTERRUPTED: a migração ${journal.id} parou na fase "${journal.phase}". Rode \`letra workspace migrate-state --apply\` para recuperar; a simulação não grava nada.`,
+		);
 	const previous = previousMigration(join(getLetraDir(workspaceRoot), "letra.db"));
 	return previous ? { ...previous, alreadyMigrated: true } : simulate(workspaceRoot, ":memory:");
 }
@@ -199,28 +204,185 @@ function previousMigration(target: string) {
 		db.close();
 	}
 }
+/** The 0.15 state files the migration moves to `legacy-0.15/`, in order. */
+const LEGACY_STATE = [
+	"workflow.json",
+	"runtime/runs.json",
+	"operations/idempotency.json",
+	"session-log",
+	"session-log.json",
+] as const;
+const JOURNAL = "migration-journal.json";
+
+/**
+ * Phases a migration goes through. The journal records the last one reached, so a
+ * process that dies (no catch runs) leaves enough to finish or undo the migration.
+ */
+export type MigrationPhase =
+	| "started"
+	| "backup-verified"
+	| "database-verified"
+	| `moved:${(typeof LEGACY_STATE)[number]}`
+	| "installed";
+
+interface MigrationJournal {
+	schemaVersion: 1;
+	id: string;
+	actor: string;
+	/** Process running the migration: alive means it is still working, not interrupted. */
+	pid: number;
+	startedAt: string;
+	phase: MigrationPhase;
+	/** Relative to the data folder. */
+	temporary: string;
+	/** Relative to the data folder. */
+	backup: string;
+	/** sha256 of every file of the data folder before the migration, by relative path. */
+	manifest: Record<string, string>;
+}
+
+export interface MigrationRecovery {
+	id: string;
+	phase: MigrationPhase;
+	outcome: "completed" | "rolled-back";
+}
+
+/** Test seam: called after each phase is reached and journaled (fault injection). */
+export interface StateMigrationOptions {
+	onPhase?: (phase: MigrationPhase) => void;
+}
+
+function readMigrationJournal(root: string): MigrationJournal | null {
+	const path = join(root, JOURNAL);
+	if (!existsSync(path)) return null;
+	try {
+		const journal = JSON.parse(readFileSync(path, "utf8")) as MigrationJournal;
+		if (journal.schemaVersion === 1 && journal.id && journal.manifest) return journal;
+	} catch {
+		// falls through to the refusal below
+	}
+	throw new Error(
+		`MIGRATION_INTERRUPTED: ${JOURNAL} está ilegível. Não mexa em legacy-0.15/ nem em migration-backup-*/; restaure manualmente a partir do backup (confira manifest.sha256.json) e apague ${JOURNAL}.`,
+	);
+}
+
+function sha256File(path: string): string {
+	return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+function isAlive(pid: number): boolean {
+	if (pid === process.pid) return true;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code !== "ESRCH";
+	}
+}
+
+/**
+ * ITEM-154 (R1, P1): finishes or undoes a migration whose process died. Installed
+ * (the letra.db carries this migration's marker): only the journal is left to clear.
+ * Otherwise every moved file goes back, the temporary database and the partial backup
+ * are removed, and the restored files must match the manifest taken before the start.
+ * Anything else is refused with the exact manual procedure.
+ */
+function recoverInterruptedMigration(root: string, gate: WriteGate): MigrationRecovery | null {
+	const journal = readMigrationJournal(root);
+	if (!journal) return null;
+	if (journal.pid !== process.pid && isAlive(journal.pid))
+		throw new Error(
+			`MIGRATION_IN_PROGRESS: o processo ${journal.pid} ainda está migrando (fase "${journal.phase}"). Espere ele terminar; se ele não for o letra, encerre-o e rode a migração de novo.`,
+		);
+	const manual = `Procedimento manual: os arquivos originais estão em ${journal.backup}/ (confira com manifest.sha256.json); copie-os de volta para a pasta de dados, apague legacy-0.15/, ${journal.temporary} e ${JOURNAL}, e rode a migração de novo.`;
+	const target = join(root, "letra.db");
+	// Taking the lock removes one left by a dead process (R1: the old WORKSPACE_BUSY).
+	return withWorkspaceTransactionLockSync(root, (): MigrationRecovery => {
+		if (journal.phase === "installed" || previousMigration(target)) {
+			gate.remove(join(root, JOURNAL));
+			return { id: journal.id, phase: journal.phase, outcome: "completed" };
+		}
+		const legacy = join(root, "legacy-0.15");
+		const moved = LEGACY_STATE.filter((name) => existsSync(join(legacy, name)));
+		// Checked before moving anything back, so a refusal leaves everything where it was.
+		for (const name of moved)
+			if (existsSync(join(root, name)))
+				throw new Error(
+					`MIGRATION_INTERRUPTED: ${name} existe na pasta de dados e em legacy-0.15/. ${manual}`,
+				);
+		for (const name of moved) gate.rename(join(legacy, name), join(root, name));
+		if (files(legacy).length > 0)
+			throw new Error(
+				`MIGRATION_INTERRUPTED: legacy-0.15/ tem arquivos que a migração não moveu. ${manual}`,
+			);
+		gate.remove(legacy, { recursive: true });
+		for (const suffix of ["", "-wal", "-shm"])
+			gate.remove(join(root, journal.temporary + suffix));
+		for (const [key, hash] of Object.entries(journal.manifest)) {
+			const path = join(root, key);
+			if (!existsSync(path) || sha256File(path) !== hash)
+				throw new Error(
+					`MIGRATION_INTERRUPTED: ${key} não confere com o manifesto tirado antes da migração. ${manual}`,
+				);
+		}
+		gate.remove(join(root, journal.backup), { recursive: true });
+		gate.remove(join(root, JOURNAL));
+		return { id: journal.id, phase: journal.phase, outcome: "rolled-back" };
+	});
+}
+
+/**
+ * Finishes or undoes an interrupted migration and nothing else: null when there is none.
+ * `applyStateMigration` runs it first, so calling it alone is only needed to inspect.
+ */
+export function recoverStateMigration(workspaceRoot: string): MigrationRecovery | null {
+	const root = getLetraDir(workspaceRoot);
+	return recoverInterruptedMigration(root, createWriteGate({ roots: [root] }));
+}
+
 /** O banco só se torna visível após a leitura de volta conferir com a origem. */
-export function applyStateMigration(workspaceRoot: string, actor: string) {
+export function applyStateMigration(
+	workspaceRoot: string,
+	actor: string,
+	options: StateMigrationOptions = {},
+) {
 	const root = getLetraDir(workspaceRoot);
 	const gate = createWriteGate({ roots: [root] });
 	const target = join(root, "letra.db");
+	const recovery = recoverInterruptedMigration(root, gate);
 	const previous = previousMigration(target);
-	if (previous) return { ...previous, alreadyMigrated: true };
+	if (previous) return { ...previous, alreadyMigrated: true, ...(recovery ? { recovery } : {}) };
 	checkSource(root);
 	if (existsSync(join(root, "legacy-0.15")))
 		throw new Error("LEGACY_EXISTS: pasta legacy-0.15 já existe.");
 	const id = randomUUID();
-	const temporary = join(root, `migration-${id}.db`);
-	const backup = join(root, `migration-backup-${id}`);
+	const temporaryName = `migration-${id}.db`;
+	const backupName = `migration-backup-${id}`;
+	const temporary = join(root, temporaryName);
+	const backup = join(root, backupName);
 	const originals = files(root);
 	const manifest = Object.fromEntries(
-		originals.map((path) => [
-			relative(root, path).replaceAll("\\", "/"),
-			createHash("sha256").update(readFileSync(path)).digest("hex"),
-		]),
+		originals.map((path) => [relative(root, path).replaceAll("\\", "/"), sha256File(path)]),
 	);
+	const journal: MigrationJournal = {
+		schemaVersion: 1,
+		id,
+		actor,
+		pid: process.pid,
+		startedAt: new Date().toISOString(),
+		phase: "started",
+		temporary: temporaryName,
+		backup: backupName,
+		manifest,
+	};
+	const reach = (phase: MigrationPhase) => {
+		journal.phase = phase;
+		gate.replaceFile(join(root, JOURNAL), JSON.stringify(journal, null, 2));
+		options.onPhase?.(phase);
+	};
 	const moved: string[] = [];
 	let installed = false;
+	reach("started");
 	try {
 		// O backup integral precede qualquer gravação no banco temporário.
 		for (const path of originals) gate.copyFile(path, join(backup, relative(root, path)));
@@ -232,7 +394,9 @@ export function applyStateMigration(workspaceRoot: string, actor: string) {
 			)
 				throw new Error("BACKUP_MISMATCH: cópia divergente.");
 		gate.writeFile(join(backup, "manifest.sha256.json"), JSON.stringify(manifest, null, 2));
-		const report = { ...simulate(root, temporary), backup };
+		reach("backup-verified");
+		// The report is shared (printed, audited): the backup is named relative to the data folder.
+		const report = { ...simulate(root, temporary), backup: backupName };
 		if (
 			Object.values(report.entities).some(
 				(e) => JSON.stringify(e.source) !== JSON.stringify(e.destination),
@@ -240,7 +404,8 @@ export function applyStateMigration(workspaceRoot: string, actor: string) {
 			report.stateRevision.source !== report.stateRevision.destination
 		)
 			throw new Error("MIGRATION_MISMATCH: conferência divergiu.");
-		return withWorkspaceTransactionLockSync(root, () => {
+		reach("database-verified");
+		const result = withWorkspaceTransactionLockSync(root, () => {
 			for (const [key, hash] of Object.entries(manifest))
 				if (
 					createHash("sha256")
@@ -249,43 +414,46 @@ export function applyStateMigration(workspaceRoot: string, actor: string) {
 				)
 					throw new Error("SOURCE_CHANGED: origem mudou durante a migração.");
 			const store = createSqliteStore(temporary);
-			store.apply({
-				decide: () => ({
-					result: null,
-					documents: { [migrationKey]: JSON.stringify(report) },
-					audit: [
-						{
-							id: `migration-${id}`,
-							timestamp: new Date().toISOString(),
-							action: "workspace_state_migrated",
-							description: "Estado migrado da 0.15 para SQLite",
-							itemId: null,
-							acId: null,
-							details: { actor, report, backup },
-						},
-					],
-				}),
-			});
-			for (const name of [
-				"workflow.json",
-				"runtime/runs.json",
-				"operations/idempotency.json",
-				"session-log",
-				"session-log.json",
-			]) {
+			try {
+				store.apply({
+					decide: () => ({
+						result: null,
+						documents: { [migrationKey]: JSON.stringify(report) },
+						audit: [
+							{
+								id: `migration-${id}`,
+								timestamp: new Date().toISOString(),
+								action: "workspace_state_migrated",
+								description: "Estado migrado da 0.15 para SQLite",
+								itemId: null,
+								acId: null,
+								details: { actor, report, backup: backupName },
+							},
+						],
+					}),
+				});
+			} finally {
+				store.close();
+			}
+			for (const name of LEGACY_STATE) {
 				if (!existsSync(join(root, name))) continue;
 				gate.rename(join(root, name), join(root, "legacy-0.15", name));
 				moved.push(name);
+				reach(`moved:${name}`);
 			}
 			gate.rename(temporary, target);
 			installed = true;
-			return { ...report, alreadyMigrated: false };
+			reach("installed");
+			return { ...report, alreadyMigrated: false, ...(recovery ? { recovery } : {}) };
 		});
+		gate.remove(join(root, JOURNAL));
+		return result;
 	} catch (error) {
 		for (const name of moved.reverse())
 			gate.rename(join(root, "legacy-0.15", name), join(root, name));
 		if (moved.length) gate.remove(join(root, "legacy-0.15"), { recursive: true });
 		gate.remove(backup, { recursive: true });
+		if (!installed) gate.remove(join(root, JOURNAL));
 		throw error;
 	} finally {
 		if (!installed) gate.remove(temporary);

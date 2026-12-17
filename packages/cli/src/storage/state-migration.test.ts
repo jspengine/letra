@@ -232,16 +232,16 @@ it.each(["absent", "zero-bytes", "schema-only"])(
 			spy.mockRestore();
 		}
 		const manifest = JSON.parse(
-			readFileSync(join(result!.backup, "manifest.sha256.json"), "utf8"),
+			readFileSync(join(root, result!.backup, "manifest.sha256.json"), "utf8"),
 		);
 		expect(Object.keys(manifest)).toHaveLength(Object.keys(before).length);
 		expect(readFileSync(join(root, "legacy-0.15/workflow.json"))).toEqual(
-			readFileSync(join(result!.backup, "workflow.json")),
+			readFileSync(join(root, result!.backup, "workflow.json")),
 		);
 		expect(existsSync(join(root, "workflow.json"))).toBe(false);
 		expect(readFileSync(join(root, "specs/article/spec.md"), "utf8")).toBe("# Artigo original");
 		expect(readFileSync(join(root, "workspace.json"))).toEqual(
-			readFileSync(join(result!.backup, "workspace.json")),
+			readFileSync(join(root, result!.backup, "workspace.json")),
 		);
 	},
 );
