@@ -1,3 +1,4 @@
+import type { ItemWorkflowMigration } from "@letra/types";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -98,6 +99,7 @@ export interface Item {
 	stageEnteredAt?: string;
 	workflowVersionId?: string;
 	workflowVersionNumber?: number;
+	workflowMigrationHistory?: ItemWorkflowMigration[];
 	tasks?: Task[];
 	claimedBy?: string;
 	claimedAt?: string;

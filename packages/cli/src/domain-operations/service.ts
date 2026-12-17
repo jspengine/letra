@@ -40,6 +40,7 @@ import {
   listWorkflowDefinitions,
   listWorkflowVersions,
   validateWorkflowContent,
+  workflowContentHash,
 } from "../workflow-versions/service.js";
 import { evaluateTransitionRepetition } from "../workflow-versions/repetition-policy.js";
 import { PUBLISH_INITIAL_VERSION_COMMAND } from "../workflow-versions/bootstrap.js";
@@ -61,7 +62,7 @@ import {
 } from "../commands/flow-init.js";
 import { entryStage, type StageKind } from "../flow-definition/stage-kinds.js";
 import { validate, type ValidationSummary } from "../commands/validate.js";
-import { resolveActiveFlow } from "../flow-definition/resolve.js";
+import { resolveActiveFlow, resolveActiveFlowFor } from "../flow-definition/resolve.js";
 import {
   loadHarness,
   resolveHarnessRoot,
@@ -6246,6 +6247,240 @@ export async function decideGateOperation(
       after,
     ),
   );
+}
+
+export interface MigrateItemsInput {
+  itemId?: string[];
+  fromStage?: string;
+  map: string[];
+  toVersion?: string;
+  reason: string;
+  actor?: string;
+  apply?: boolean;
+  expectedRevision?: string;
+  proof?: SignedOperationProof;
+}
+
+export function migrationItemsSignedDetails(input: MigrateItemsInput) {
+  return {
+    itemId: input.itemId?.length ? input.itemId : undefined,
+    fromStage: input.fromStage,
+    map: input.map,
+    toVersion: input.toVersion,
+    reason: input.reason,
+    expectedRevision: input.expectedRevision,
+  };
+}
+
+function migrateItemsCommand(input: MigrateItemsInput): string {
+  const selectors = input.itemId?.length
+    ? input.itemId.map((id) => `--item ${shellArg(id)}`)
+    : input.fromStage ? [`--from-stage ${shellArg(input.fromStage)}`] : [];
+  return [
+    "letra operation migrate-items",
+    ...selectors,
+    ...input.map.map((mapping) => `--map ${shellArg(mapping)}`),
+    ...(input.toVersion ? [`--to-version ${shellArg(input.toVersion)}`] : []),
+    `--reason ${shellArg(input.reason)}`,
+    ...(input.expectedRevision && input.apply
+      ? [`--expected-revision ${shellArg(input.expectedRevision)} --apply`]
+      : []),
+  ].join(" ");
+}
+
+export function migrateItemsOperation(root: string, input: MigrateItemsInput) {
+  if (input.apply && !input.actor?.startsWith("human:")) return {
+    outcome: "rejected" as const,
+    reasonCode: "SIGNED_OPERATION_REQUIRED",
+    reason: "Uma pessoa precisa assinar a aplicação da migração.",
+    humanRequired: true,
+    recoveryActions: [`Comando para o humano: ${migrateItemsCommand(input)}`],
+  };
+
+  const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
+  const state = operationalStore(workspaceRoot).read();
+  const issues: Array<{ itemId?: string; reason: string }> = [];
+  const selectedIds = new Set(input.itemId ?? []);
+  if (Boolean(selectedIds.size) === Boolean(input.fromStage))
+    issues.push({ reason: "Informe --item ou --from-stage." });
+  if (!input.reason.trim()) issues.push({ reason: "Informe o motivo da migração." });
+
+  const stageMap = new Map<string, string>();
+  for (const mapping of input.map) {
+    const [from, to, extra] = mapping.split("=");
+    if (!from || !to || extra !== undefined || stageMap.has(from)) {
+      issues.push({ reason: `Mapeamento inválido ou repetido: ${mapping}.` });
+      continue;
+    }
+    stageMap.set(from, to);
+  }
+
+  const items = (state.workflow?.items ?? []).filter((item) =>
+    selectedIds.size ? selectedIds.has(item.id) : item.stage === input.fromStage,
+  );
+  for (const id of selectedIds) {
+    if (!items.some((item) => item.id === id))
+      issues.push({ itemId: id, reason: "Item não encontrado." });
+  }
+  if (!items.length && !issues.length)
+    issues.push({ reason: "Nenhum item corresponde à seleção." });
+
+  const plan = items.flatMap((item) => {
+    try {
+      const toStageId = stageMap.get(item.stage);
+      if (!toStageId) throw new Error(`Falta destino para o estágio ${item.stage}.`);
+      const sourceFlow = resolveActiveFlowFor(workspaceRoot, state.workflow, { itemId: item.id }).flow;
+      const policy = sourceFlow?.operations.migrate_items;
+      if (input.apply && policy && (
+        (policy.allowedInStages?.length && !policy.allowedInStages.includes("*") &&
+          !policy.allowedInStages.includes(item.stage)) ||
+        (policy.allowedActors?.length && !policy.allowedActors.includes("human") &&
+          !policy.allowedActors.includes(input.actor ?? "")) ||
+        (policy.actorPrefix && !input.actor?.startsWith(policy.actorPrefix)) ||
+        (policy.requiresClaim && (!itemHasLiveClaim(item, Date.now()) || item.claimedBy !== input.actor)) ||
+        (policy.requiredCapability && item.claimCapability !== policy.requiredCapability)
+      )) throw new Error("A política da versão de origem não permite esta migração.");
+      const sourceId = item.workflowVersionId ?? sourceFlow?.workflowVersionId;
+      const source = sourceId ? findWorkflowVersionById(workspaceRoot, sourceId) : null;
+      const target = input.toVersion ? findWorkflowVersionById(workspaceRoot, input.toVersion) : source;
+      if (!source || !target || target.number === null ||
+          (target.status !== "published" && (input.toVersion || target.status !== "superseded")))
+        throw new Error("A versão de destino precisa ter sido publicada.");
+      if (source.workflowId !== target.workflowId)
+        throw new Error("A versão de destino pertence a outra definição de workflow.");
+      if (workflowContentHash(target.content) !== target.contentHash)
+        throw new Error("O conteúdo da versão de destino foi alterado fora do Letra.");
+      if (!validateWorkflowContent(target.content).valid)
+        throw new Error("A versão de destino é inválida.");
+      const stage = target.content.stages.find((candidate) => candidate.id === toStageId);
+      if (!stage) throw new Error(`Estágio inexistente na versão de destino: ${toStageId}.`);
+      if (stage.final || normalizeStageZone(stage.zone) === "done")
+        throw new Error("O estágio de destino é final.");
+      if (normalizeStageZone(stage.zone) === "ready" || target.content.stages.some((candidate) =>
+        candidate.transitions?.some((edge) => edge.target === toStageId && edge.commitment)))
+        throw new Error("O estágio de destino exige commitment de entrada.");
+
+      return [{
+        itemId: item.id,
+        fromStageId: item.stage,
+        toStageId,
+        fromWorkflowVersionId: source.id,
+        fromWorkflowVersionNumber: source.number,
+        toWorkflowVersionId: target.id,
+        toWorkflowVersionNumber: target.number,
+        targetContentHash: target.contentHash,
+        releasedClaim: item.claimedBy ? { actor: item.claimedBy, executorId: item.claimExecutorId } : null,
+        closedRuns: state.runs.filter((run) => run.itemId === item.id && isOpenRun(run)).map((run) => run.id),
+      }];
+    } catch (error) {
+      issues.push({ itemId: item.id, reason: error instanceof Error ? error.message : String(error) });
+      return [];
+    }
+  });
+
+  if (issues.length) return {
+    outcome: "rejected" as const,
+    reasonCode: "ITEM_MIGRATION_INVALID",
+    reason: "Corrija os problemas do lote e gere outra prévia.",
+    humanRequired: false,
+    issues,
+  };
+
+  const revision = `sha256:${createHash("sha256")
+    .update(JSON.stringify([state.revision, migrationItemsSignedDetails({ ...input, expectedRevision: undefined }), plan]))
+    .digest("hex")}`;
+  if (!input.apply) return { outcome: "preview" as const, revision, items: plan };
+
+  const refuse = (reasonCode: string, reason: string, humanRequired = false) => ({
+    outcome: "rejected" as const,
+    reasonCode,
+    reason,
+    humanRequired,
+  });
+  const stale = () => ({
+    ...refuse("DIRECTION_STALE", "A prévia mudou. Gere uma nova prévia antes de aplicar."),
+    issues: plan.map(({ itemId }) => ({ itemId, reason: "A revisão da prévia não é mais vigente." })),
+  });
+  if (input.expectedRevision !== revision) return stale();
+
+  const actor = input.actor!;
+  try {
+    assertOperationLevel(workspaceRoot, actor, "signed", {
+      operation: "items.migrate",
+      details: migrationItemsSignedDetails(input),
+      proof: input.proof,
+    });
+  } catch (error) {
+    return refuse("SIGNED_OPERATION_REQUIRED", error instanceof Error ? error.message : String(error), true);
+  }
+
+  const batchId = randomUUID();
+  const migratedAt = new Date().toISOString();
+  const reason = input.reason.trim();
+  const closedRunIds = new Set(plan.flatMap((entry) => entry.closedRuns));
+  try {
+    operationalStore(workspaceRoot).apply({
+      transactionId: batchId,
+      expectedRevision: state.revision,
+      decide: (current) => {
+        let workflow = current.workflow;
+        const auditEntries = plan.map((entry) => {
+          const target = findWorkflowVersionById(workspaceRoot, entry.toWorkflowVersionId);
+          if (!target || target.contentHash !== entry.targetContentHash ||
+              workflowContentHash(target.content) !== entry.targetContentHash ||
+              (target.status !== "published" && (input.toVersion || target.status !== "superseded")))
+            throw new Error("ITEM_MIGRATION_VERSION_CHANGED");
+          const original = items.find((item) => item.id === entry.itemId)!;
+          const migration = {
+            batchId,
+            fromStageId: entry.fromStageId,
+            toStageId: entry.toStageId,
+            fromWorkflowVersionId: entry.fromWorkflowVersionId,
+            toWorkflowVersionId: entry.toWorkflowVersionId,
+            actorId: actor,
+            reason,
+            migratedAt,
+          };
+          const prepared: Item = {
+            ...original,
+            stage: entry.toStageId,
+            workflowVersionId: entry.toWorkflowVersionId,
+            workflowVersionNumber: entry.toWorkflowVersionNumber,
+            claimedBy: undefined,
+            claimedAt: undefined,
+            claimExecutorId: undefined,
+            claimCapability: undefined,
+            claimRevision: undefined,
+            claimTtlMinutes: undefined,
+            claimExpiresAt: undefined,
+            handoff: undefined,
+            workflowMigrationHistory: [...(original.workflowMigrationHistory ?? []), migration],
+          };
+          workflow = workflowWithOperationItem(workflow, original, prepared, migratedAt);
+          return createLogEntry("agent_execution_event", reason, {
+            by: actor,
+            itemId: entry.itemId,
+            details: { ...entry, ...migration, outcome: "accepted", reasonCode: "ITEMS_MIGRATED" },
+          });
+        });
+        return {
+          result: undefined,
+          workflow: workflow!,
+          runs: current.runs.map((run) => closedRunIds.has(run.id)
+            ? closeRunForFinalStage(run, migratedAt, reason)
+            : run),
+          audit: auditEntries,
+        };
+      },
+    });
+  } catch (error) {
+    if ((error instanceof StorageError && error.code === "REVISION_CONFLICT") ||
+        (error instanceof Error && error.message === "ITEM_MIGRATION_VERSION_CHANGED"))
+      return stale();
+    if (!(error instanceof StorageError && error.code === "COMMITTED"))
+      return refuse("ITEM_MIGRATION_WRITE_FAILED", error instanceof Error ? error.message : String(error));
+  }
+  return { outcome: "accepted" as const, reasonCode: "ITEMS_MIGRATED", batchId, items: plan };
 }
 
 /** Explicitly migrate one Run to a validated, already-published workflow version. */

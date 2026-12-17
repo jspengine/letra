@@ -1,3 +1,4 @@
+import { itemsWithoutWorkflowStage } from "../../flow-definition/items-without-stage.js";
 import { normalizeStageZone } from "@letra/types";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -146,7 +147,7 @@ export function createWorkflowRoutes(dependencies: WorkflowRouteDependencies): R
 			return true;
 		}
 		if (path === "/api/workflow" && method === "GET") {
-			sendJson(res, 200, workflow ?? { error: "No workflow found" });
+			sendJson(res, 200, workflow ? { ...workflow, itemsWithoutStage: itemsWithoutWorkflowStage(workspaceRoot, workflow) } : { error: "No workflow found" });
 			return true;
 		}
 		if (path === "/api/workflow/active-flow" && method === "GET") {

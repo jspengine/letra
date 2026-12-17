@@ -197,6 +197,11 @@ export default function KanbanView({
 		}
 	}
 
+	const stages = orderedStages(workflow, activeFlow);
+	const stageIds = new Set(stages.map((stage) => stage.id));
+	const withoutStage = new Set(workflow.itemsWithoutStage);
+	const unplaced = workflow.items.filter((item) => withoutStage.has(item.id) || !stageIds.has(item.stage));
+
 	return workflow.items.length === 0 ? (
 		<div className="flex flex-1 items-center justify-center p-6">
 			<div className="flex flex-col items-center gap-3 text-center">
@@ -218,8 +223,8 @@ export default function KanbanView({
 		</div>
 	) : (
 		<div className="flex flex-1 min-h-0 gap-3 p-3 overflow-x-auto">
-			{orderedStages(workflow, activeFlow).map((stage) => {
-				const stageItems = workflow.items.filter((it) => it.stage === stage.id);
+			{stages.map((stage) => {
+				const stageItems = workflow.items.filter((it) => it.stage === stage.id && !withoutStage.has(it.id));
 				const stageColor = stagePresentation(stage).color;
 				const isOver = dragOver === stage.id;
 				const isOverDenied =
@@ -279,6 +284,7 @@ export default function KanbanView({
 									const days = daysSince(it.createdAt);
 									const icon = daysIcon(days);
 									const isClaimed = !!it.claimedBy;
+									const lastMigration = it.workflowMigrationHistory?.at(-1);
 									const slug = cachedSlug(it, specs, workflow);
 									const typeTag = cachedType(it);
 									const typeColor = TYPE_COLORS[typeTag];
@@ -377,6 +383,11 @@ export default function KanbanView({
 												>
 													{truncate(it.description, 40)}
 												</div>
+												{lastMigration && (
+													<p className="text-xs text-muted-foreground">
+														Última migração: {lastMigration.fromStageId} → {lastMigration.toStageId}
+													</p>
+												)}
 												{progressMax > 0 && (
 													<Progress
 														value={progressVal}
@@ -509,6 +520,30 @@ export default function KanbanView({
 					</Card>
 				);
 			})}
+			{unplaced.length > 0 && (
+				<section className="w-64 shrink-0 space-y-2" aria-label="Sem coluna">
+					<h2 className="font-semibold">Sem coluna</h2>
+					{unplaced.map((item) => {
+						const migration = item.workflowMigrationHistory?.at(-1);
+						return (
+							<button
+								key={item.id}
+								type="button"
+								onClick={() => onSelectItem(item.id)}
+								className="block w-full rounded border p-2 text-left text-sm"
+							>
+								<span className="block">{item.id} · {item.description}</span>
+								<span className="block text-muted-foreground">Estágio: {item.stage}</span>
+								{migration && (
+									<span className="block text-muted-foreground">
+										Última migração: {migration.fromStageId} → {migration.toStageId}
+									</span>
+								)}
+							</button>
+						);
+					})}
+				</section>
+			)}
 		</div>
 	);
 }
