@@ -79,7 +79,9 @@ export function previewStateMigration(workspaceRoot: string) {
 		throw new Error(
 			`MIGRATION_INTERRUPTED: a migração ${journal.id} parou na fase "${journal.phase}". Rode \`letra workspace migrate-state --apply\` para recuperar; a simulação não grava nada.`,
 		);
-	const previous = previousMigration(join(getLetraDir(workspaceRoot), "letra.db"));
+	const root = getLetraDir(workspaceRoot);
+	const previous = previousMigration(join(root, "letra.db"));
+	if (previous) refuseLegacyStateAtRoot(root);
 	return previous ? { ...previous, alreadyMigrated: true } : simulate(workspaceRoot, ":memory:");
 }
 function simulate(workspaceRoot: string, databasePath: string) {
@@ -272,13 +274,29 @@ function manualProcedure(root: string, journal: MigrationJournal | null): string
 		"Pare tudo que grava no workspace: board, agentes e outras sessões do letra.",
 		"Copie a pasta de dados inteira para fora dela, do jeito que está: é o estado interrompido, e nada deve ser apagado antes dessa cópia.",
 	];
-	if (!journal)
-		steps.push(
-			"Sem o diário não se sabe em que fase a migração parou. Só serve uma pasta migration-backup-*/ que tenha manifest.sha256.json, gravado depois de a cópia inteira conferir, e cujos arquivos confiram todos com os hashes desse manifesto.",
-			"Se nenhuma pasta passar nessa conferência, não apague nada e peça ajuda a quem conhece o Letra: os originais estão na raiz ou em legacy-0.15/.",
-			"Com um backup conferido, copie os arquivos dele de volta para a pasta de dados, confira os hashes restaurados com o manifesto e só então apague legacy-0.15/, migration-*.db, o backup e migration-journal.json.",
-		);
-	else if (!existsSync(join(root, LEGACY)))
+	if (!journal) {
+		// ITEM-154 R3 (AC7): without the journal, the marker in letra.db tells an installed
+		// migration (finish it) from one that was not (undo it); anything else escalates.
+		const install = installEvidence(root);
+		if (install.kind === "unknown") {
+			steps.push(
+				`Não dá para saber pelo letra.db se a migração foi instalada (${install.reason}). Então não apague, não copie e não mova nada: peça ajuda a quem conhece o Letra, levando a cópia do passo 2.`,
+			);
+			return numbered(steps);
+		}
+		if (install.kind === "installed")
+			steps.push(
+				"O letra.db tem a marca da migração: ela foi instalada, e o letra.db é o estado vigente. Não copie o backup de volta nem devolva arquivos de legacy-0.15/ para a pasta de dados: ficariam dois estados graváveis.",
+				`Confira que nenhum destes está na pasta de dados fora de legacy-0.15/: ${LEGACY_STATE.join(", ")}. Se algum estiver, não apague nada e peça ajuda a quem conhece o Letra.`,
+				`Apague só ${JOURNAL}. Mantenha letra.db, legacy-0.15/ e ${install.backup}/, e guarde a cópia do passo 2 até a próxima execução responder "já migrado".`,
+			);
+		else
+			steps.push(
+				"O letra.db não tem a marca da migração: ela não foi instalada, e o estado vigente são os arquivos 0.15, na pasta de dados ou em legacy-0.15/.",
+				"Só serve uma pasta migration-backup-*/ que tenha manifest.sha256.json, gravado depois de a cópia inteira conferir, e cujos arquivos confiram todos com os hashes desse manifesto. Se nenhuma pasta passar nessa conferência, ou se houver na pasta de dados um letra.db que não esteja nesse manifesto, não apague nada e peça ajuda a quem conhece o Letra: os originais estão na pasta de dados ou em legacy-0.15/.",
+				"Com um backup conferido, copie os arquivos dele de volta para a pasta de dados, confira os hashes restaurados com o manifesto e só então apague legacy-0.15/, o banco temporário migration-<id>.db com seus -wal/-shm (nunca o letra.db), o backup e migration-journal.json. Guarde a cópia do passo 2 até a migração terminar.",
+			);
+	} else if (!existsSync(join(root, LEGACY)))
 		steps.push(
 			`Nenhum arquivo de estado saiu da raiz: os arquivos dela são o estado vigente, inclusive o que tiver sido gravado durante a migração. Não copie ${journal.backup}/ por cima deles${journal.phase === "started" ? "; nessa fase ele nem estava completo" : ""}.`,
 			`Confira a raiz com o manifesto que está em ${JOURNAL}. Se só mudou o que os escritores gravaram, apague apenas ${journal.temporary}, ${journal.backup}/ e ${JOURNAL}. Se não souber explicar a diferença, não apague nada e peça ajuda.`,
@@ -289,7 +307,70 @@ function manualProcedure(root: string, journal: MigrationJournal | null): string
 			`Copie os arquivos do backup de volta para a pasta de dados, confira os hashes restaurados com o manifesto e só então apague legacy-0.15/, ${journal.temporary}, ${journal.backup}/ e ${JOURNAL}.`,
 		);
 	steps.push("Rode `letra workspace migrate-state --apply` de novo.");
+	return numbered(steps);
+}
+
+function numbered(steps: string[]): string {
 	return `Procedimento manual: ${steps.map((step, index) => `(${index + 1}) ${step}`).join(" ")}`;
+}
+
+/** What letra.db says of the install: its marker, none, or nothing reliable. */
+function installEvidence(
+	root: string,
+):
+	| { kind: "installed"; backup: string }
+	| { kind: "not-installed" }
+	| { kind: "unknown"; reason: string } {
+	try {
+		const previous = previousMigration(join(root, "letra.db"));
+		return previous
+			? { kind: "installed", backup: previous.backup }
+			: { kind: "not-installed" };
+	} catch (error) {
+		return { kind: "unknown", reason: error instanceof Error ? error.message : String(error) };
+	}
+}
+
+/**
+ * ITEM-154 R3 (AC7): a marked letra.db with 0.15 state files at the root would be two
+ * writable states. Refused, changing nothing, instead of answering already migrated.
+ */
+function refuseLegacyStateAtRoot(root: string): void {
+	const found = LEGACY_STATE.filter((name) => existsSync(join(root, name)));
+	if (!found.length) return;
+	throw new Error(
+		`LEGACY_STATE_AT_ROOT: o letra.db tem a marca da migração, mas ${found.join(", ")} também está na pasta de dados, fora de legacy-0.15/. Seriam dois estados graváveis. Nada foi alterado. Pare tudo que grava no workspace, copie a pasta de dados inteira para fora dela e peça ajuda a quem conhece o Letra antes de apagar ou mover qualquer arquivo.`,
+	);
+}
+
+/** Paths the migration and the workspace lock create in the data folder: not source. */
+function isMigrationArtifact(key: string, journal: MigrationJournal): boolean {
+	return (
+		key === JOURNAL ||
+		key.startsWith(`${journal.backup}/`) ||
+		["", "-wal", "-shm", "-journal"].some((suffix) => key === journal.temporary + suffix) ||
+		key === "runtime/workspace-transaction.lock" ||
+		key === "runtime/workspace-transaction.json"
+	);
+}
+
+/**
+ * ITEM-154 R3 (AC6): every difference between the data folder and the manifest: files
+ * changed, removed, and new ones (a session-log/*.jsonl a writer created). Checking
+ * the hashes of the manifest alone would install a letra.db without the new files.
+ */
+function sourceChanges(root: string, journal: MigrationJournal): string[] {
+	const now = new Set(
+		files(root)
+			.map((path) => relative(root, path).replaceAll("\\", "/"))
+			.filter((key) => !isMigrationArtifact(key, journal)),
+	);
+	const changes: string[] = [];
+	for (const [key, hash] of Object.entries(journal.manifest))
+		if (!now.has(key)) changes.push(`removido: ${key}`);
+		else if (sha256File(join(root, key)) !== hash) changes.push(`alterado: ${key}`);
+	for (const key of now) if (!(key in journal.manifest)) changes.push(`novo: ${key}`);
+	return changes;
 }
 
 function readMigrationJournal(root: string): MigrationJournal | null {
@@ -377,8 +458,19 @@ function rollBack(root: string, gate: WriteGate, journal: MigrationJournal): voi
 			{ cause: error },
 		);
 	}
-	gate.remove(join(root, journal.backup), { recursive: true });
-	gate.remove(join(root, JOURNAL));
+	try {
+		gate.remove(join(root, journal.backup), { recursive: true });
+		gate.remove(join(root, JOURNAL));
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		const left = [journal.backup, JOURNAL]
+			.filter((name) => existsSync(join(root, name)))
+			.map((name) => (name === JOURNAL ? name : `${name}/`));
+		throw new Error(
+			`ROLLBACK_CLEANUP_PENDING: os originais voltaram para a pasta de dados e conferem com o manifesto, mas falta apagar ${left.join(" e ")} (${reason}). Rode \`letra workspace migrate-state --apply\` de novo para terminar a limpeza.`,
+			{ cause: error },
+		);
+	}
 }
 
 /**
@@ -405,6 +497,7 @@ function recoverInterruptedMigration(
 	// Taking the lock removes one left by a dead process (R1: the old WORKSPACE_BUSY).
 	return withWorkspaceTransactionLockSync(root, (): MigrationRecovery => {
 		if (journal.phase === "installed" || previousMigration(target)) {
+			refuseLegacyStateAtRoot(root);
 			gate.remove(join(root, JOURNAL));
 			return { id: journal.id, phase: journal.phase, outcome: "completed" };
 		}
@@ -425,6 +518,15 @@ export function recoverStateMigration(
 	return recoverInterruptedMigration(root, createWriteGate({ roots: [root] }), options);
 }
 
+/** True when letra.db carries the marker of the migration whose backup is `backup`. */
+function isInstalledBy(target: string, backup: string): boolean {
+	try {
+		return previousMigration(target)?.backup === backup;
+	} catch {
+		return false;
+	}
+}
+
 /** O banco só se torna visível após a leitura de volta conferir com a origem. */
 export function applyStateMigration(
 	workspaceRoot: string,
@@ -436,7 +538,10 @@ export function applyStateMigration(
 	const target = join(root, "letra.db");
 	const recovery = recoverInterruptedMigration(root, gate, options);
 	const previous = previousMigration(target);
-	if (previous) return { ...previous, alreadyMigrated: true, ...(recovery ? { recovery } : {}) };
+	if (previous) {
+		refuseLegacyStateAtRoot(root);
+		return { ...previous, alreadyMigrated: true, ...(recovery ? { recovery } : {}) };
+	}
 	checkSource(root);
 	if (existsSync(join(root, LEGACY)))
 		throw new Error("LEGACY_EXISTS: pasta legacy-0.15 já existe.");
@@ -486,9 +591,11 @@ export function applyStateMigration(
 			throw new Error("MIGRATION_MISMATCH: conferência divergiu.");
 		reach("database-verified");
 		const result = withWorkspaceTransactionLockSync(root, () => {
-			for (const [key, hash] of Object.entries(manifest))
-				if (sha256File(join(root, key)) !== hash)
-					throw new Error("SOURCE_CHANGED: origem mudou durante a migração.");
+			const changes = sourceChanges(root, journal);
+			if (changes.length)
+				throw new Error(
+					`SOURCE_CHANGED: a origem mudou durante a migração (${changes.join("; ")}). Nada foi instalado, e o que foi gravado ficou na pasta de dados; rode \`letra workspace migrate-state --apply\` de novo quando nada estiver gravando no workspace.`,
+				);
 			const store = createSqliteStore(temporary);
 			try {
 				store.apply({
@@ -528,7 +635,8 @@ export function applyStateMigration(
 		const reason = error instanceof Error ? error.message : String(error);
 		// ITEM-154 R2 (P1-A): after the install only the journal is left to clear, which
 		// the next run does. letra.db, legacy-0.15/ and the backup stay as they are.
-		if (installed)
+		// ITEM-154 R3 (P2-A): the rename may have happened even if `installed` was not set.
+		if (installed || isInstalledBy(target, backupName))
 			throw new Error(
 				`MIGRATION_FINALIZE_FAILED: o letra.db já está instalado e conferido, mas a migração não terminou de fechar (${reason}). letra.db, legacy-0.15/, ${backupName}/ e ${JOURNAL} foram mantidos; rode \`letra workspace migrate-state --apply\` de novo para concluir.`,
 				{ cause: error },

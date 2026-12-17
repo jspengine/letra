@@ -137,3 +137,40 @@ it("ITEM-154 R2 AC5: the command refuses a live process without telling to end i
 		sleeper.kill();
 	}
 });
+
+it.each(["0", "-1", "1.5", "abc", "1e3"])(
+	"ITEM-154 R3 (P3): --interrupted-pid %s is refused and nothing is migrated",
+	async (value) => {
+		const root = mkdtempSync(join(tmpdir(), "letra-state-command-"));
+		roots.push(root);
+		writeFileSync(
+			join(root, "workspace.json"),
+			JSON.stringify({ id: "ws-command", name: "command", folders: [] }),
+		);
+		writeFileSync(
+			join(root, "workflow.json"),
+			JSON.stringify(workflowWith([{ id: "ITEM-1" }])),
+		);
+		vi.spyOn(process, "cwd").mockReturnValue(root);
+		const printed: string[] = [];
+		vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+			printed.push(String(line));
+		});
+		vi.spyOn(console, "error").mockImplementation((line: unknown) => {
+			printed.push(String(line));
+		});
+		const exitCode = process.exitCode;
+		try {
+			await workspaceCommand().parseAsync(
+				["migrate-state", "--apply", "--interrupted-pid", value],
+				{ from: "user" },
+			);
+			expect(process.exitCode).toBe(1);
+			expect(printed.join("\n")).toContain("um inteiro positivo");
+			expect(existsSync(join(root, "letra.db"))).toBe(false);
+			expect(existsSync(join(root, "workflow.json"))).toBe(true);
+		} finally {
+			process.exitCode = exitCode;
+		}
+	},
+);

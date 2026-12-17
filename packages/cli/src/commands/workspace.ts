@@ -35,8 +35,15 @@ export default function workspaceCommand(): Command {
 						options.interruptedPid === undefined
 							? undefined
 							: Number(options.interruptedPid);
-					if (interruptedPid !== undefined && !Number.isInteger(interruptedPid))
-						throw new Error("--interrupted-pid precisa ser um número de processo.");
+					// ITEM-154 R3 (P3): a PID is a positive integer; 0 and -1 are refused.
+					if (
+						interruptedPid !== undefined &&
+						(!/^[1-9]\d*$/.test(String(options.interruptedPid)) ||
+							!Number.isSafeInteger(interruptedPid))
+					)
+						throw new Error(
+							"--interrupted-pid precisa ser um número de processo: um inteiro positivo.",
+						);
 					const result = applyStateMigration(root, actor, { interruptedPid });
 					console.log(
 						JSON.stringify(
