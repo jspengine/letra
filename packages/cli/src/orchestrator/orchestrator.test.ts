@@ -1,16 +1,12 @@
-import {
-	mkdtempSync,
-	mkdirSync,
-	rmSync,
-	writeFileSync,
-	readFileSync,
-	existsSync,
-	unlinkSync,
-} from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Orchestrator } from "./orchestrator.js";
+import {
+	CanonicalOrchestratorGateway,
+	type OrchestratorGateway,
+} from "../domain-operations/orchestrator-gateway.js";
 import { loadWorkflow } from "../commands/flow-init.js";
 import { fixtureDir, useBlankHarness, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
@@ -67,6 +63,29 @@ function createWorkflow(root: string) {
 	return workflow;
 }
 
+/** Edits ITEM-1 as the store records it (the fixture keeps the state in the file adapter). */
+function editItem(root: string, edit: (item: Record<string, unknown>) => void) {
+	const workflow = loadWorkflow(root)!;
+	edit(workflow.items.find((i) => i.id === "ITEM-1") as unknown as Record<string, unknown>);
+	writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(workflow, null, 2));
+}
+
+/** Moves the persisted lease of ITEM-1 into the past. */
+function expireClaim(root: string, msAgo = 1000) {
+	editItem(root, (item) => {
+		item.claimExpiresAt = new Date(Date.now() - msAgo).toISOString();
+	});
+}
+
+function itemOne(root: string) {
+	return loadWorkflow(root)!.items.find((i) => i.id === "ITEM-1")!;
+}
+
+/** The two files the orchestrator kept before ITEM-140 AC6; it must write neither. */
+function legacyStateDirs(root: string) {
+	return ["locks", "handoffs"].filter((dir) => existsSync(join(fixtureDir(root), dir)));
+}
+
 describe("Orchestrator", () => {
 	describe("registerExecutor", () => {
 		it("registers an executor", async () => {
@@ -105,7 +124,10 @@ describe("Orchestrator", () => {
 				timestamp: new Date().toISOString(),
 				expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
 			};
-			writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(workflow, null, 2));
+			writeFileSync(
+				join(fixtureDir(root), "workflow.json"),
+				JSON.stringify(workflow, null, 2),
+			);
 
 			const orchestrator = new Orchestrator({ root });
 			const pending = orchestrator.detectPendingHandoff("reviewer");
@@ -128,7 +150,10 @@ describe("Orchestrator", () => {
 				timestamp: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
 				expiresAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
 			};
-			writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(workflow, null, 2));
+			writeFileSync(
+				join(fixtureDir(root), "workflow.json"),
+				JSON.stringify(workflow, null, 2),
+			);
 
 			const orchestrator = new Orchestrator({ root });
 			const pending = orchestrator.detectPendingHandoff("reviewer");
@@ -176,7 +201,10 @@ describe("Orchestrator", () => {
 				timestamp: new Date().toISOString(),
 				expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
 			};
-			writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(workflow, null, 2));
+			writeFileSync(
+				join(fixtureDir(root), "workflow.json"),
+				JSON.stringify(workflow, null, 2),
+			);
 
 			const orchestrator = new Orchestrator({ root });
 			const result = await orchestrator.autoClaim("ITEM-1", "cursor", "reviewer");
@@ -192,10 +220,7 @@ describe("Orchestrator", () => {
 			const orchestrator = new Orchestrator({ root });
 			await orchestrator.autoClaim("ITEM-1", "opencode", "implementer");
 
-			const lockPath = join(fixtureDir(root), "locks", "ITEM-1.lock");
-			const lock = JSON.parse(readFileSync(lockPath, "utf-8"));
-			lock.claimedAt = Date.now() - 2 * 60 * 60 * 1000;
-			writeFileSync(lockPath, JSON.stringify(lock, null, 2));
+			expireClaim(root);
 
 			const reclaimed = await orchestrator.reclaimStaleItems();
 			expect(reclaimed).toContain("ITEM-1");
@@ -315,7 +340,7 @@ describe("Orchestrator", () => {
 	});
 
 	describe("autoClaim with maxExecutionTime from executor config", () => {
-		it("uses executor maxExecutionTime for lock expiry", async () => {
+		it("persists the executor maxExecutionTime as the lease of the claim", async () => {
 			const root = tempRoot();
 			createWorkflow(root);
 
@@ -332,11 +357,12 @@ describe("Orchestrator", () => {
 
 			const first = await orchestrator.autoClaim("ITEM-1", "opencode", "implementer");
 			expect(first.success).toBe(true);
+			const claimed = itemOne(root);
+			expect(Date.parse(claimed.claimExpiresAt!) - Date.parse(claimed.claimedAt!)).toBe(
+				60_000,
+			);
 
-			const lockPath = join(fixtureDir(root), "locks", "ITEM-1.lock");
-			const lock = JSON.parse(readFileSync(lockPath, "utf-8"));
-			lock.claimedAt = Date.now() - 61 * 1000;
-			writeFileSync(lockPath, JSON.stringify(lock, null, 2));
+			expireClaim(root);
 
 			const result = await orchestrator.autoClaim("ITEM-1", "cursor", "implementer");
 			expect(result.success).toBe(true);
@@ -359,19 +385,14 @@ describe("Orchestrator", () => {
 
 			await orchestrator.autoClaim("ITEM-1", "opencode", "implementer");
 
-			const lockPath = join(fixtureDir(root), "locks", "ITEM-1.lock");
-			const lock = JSON.parse(readFileSync(lockPath, "utf-8"));
-			lock.claimedAt = Date.now() - 30 * 1000;
-			writeFileSync(lockPath, JSON.stringify(lock, null, 2));
-
 			const result = await orchestrator.autoClaim("ITEM-1", "cursor", "implementer");
 			expect(result.success).toBe(false);
 			expect(result.reason).toContain("already claimed");
 		});
 	});
 
-	describe("emitHandoff writes file watch", () => {
-		it("creates handoff file on emit", async () => {
+	describe("emitHandoff records the handoff in the store", () => {
+		it("records the handoff in the item and writes no handoff file", async () => {
 			const root = tempRoot();
 			createWorkflow(root);
 
@@ -388,18 +409,20 @@ describe("Orchestrator", () => {
 			});
 
 			expect(result.success).toBe(true);
-			const handoffFile = join(fixtureDir(root), "handoffs", "ITEM-1.json");
-			expect(existsSync(handoffFile)).toBe(true);
-			const data = JSON.parse(readFileSync(handoffFile, "utf-8"));
+			const data = itemOne(root).handoff!;
 			expect(data.to).toBe("reviewer");
 			expect(data.from).toBe("opencode");
+			expect(legacyStateDirs(root)).toEqual([]);
 		});
 
 		it("refuses handoff from a human gate even when the gate file says status: approved (ITEM-10)", async () => {
 			const root = tempRoot();
 			const workflow = createWorkflow(root);
 			(workflow.stages[1] as any).gate = "spec-approved";
-			writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(workflow, null, 2));
+			writeFileSync(
+				join(fixtureDir(root), "workflow.json"),
+				JSON.stringify(workflow, null, 2),
+			);
 			writeHarnessFile(
 				root,
 				"v0.2.0/gates/spec-approved.yaml",
@@ -420,10 +443,11 @@ describe("Orchestrator", () => {
 
 			expect(result.success).toBe(false);
 			expect(result.reason).toContain("gate-decision");
-			expect(existsSync(join(fixtureDir(root), "handoffs", "ITEM-1.json"))).toBe(false);
+			expect(itemOne(root).handoff).toBeUndefined();
+			expect(legacyStateDirs(root)).toEqual([]);
 		});
 
-		it("removes handoff file on autoClaim", async () => {
+		it("autoClaim consumes the handoff in the store", async () => {
 			const root = tempRoot();
 			createWorkflow(root);
 
@@ -439,11 +463,12 @@ describe("Orchestrator", () => {
 				expiresAt: new Date(now.getTime() + 30 * 60 * 1000).toISOString(),
 			});
 
-			const handoffFile = join(fixtureDir(root), "handoffs", "ITEM-1.json");
-			expect(existsSync(handoffFile)).toBe(true);
+			expect(itemOne(root).handoff?.to).toBe("reviewer");
 
-			await orchestrator.autoClaim("ITEM-1", "cursor", "reviewer");
-			expect(existsSync(handoffFile)).toBe(false);
+			const claimed = await orchestrator.autoClaim("ITEM-1", "cursor", "reviewer");
+			expect(claimed.success).toBe(true);
+			expect(itemOne(root).handoff).toBeUndefined();
+			expect(itemOne(root).claimedBy).toBe("cursor");
 		});
 	});
 
@@ -540,8 +565,8 @@ describe("Orchestrator", () => {
 		});
 	});
 
-	describe("getPendingHandoffFiles", () => {
-		it("returns pending handoffs from files", async () => {
+	describe("getPendingHandoffs", () => {
+		it("returns the pending handoffs the store records", async () => {
 			const root = tempRoot();
 			createWorkflow(root);
 
@@ -557,13 +582,13 @@ describe("Orchestrator", () => {
 				expiresAt: future.toISOString(),
 			});
 
-			const pending = orchestrator.getPendingHandoffFiles();
+			const pending = orchestrator.getPendingHandoffs();
 			expect(pending).toHaveLength(1);
 			expect(pending[0].itemId).toBe("ITEM-1");
 			expect(pending[0].to).toBe("reviewer");
 		});
 
-		it("excludes expired handoff files", async () => {
+		it("excludes expired handoffs", async () => {
 			const root = tempRoot();
 			createWorkflow(root);
 
@@ -579,28 +604,93 @@ describe("Orchestrator", () => {
 				expiresAt: past.toISOString(),
 			});
 
-			const pending = orchestrator.getPendingHandoffFiles();
+			const pending = orchestrator.getPendingHandoffs();
 			expect(pending).toHaveLength(0);
 		});
 	});
 
-	describe("file lock persistence", () => {
-		it("writes lock file to disk on claim", async () => {
+	describe("claim kept only in the store (ITEM-140 AC6)", () => {
+		it("records the claim and its lease in the item and writes no lock file", async () => {
 			const root = tempRoot();
 			createWorkflow(root);
 
 			const orchestrator = new Orchestrator({ root });
 			await orchestrator.autoClaim("ITEM-1", "opencode", "implementer");
 
-			const lockPath = join(fixtureDir(root), "locks", "ITEM-1.lock");
-			expect(existsSync(lockPath)).toBe(true);
-
-			const lock = JSON.parse(readFileSync(lockPath, "utf-8"));
-			expect(lock.executor).toBe("opencode");
-			expect(lock.claimedAt).toBeDefined();
+			const item = itemOne(root);
+			expect(item.claimedBy).toBe("opencode");
+			expect(item.claimedAt).toBeDefined();
+			expect(Date.parse(item.claimExpiresAt!)).toBeGreaterThan(Date.now());
+			expect(legacyStateDirs(root)).toEqual([]);
 		});
 
-		it("reads lock from another orchestrator instance", async () => {
+		it("a claim the store refuses leaves nothing behind: the item stays free for the next executor", async () => {
+			const root = tempRoot();
+			createWorkflow(root);
+
+			const canonical = new CanonicalOrchestratorGateway();
+			const refusing: OrchestratorGateway = {
+				emitHandoff: (r, payload) => canonical.emitHandoff(r, payload),
+				claim: async () => ({ ok: false, reason: "DIRECTION_STALE: revision changed" }),
+				reclaim: (r, ids) => canonical.reclaim(r, ids),
+				retry: (r, input) => canonical.retry(r, input),
+			};
+			const refused = await new Orchestrator({ root, gateway: refusing }).autoClaim(
+				"ITEM-1",
+				"opencode",
+				"implementer",
+			);
+			expect(refused).toEqual({
+				success: false,
+				reason: "DIRECTION_STALE: revision changed",
+			});
+			expect(itemOne(root).claimedBy).toBeUndefined();
+
+			const next = await new Orchestrator({ root }).autoClaim(
+				"ITEM-1",
+				"cursor",
+				"implementer",
+			);
+			expect(next.success).toBe(true);
+			expect(itemOne(root).claimedBy).toBe("cursor");
+			expect(legacyStateDirs(root)).toEqual([]);
+		});
+
+		it("respects a claim made outside the board (letra operation claim) while its lease runs", async () => {
+			const root = tempRoot();
+			createWorkflow(root);
+			editItem(root, (item) => {
+				item.claimedBy = "implementer";
+				item.claimExecutorId = "claude-code:abc";
+				item.claimedAt = new Date().toISOString();
+				item.claimExpiresAt = new Date(Date.now() + 30 * 60_000).toISOString();
+			});
+
+			const result = await new Orchestrator({ root }).autoClaim(
+				"ITEM-1",
+				"cursor",
+				"implementer",
+			);
+			expect(result.success).toBe(false);
+			expect(result.reason).toContain("already claimed");
+			expect(itemOne(root).claimExecutorId).toBe("claude-code:abc");
+		});
+
+		it("does not reclaim a claim of the domain operations, even expired", async () => {
+			const root = tempRoot();
+			createWorkflow(root);
+			editItem(root, (item) => {
+				item.claimedBy = "implementer";
+				item.claimExecutorId = "claude-code:abc";
+				item.claimedAt = new Date(Date.now() - 2 * 60 * 60_000).toISOString();
+				item.claimExpiresAt = new Date(Date.now() - 60_000).toISOString();
+			});
+
+			expect(await new Orchestrator({ root }).reclaimStaleItems()).toEqual([]);
+			expect(itemOne(root).claimExecutorId).toBe("claude-code:abc");
+		});
+
+		it("reads the claim from another orchestrator instance", async () => {
 			const root = tempRoot();
 			createWorkflow(root);
 
@@ -613,20 +703,18 @@ describe("Orchestrator", () => {
 			expect(result.reason).toContain("already claimed");
 		});
 
-		it("deletes lock file on reclaim", async () => {
+		it("clears the claim in the store on reclaim", async () => {
 			const root = tempRoot();
 			createWorkflow(root);
 
 			const orchestrator = new Orchestrator({ root });
 			await orchestrator.autoClaim("ITEM-1", "opencode", "implementer");
+			expireClaim(root);
 
-			const lockPath = join(fixtureDir(root), "locks", "ITEM-1.lock");
-			const lock = JSON.parse(readFileSync(lockPath, "utf-8"));
-			lock.claimedAt = Date.now() - 2 * 60 * 60 * 1000;
-			writeFileSync(lockPath, JSON.stringify(lock, null, 2));
-
-			await orchestrator.reclaimStaleItems();
-			expect(existsSync(lockPath)).toBe(false);
+			expect(await orchestrator.reclaimStaleItems()).toEqual(["ITEM-1"]);
+			const item = itemOne(root);
+			expect(item.claimedBy).toBeUndefined();
+			expect(item.claimExpiresAt).toBeUndefined();
 		});
 	});
 
@@ -748,7 +836,7 @@ describe("Orchestrator", () => {
 			expect(result2.reason).toContain("already claimed");
 		});
 
-		it("second orchestrator can claim after lock expires", async () => {
+		it("second orchestrator can claim after the lease expires", async () => {
 			const root = tempRoot();
 			createWorkflow(root);
 
@@ -765,10 +853,7 @@ describe("Orchestrator", () => {
 
 			await orch1.autoClaim("ITEM-1", "opencode", "implementer");
 
-			const lockPath = join(fixtureDir(root), "locks", "ITEM-1.lock");
-			const lock = JSON.parse(readFileSync(lockPath, "utf-8"));
-			lock.claimedAt = Date.now() - 61 * 1000;
-			writeFileSync(lockPath, JSON.stringify(lock, null, 2));
+			expireClaim(root);
 
 			const orch2 = new Orchestrator({ root });
 			orch2.registerExecutor({
@@ -793,7 +878,11 @@ describe("Orchestrator", () => {
 			const orchestrators = Array.from({ length: 5 }, () => new Orchestrator({ root }));
 
 			for (const orch of orchestrators) {
-				const result = await orch.autoClaim("ITEM-1", `executor-${Math.random()}`, "implementer");
+				const result = await orch.autoClaim(
+					"ITEM-1",
+					`executor-${Math.random()}`,
+					"implementer",
+				);
 				results.push(result.success);
 			}
 
@@ -981,7 +1070,10 @@ describe("Orchestrator", () => {
 				],
 				tools: [],
 			};
-			writeFileSync(join(fixtureDir(root), "workflow.json"), JSON.stringify(workflow, null, 2));
+			writeFileSync(
+				join(fixtureDir(root), "workflow.json"),
+				JSON.stringify(workflow, null, 2),
+			);
 
 			const orch = new Orchestrator({ root });
 			orch.registerExecutor({
@@ -1163,9 +1255,8 @@ describe("Orchestrator", () => {
 			let wf = loadWorkflow(root)!;
 			expect(wf.items[0].claimedBy).toBe("opencode");
 
-			// clear the lock so cursor can claim
-			const lockPath = join(fixtureDir(root), "locks", "ITEM-1.lock");
-			unlinkSync(lockPath);
+			// end opencode's lease so cursor can claim
+			expireClaim(root);
 
 			// opencode hands off to reviewer (cursor)
 			const emitResult = await orch.emitHandoff({

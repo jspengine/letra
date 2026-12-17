@@ -1,6 +1,32 @@
-import { loadWorkflow, writeWorkflow } from "../commands/flow-init.js";
+import {
+	type Item,
+	loadWorkflow,
+	updateWorkflowConfig,
+	writeWorkflow,
+} from "../commands/flow-init.js";
 import type { HandoffPayload } from "../harness/types.js";
 import { logEntry } from "../session-log.js";
+
+/** Lease of an orchestrator claim when the executor declares no maxExecutionTime. */
+export const DEFAULT_ORCHESTRATOR_LEASE_MS = 1_800_000;
+
+/**
+ * When the persisted claim of an item lapses: its `claimExpiresAt`, or, for a
+ * claim written before the lease was persisted, `claimedAt` plus the default
+ * lease. NaN when the item records neither (nothing to hold the item with).
+ */
+export function claimLeaseExpiry(item: Item): number {
+	if (item.claimExpiresAt) return Date.parse(item.claimExpiresAt);
+	if (item.claimedAt) return Date.parse(item.claimedAt) + DEFAULT_ORCHESTRATOR_LEASE_MS;
+	return Number.NaN;
+}
+
+/** Whether another executor holds the item under a lease that has not lapsed. */
+function heldByAnother(item: Item, executorId: string, now: number): boolean {
+	if (!item.claimedBy || item.claimedBy === executorId) return false;
+	const expiry = claimLeaseExpiry(item);
+	return Number.isFinite(expiry) && now < expiry;
+}
 
 /**
  * The compatibility orchestrator is intentionally only a coordinator.  All
@@ -14,6 +40,19 @@ export interface GatewayResult {
 	reason?: string;
 }
 
+export interface ClaimInput {
+	itemId: string;
+	executorId: string;
+	agentId: string;
+	/** Lease of this claim; persisted as `claimExpiresAt`. Defaults to DEFAULT_ORCHESTRATOR_LEASE_MS. */
+	leaseMs?: number;
+}
+
+export interface ClaimResult extends GatewayResult {
+	/** The handoff to the claiming agent that this claim consumed, as read under the lock. */
+	handoff?: NonNullable<Item["handoff"]>;
+}
+
 /**
  * Every method settles only after the workflow is persisted under the
  * workspace transaction lock. Reporting `ok` before the write (the previous
@@ -21,15 +60,24 @@ export interface GatewayResult {
  */
 export interface OrchestratorGateway {
 	emitHandoff(root: string, payload: HandoffPayload): Promise<GatewayResult>;
-	claim(root: string, input: { itemId: string; executorId: string; agentId: string }): Promise<GatewayResult>;
+	/**
+	 * Claims the item in the store. The check (no other executor holds an
+	 * unexpired lease, no handoff to another agent) and the write happen in one
+	 * read under the workspace lock: the store is the only record of the claim.
+	 */
+	claim(root: string, input: ClaimInput): Promise<ClaimResult>;
+	/** Releases the claims of the items whose lease, re-read under the lock, has lapsed. */
 	reclaim(root: string, itemIds: string[]): Promise<GatewayResult>;
-	retry(root: string, input: {
-		itemId: string;
-		deadLetter?: boolean;
-		handoff: HandoffPayload;
-		retryCount: number;
-		lastOperationKey?: string;
-	}): Promise<GatewayResult>;
+	retry(
+		root: string,
+		input: {
+			itemId: string;
+			deadLetter?: boolean;
+			handoff: HandoffPayload;
+			retryCount: number;
+			lastOperationKey?: string;
+		},
+	): Promise<GatewayResult>;
 }
 
 async function persist(
@@ -37,7 +85,10 @@ async function persist(
 	options: Parameters<typeof writeWorkflow>[1],
 ): Promise<GatewayResult> {
 	try {
-		await writeWorkflow(root, options);
+		const written = await writeWorkflow(root, options);
+		// A refused write resolves with ok:false; reporting it as ok left the
+		// orchestrator believing a handoff or retry it never persisted.
+		if (!written.ok) return { ok: false, reason: written.error ?? "WORKFLOW_WRITE_FAILED" };
 		return { ok: true };
 	} catch (error) {
 		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
@@ -80,65 +131,85 @@ export class CanonicalOrchestratorGateway implements OrchestratorGateway {
 		return { ok: true };
 	}
 
-	async claim(root: string, input: { itemId: string; executorId: string; agentId: string }): Promise<GatewayResult> {
-		const workflow = loadWorkflow(root);
-		const item = workflow?.items.find((entry) => entry.id === input.itemId);
-		if (!workflow || !item) return { ok: false, reason: `Item ${input.itemId} not found` };
-		const handoff = item.handoff && item.handoff.to === input.agentId ? { ...item.handoff } : null;
-		const now = new Date().toISOString();
-		item.claimedBy = input.executorId;
-		item.claimedAt = now;
-		if (handoff) item.handoff = undefined;
-		workflow.updatedAt = now;
-		const persisted = await persist(root, {
-			workflow,
+	async claim(root: string, input: ClaimInput): Promise<ClaimResult> {
+		let consumed: NonNullable<Item["handoff"]> | undefined;
+		const written = await updateWorkflowConfig(root, {
 			source: "orchestrator-gateway",
-			itemId: input.itemId,
 			skipSitrep: true,
 			skipLog: true,
 			quiet: true,
-			confineAdapterWrites: true,
+			mutate: (workflow) => {
+				const item = workflow.items.find((entry) => entry.id === input.itemId);
+				if (!item) return { status: 404, error: `Item ${input.itemId} not found` };
+				const now = Date.now();
+				if (heldByAnother(item, input.executorId, now))
+					return { status: 409, error: `Item already claimed by ${item.claimedBy}` };
+				if (item.handoff && item.handoff.to !== input.agentId)
+					return {
+						status: 409,
+						error: `Item handoff is for ${item.handoff.to}, not ${input.agentId}`,
+					};
+				consumed = item.handoff ? { ...item.handoff } : undefined;
+				item.handoff = undefined;
+				item.claimedBy = input.executorId;
+				item.claimedAt = new Date(now).toISOString();
+				item.claimExpiresAt = new Date(
+					now + (input.leaseMs ?? DEFAULT_ORCHESTRATOR_LEASE_MS),
+				).toISOString();
+			},
 		});
-		if (!persisted.ok) return persisted;
+		if (!written.ok) return { ok: false, reason: written.error };
 		logEntry(root, "item_claim", `Claimed by ${input.executorId}`, {
 			itemId: input.itemId,
 			executorId: input.executorId,
 			agentId: input.agentId,
 		});
-		return { ok: true };
+		return { ok: true, handoff: consumed };
 	}
 
 	async reclaim(root: string, itemIds: string[]): Promise<GatewayResult> {
 		if (itemIds.length === 0) return { ok: true };
-		const workflow = loadWorkflow(root);
-		if (!workflow) return { ok: false, reason: "No workflow found" };
-		const now = new Date().toISOString();
-		for (const itemId of itemIds) {
-			const item = workflow.items.find((entry) => entry.id === itemId);
-			if (!item) continue;
-			item.claimedBy = undefined;
-			item.claimedAt = undefined;
-			item.claimExpiresAt = undefined;
-			item.claimExecutorId = undefined;
-			item.claimCapability = undefined;
-			item.claimRevision = undefined;
-			item.claimTtlMinutes = undefined;
-			logEntry(root, "item_reclaim", "Item reclaimed after persisted lease expiry", { itemId });
-		}
-		workflow.updatedAt = now;
-		const persisted = await persist(root, {
-			workflow,
+		const reclaimed: string[] = [];
+		const written = await updateWorkflowConfig(root, {
 			source: "orchestrator-gateway",
 			skipSitrep: true,
 			skipLog: true,
 			quiet: true,
-			confineAdapterWrites: true,
+			mutate: (workflow) => {
+				const now = Date.now();
+				for (const itemId of itemIds) {
+					const item = workflow.items.find((entry) => entry.id === itemId);
+					// Re-read under the lock: a claim renewed since the caller looked is kept.
+					if (!item?.claimedBy || !(now >= claimLeaseExpiry(item))) continue;
+					item.claimedBy = undefined;
+					item.claimedAt = undefined;
+					item.claimExpiresAt = undefined;
+					item.claimExecutorId = undefined;
+					item.claimCapability = undefined;
+					item.claimRevision = undefined;
+					item.claimTtlMinutes = undefined;
+					reclaimed.push(itemId);
+				}
+			},
 		});
-		if (!persisted.ok) return persisted;
+		if (!written.ok) return { ok: false, reason: written.error };
+		for (const itemId of reclaimed)
+			logEntry(root, "item_reclaim", "Item reclaimed after persisted lease expiry", {
+				itemId,
+			});
 		return { ok: true };
 	}
 
-	async retry(root: string, input: { itemId: string; deadLetter?: boolean; handoff: HandoffPayload; retryCount: number; lastOperationKey?: string }): Promise<GatewayResult> {
+	async retry(
+		root: string,
+		input: {
+			itemId: string;
+			deadLetter?: boolean;
+			handoff: HandoffPayload;
+			retryCount: number;
+			lastOperationKey?: string;
+		},
+	): Promise<GatewayResult> {
 		const workflow = loadWorkflow(root);
 		const item = workflow?.items.find((entry) => entry.id === input.itemId);
 		if (!workflow || !item) return { ok: false, reason: `Item ${input.itemId} not found` };
@@ -164,10 +235,19 @@ export class CanonicalOrchestratorGateway implements OrchestratorGateway {
 			confineAdapterWrites: true,
 		});
 		if (!persisted.ok) return persisted;
-		logEntry(root, "handoff_emitted", input.deadLetter ? "Retry dead-lettered to human" : "Handoff re-emitted after retry", {
-			itemId: input.itemId,
-			details: { retry: true, deadLetter: Boolean(input.deadLetter), executorId: input.handoff.executorId },
-		});
+		logEntry(
+			root,
+			"handoff_emitted",
+			input.deadLetter ? "Retry dead-lettered to human" : "Handoff re-emitted after retry",
+			{
+				itemId: input.itemId,
+				details: {
+					retry: true,
+					deadLetter: Boolean(input.deadLetter),
+					executorId: input.handoff.executorId,
+				},
+			},
+		);
 		return { ok: true };
 	}
 }

@@ -126,7 +126,10 @@ export function createWorkspaceRoutes(dependencies: WorkspaceRouteDependencies):
 						let wf: Record<string, unknown> | null = null;
 						if (root) {
 							try {
-								wf = loadWorkflow(root) as unknown as Record<string, unknown> | null;
+								wf = loadWorkflow(root) as unknown as Record<
+									string,
+									unknown
+								> | null;
 							} catch {}
 						}
 						const wfLocations =
