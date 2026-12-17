@@ -12,18 +12,18 @@ const GATE: Record<string, string> = {
 	"write-gate/index.ts": "the write gate itself",
 };
 
-/**
- * The operational state store (ITEM-140, 130.5): the other exception the spec allows.
- * Every write of operational state (workflow, Runs, idempotency, audit, snapshots,
- * backups, the transaction journal and its locks) happens in `storage/files/`; the
- * callers go through `storage/index.ts`. One entry per file, with what it writes.
- */
 /** Writes that cannot go through the gate. */
 const NOT_GATEABLE: Record<string, string> = {
 	"runtime/enforce-node-version.ts":
 		"writeSync to stderr (fd 2) before process.exit when Node is too old; not a file, and must be synchronous (ITEM-141)",
 };
 
+/**
+ * The operational state store (ITEM-140, 130.5): the other exception the spec allows.
+ * Every write of operational state (workflow, Runs, idempotency, audit, snapshots,
+ * backups, the transaction journal and its locks) happens in `storage/files/`; the
+ * callers go through `storage/index.ts`. One entry per file, with what it writes.
+ */
 const OPERATIONAL_STATE: Record<string, string> = {
 	"storage/files/file-store.ts":
 		"file adapter of the operational store: the legacy runs.json.lock (state, ITEM-140)",
@@ -33,14 +33,6 @@ const OPERATIONAL_STATE: Record<string, string> = {
 		"audit trail of the store: daily JSONL appends, legacy session-log.json, prune (state, ITEM-140)",
 	"storage/files/workflow-backups.ts":
 		"rotating backups of the workflow written by the store, and their prune (state, ITEM-140)",
-	"workflow-versions/service.ts":
-		"workflow definitions, drafts and published versions (state, not yet behind the store)",
-	"orchestrator/orchestrator.ts":
-		"the orchestrator's item locks (state, not yet behind the store)",
-	"domain-operations/service.ts":
-		"spec.md/acceptance.md edits of complete_ac and request_rework (not state; moves to the write gate, ITEM-139 PR 2)",
-	"commands/flow-init.ts":
-		"hermes adapter output of writeWorkflow (not state; the workflow itself goes through the store; moves to the write gate, ITEM-139 PR 2)",
 };
 
 /** Test and benchmark support: writes only to temporary folders the test creates. Not shipped behaviour. */

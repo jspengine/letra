@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import chalk from "chalk";
@@ -19,7 +19,7 @@ import {
 } from "../workspace/resolver.js";
 import { getLetraDir } from "./../workspace/resolver.js";
 import { operationalStore, StorageError } from "../storage/index.js";
-import { type LegacyStageZone, type StageZone, type ValidationEvidence } from "@letra/types";
+import type { LegacyStageZone, StageZone, ValidationEvidence } from "@letra/types";
 import {
 	clearStagedSnapshotWrites,
 	stagedSnapshotWrites,

@@ -5,8 +5,10 @@
  *
  * A caller module fails this test when it imports the file adapter
  * (`storage/files/...`) or names a state file as a path (`"workflow.json"`,
- * `"runs.json"`, `"idempotency.json"`, `"session-log.json"`). The exceptions
- * below name the file without reading or writing it, each with its reason.
+ * `"runs.json"`, `"idempotency.json"`, `"session-log.json"`), or a folder of
+ * the orchestrator's former private state (`"locks"`, `"handoffs"`: claims and
+ * handoffs live in the item, in the store; ITEM-140 AC6). The exceptions below
+ * name the file without reading or writing it, each with its reason.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -15,8 +17,18 @@ import { describe, expect, it } from "vitest";
 
 const SRC = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 
-/** The callers of AC1: operations, direction, board, hooks, resume (plus MCP, the operations' other door, and inspect/export of AC4). */
-const CALLER_DIRS = ["domain-operations", "agent-direction", "flow-serve", "hooks", "mcp"];
+/**
+ * The callers of AC1: operations, direction, board, hooks, resume (plus MCP, the
+ * operations' other door, inspect/export of AC4, and the board's orchestrator, AC6).
+ */
+const CALLER_DIRS = [
+	"domain-operations",
+	"agent-direction",
+	"flow-serve",
+	"hooks",
+	"mcp",
+	"orchestrator",
+];
 const CALLER_FILES = [
 	"commands/operation.ts",
 	"commands/direction.ts",
@@ -39,6 +51,8 @@ const ALLOWED: Record<string, string> = {
 
 const FILE_ADAPTER_IMPORT = /from\s+["'][^"']*storage\/files\/[^"']*["']/;
 const STATE_FILE_LITERAL = /["'](?:workflow|runs|idempotency|session-log)\.json["']/;
+/** The orchestrator's former claim locks and handoff queue, as a path segment. */
+const ORCHESTRATOR_STATE_LITERAL = /["'](?:locks|handoffs)(?:["']|\/)/;
 
 function sourceFiles(dir: string): string[] {
 	return readdirSync(dir).flatMap((name) => {
@@ -64,6 +78,8 @@ function stateAccessOffenses(source: string): string[] {
 	source.split("\n").forEach((line, index) => {
 		if (FILE_ADAPTER_IMPORT.test(line)) offenses.push(`${index + 1}: imports the file adapter`);
 		if (STATE_FILE_LITERAL.test(line)) offenses.push(`${index + 1}: names a state file`);
+		if (ORCHESTRATOR_STATE_LITERAL.test(line))
+			offenses.push(`${index + 1}: names the orchestrator's former locks/handoffs state`);
 	});
 	return offenses;
 }
@@ -110,5 +126,21 @@ describe("state through the store interface (ITEM-140 AC1)", () => {
 		expect(
 			stateAccessOffenses('import { operationalStore } from "../storage/index.js";'),
 		).toEqual([]);
+	});
+
+	it("catches the orchestrator's former private state (ITEM-140 AC6)", () => {
+		expect(stateAccessOffenses('return join(getLetraDir(this.root), "locks");')).toHaveLength(
+			1,
+		);
+		expect(stateAccessOffenses("const dir = join(root, 'handoffs');")).toHaveLength(1);
+		expect(
+			stateAccessOffenses('const path = join(letraDir, "locks/ITEM-1.lock");'),
+		).toHaveLength(1);
+		expect(stateAccessOffenses("// the former `locks/<item>.lock` files")).toEqual([]);
+		expect(stateAccessOffenses('const reason = "Item already claimed";')).toEqual([]);
+	});
+
+	it("covers the board's orchestrator", () => {
+		expect(callers().map(rel)).toContain("orchestrator/orchestrator.ts");
 	});
 });
