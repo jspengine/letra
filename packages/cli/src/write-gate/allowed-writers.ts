@@ -37,10 +37,6 @@ const OPERATIONAL_STATE: Record<string, string> = {
 		"workflow definitions, drafts and published versions (state, not yet behind the store)",
 	"orchestrator/orchestrator.ts":
 		"the orchestrator's item locks (state, not yet behind the store)",
-	"domain-operations/service.ts":
-		"spec.md/acceptance.md edits of complete_ac and request_rework (not state; moves to the write gate, ITEM-139 PR 2)",
-	"commands/flow-init.ts":
-		"hermes adapter output of writeWorkflow (not state; the workflow itself goes through the store; moves to the write gate, ITEM-139 PR 2)",
 };
 
 /** Test and benchmark support: writes only to temporary folders the test creates. Not shipped behaviour. */
