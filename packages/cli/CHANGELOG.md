@@ -2,28 +2,27 @@
 
 ## 0.16.0
 
-**Quebra de compatibilidade.** Não há migração. Workspaces e dados de versões anteriores não são lidos por esta versão.
+**Quebra de compatibilidade.** O estado operacional passa de arquivos para SQLite. O comando de migração preserva o histórico da 0.15; não apague `~/.letra`.
 
 ### Como atualizar
 
 1. Atualize o Node para 22.13 ou superior.
-2. Apague a raiz antiga de `~/.letra`. Tudo o que não for `workspaces/` criado pela versão nova deve sair. Na prática, apague `~/.letra` inteira:
+2. Encerre os agentes e servidores antigos. Não pode haver claim vigente nem Run com lease ativo.
+3. No workspace existente, confira a simulação:
 
    ```bash
-   rm -rf ~/.letra
+   letra --workspace <nome> workspace migrate-state
    ```
 
-3. Rode `letra init`:
+4. Em um terminal humano, aplique:
 
    ```bash
-   letra init
+   letra --workspace <nome> workspace migrate-state --apply
    ```
 
-4. Rode `letra folder add` para cada repositório:
+A aplicação cria um backup integral com manifesto SHA-256, grava e confere um banco temporário e só então instala `letra.db`. Os arquivos antigos de estado ficam intactos em `legacy-0.15/`. Specs, versões publicadas e `workspace.json` permanecem no lugar. Um banco existente com estado ou uma versão publicada com `contentHash` divergente recusam a migração; restaure a versão íntegra pelo procedimento autorizado antes de tentar novamente. Rodar novamente informa “já migrado”.
 
-   ```bash
-   letra folder add <pasta>
-   ```
+Para projetos novos, use `letra init` e registre os repositórios com `letra folder add <pasta>`. Layouts anteriores que ainda não tenham um workspace nomeado não estão cobertos por esta migração.
 
 ### O que mudou
 

@@ -1,0 +1,73 @@
+{
+  "outcome": "rejected",
+  "originalUnchanged": false,
+  "reason": "WORKFLOW_CONTENT_TAMPERED: <isolated-copy>\\workflow-definitions\\workflow-c49f2461-720a-4dad-b4a3-79e76c8649ae\\versions\\v2.json",
+  "preview": {
+    "entities": {
+      "items": {
+        "source": {
+          "count": 158,
+          "sha256": "04242a65a267fbbdfdf90ed1d2527025759591b04bdb1ae1e67b53b7855ea8ff"
+        },
+        "destination": {
+          "count": 158,
+          "sha256": "04242a65a267fbbdfdf90ed1d2527025759591b04bdb1ae1e67b53b7855ea8ff"
+        }
+      },
+      "runs": {
+        "source": {
+          "count": 92,
+          "sha256": "dd5a082398a9e6763f89698a14404e251ef960b76a64a0589bc1357a597c0769"
+        },
+        "destination": {
+          "count": 92,
+          "sha256": "dd5a082398a9e6763f89698a14404e251ef960b76a64a0589bc1357a597c0769"
+        }
+      },
+      "log": {
+        "source": {
+          "count": 55155,
+          "sha256": "b8ee01a6a409541ccef90dfe1f4bc2332f27787002ec2f3a100bb758b41d85d1"
+        },
+        "destination": {
+          "count": 55155,
+          "sha256": "b8ee01a6a409541ccef90dfe1f4bc2332f27787002ec2f3a100bb758b41d85d1"
+        }
+      },
+      "idempotency": {
+        "source": {
+          "count": 224,
+          "sha256": "309e2ee2a2d3bacfa61dee5118cbb91e9ba5fcdcc48d777d379345b861e65f4b"
+        },
+        "destination": {
+          "count": 224,
+          "sha256": "309e2ee2a2d3bacfa61dee5118cbb91e9ba5fcdcc48d777d379345b861e65f4b"
+        }
+      },
+      "documents": {
+        "source": {
+          "count": 103,
+          "sha256": "473b3fa24fa7006a94eb06cd6e1e48c8c6decedb1cf1845d3c469c219dc98259"
+        },
+        "destination": {
+          "count": 103,
+          "sha256": "473b3fa24fa7006a94eb06cd6e1e48c8c6decedb1cf1845d3c469c219dc98259"
+        }
+      },
+      "workflowVersions": {
+        "source": {
+          "count": 14,
+          "sha256": "2db27a61c87fa8dae18354c7cbf11dff4e2c438284c58547bee38f1be0a52884"
+        },
+        "destination": {
+          "count": 14,
+          "sha256": "2db27a61c87fa8dae18354c7cbf11dff4e2c438284c58547bee38f1be0a52884"
+        }
+      }
+    },
+    "stateRevision": {
+      "source": "sha256:b20fe6828d5990c4164cda6f71ce545ae053e58c89aadffd15a50a0a251ac80d",
+      "destination": "sha256:b20fe6828d5990c4164cda6f71ce545ae053e58c89aadffd15a50a0a251ac80d"
+    }
+  }
+}

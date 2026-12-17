@@ -188,14 +188,19 @@ function documentPath(root: string, key: string): string {
  * access. Outside a change the two parts are read at different instants (as
  * before the interface); inside `decide` the lock makes them one state.
  */
-function lazySnapshot(root: string): StateSnapshot {
+function lazySnapshot(root: string, readOnly = false): StateSnapshot {
 	let workflow: Workflow | null | undefined;
 	let runs: RunEntity[] | undefined;
 	let revision: string | undefined;
 	const snapshot = {
 		get workflow() {
-			if (workflow === undefined) workflow = readWorkflowFile(root);
-			return workflow;
+			if (workflow === undefined) {
+				if (readOnly) {
+					const text = readText(workflowFilePath(root));
+					workflow = text === null ? null : (JSON.parse(text) as Workflow);
+				} else workflow = readWorkflowFile(root);
+			}
+			return workflow ?? null;
 		},
 		set workflow(value: Workflow | null) {
 			workflow = value;
@@ -234,7 +239,10 @@ function asStorageError(root: string, error: unknown): unknown {
 	return error;
 }
 
-export function createFileStore(workspaceRoot: string): OperationalStore {
+export function createFileStore(
+	workspaceRoot: string,
+	options: { readOnly?: boolean } = {},
+): OperationalStore {
 	const root = resolve(workspaceRoot);
 
 	function writesFor<T>(decision: Decision<T>): TransactionFileWrite[] {
@@ -326,10 +334,11 @@ export function createFileStore(workspaceRoot: string): OperationalStore {
 
 	return {
 		read() {
-			recoverWorkspaceTransaction(root);
-			return lazySnapshot(root);
+			if (!options.readOnly) recoverWorkspaceTransaction(root);
+			return lazySnapshot(root, options.readOnly);
 		},
 		apply<T>(change: StateChange<T>): T {
+			if (options.readOnly) throw new Error("READ_ONLY_STORE");
 			try {
 				return withWorkspaceTransactionLockSync(root, () => applyLocked(change));
 			} catch (error) {
@@ -337,14 +346,15 @@ export function createFileStore(workspaceRoot: string): OperationalStore {
 			}
 		},
 		recall(key) {
-			recoverWorkspaceTransaction(root);
+			if (!options.readOnly) recoverWorkspaceTransaction(root);
 			return parseIdempotency(readText(idempotencyFilePath(root)))[key] ?? null;
 		},
 		audit() {
-			recoverWorkspaceTransaction(root);
+			if (!options.readOnly) recoverWorkspaceTransaction(root);
 			return [...readLegacyEntries(root), ...readJsonlEntries(root)];
 		},
 		appendAudit(entries) {
+			if (options.readOnly) throw new Error("READ_ONLY_STORE");
 			try {
 				withWorkspaceTransactionLockSync(root, () => {
 					for (const entry of entries)
@@ -361,6 +371,7 @@ export function createFileStore(workspaceRoot: string): OperationalStore {
 			return readText(documentPath(root, key));
 		},
 		async exclusive<T>(action: () => Promise<T>): Promise<T> {
+			if (options.readOnly) throw new Error("READ_ONLY_STORE");
 			try {
 				return await withWorkspaceTransactionLock(root, action);
 			} catch (error) {
