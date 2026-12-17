@@ -3333,6 +3333,18 @@ function workflowWithOperationItem(
 }
 
 /**
+ * The refusal code of a failed `workflowWithOperationItem`, when that is why the
+ * transaction failed: passage and gate decision answer both the same way.
+ */
+function operationItemConflictCode(
+  message: string,
+): "ITEM_CHANGED_CONCURRENTLY" | "ITEM_NOT_FOUND" | undefined {
+  if (message.startsWith("ITEM_CHANGED_CONCURRENTLY")) return "ITEM_CHANGED_CONCURRENTLY";
+  if (message.startsWith("ITEM_NOT_FOUND")) return "ITEM_NOT_FOUND";
+  return undefined;
+}
+
+/**
  * ITEM-141 AC8: the fields a claim sets on its item, copied from the item the
  * claim validated onto the same item as the transaction reads it. Nothing else of
  * the workflow comes from the copy read before the lock.
@@ -4829,6 +4841,10 @@ export function requestPassageOperation(
     const replayAfterRecovery = replayIdempotent(workspaceRoot, input);
     if (replayAfterRecovery) return replayAfterRecovery;
     if (error instanceof StorageError && error.code === "COMMITTED") return output;
+    // A conflict on the operation's own item is a refusal like any other: audited,
+    // with the direction to read again (same answer as the gate decision).
+    const conflict = operationItemConflictCode(message);
+    if (conflict) return rejected(workspaceRoot, before, conflict, message, input, subject);
     const code = message.startsWith("DIRECTION_STALE")
       ? "DIRECTION_STALE"
       : message.startsWith("RUN_REVISION_CONFLICT") ||
@@ -6225,11 +6241,12 @@ export async function decideGateOperation(
     });
     clearStagedSnapshotWrites(workflow);
   } catch (error) {
+    const message = error instanceof Error ? error.message : "Falha ao persistir decisão.";
     return rejected(
       workspaceRoot,
       before,
-      "GATE_DECISION_WRITE_FAILED",
-      error instanceof Error ? error.message : "Falha ao persistir decisão.",
+      operationItemConflictCode(message) ?? "GATE_DECISION_WRITE_FAILED",
+      message,
       input,
       subject,
     );

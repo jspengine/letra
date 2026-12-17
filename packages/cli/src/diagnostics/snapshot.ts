@@ -227,15 +227,16 @@ export class SnapshotStore {
 		const filePath = join(this.snapshotsDir, `${snapshotId}.json`);
 		if (!existsSync(filePath)) return { ok: false, files: [] };
 		const snapshot: Snapshot = JSON.parse(readFileSync(filePath, "utf-8"));
-		if (snapshot.state && !operationalStore(this.rootDir).readDocument(snapshot.state.document))
-			return { ok: false, files: [] };
+		const stateContents = snapshot.state ? operationalStore(this.rootDir).readDocument(snapshot.state.document) : null;
+		if (snapshot.state && !stateContents) return { ok: false, files: [] };
 		const files: string[] = [];
 		for (const file of snapshot.files) {
 			if (file.path === WORKFLOW_DOCUMENT) continue;
 			this.write(file.path, file[side]);
 			files.push(file.path);
 		}
-		if (snapshot.state && this.applyStateChange(snapshot.state.document, side)) files.push(WORKFLOW_DOCUMENT);
+		if (stateContents && this.applyStateChange(JSON.parse(stateContents) as WorkflowChange, side))
+			files.push(WORKFLOW_DOCUMENT);
 		return { ok: true, files };
 	}
 
@@ -250,12 +251,8 @@ export class SnapshotStore {
 	 * inside one store transaction on the workflow as it is now. Only the items and
 	 * fields the fix changed are touched; later changes elsewhere are kept.
 	 */
-	private applyStateChange(document: string, side: "before" | "after"): boolean {
-		const store = operationalStore(this.rootDir);
-		const contents = store.readDocument(document);
-		if (!contents) return false;
-		const change = JSON.parse(contents) as WorkflowChange;
-		return store.apply({
+	private applyStateChange(change: WorkflowChange, side: "before" | "after"): boolean {
+		return operationalStore(this.rootDir).apply({
 			decide: (current) => {
 				if (!current.workflow) return { result: false };
 				const workflow = structuredClone(current.workflow);
