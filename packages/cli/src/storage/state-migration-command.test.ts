@@ -3,7 +3,8 @@
  * writes name the backup relative to the data folder. Checked on the real output of
  * `letra workspace migrate-state --apply`, with no redaction made by the test.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -72,4 +73,67 @@ it("the printed report and the audit name the backup without the machine's path"
 	// Nothing of the database file itself either: the report is stored there too.
 	const database = readFileSync(join(root, "letra.db"));
 	for (const spelling of spellings(root)) expect(database.includes(spelling)).toBe(false);
+});
+
+it("ITEM-154 R2 AC5: the command refuses a live process without telling to end it, and --interrupted-pid unlocks only that one", async () => {
+	const root = mkdtempSync(join(tmpdir(), "letra-state-command-"));
+	roots.push(root);
+	writeFileSync(
+		join(root, "workspace.json"),
+		JSON.stringify({ id: "ws-command", name: "command", folders: [] }),
+	);
+	writeFileSync(join(root, "workflow.json"), JSON.stringify(workflowWith([{ id: "ITEM-1" }])));
+	const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], {
+		stdio: "ignore",
+	});
+	const pid = sleeper.pid as number;
+	// A migration that stopped at "started": nothing moved, no backup yet.
+	writeFileSync(
+		join(root, "migration-journal.json"),
+		JSON.stringify({
+			schemaVersion: 1,
+			id: "interrupted",
+			actor: "human:local",
+			pid,
+			startedAt: "2026-12-17T00:00:00.000Z",
+			phase: "started",
+			temporary: "migration-interrupted.db",
+			backup: "migration-backup-interrupted",
+			manifest: {},
+		}),
+	);
+	vi.spyOn(process, "cwd").mockReturnValue(root);
+	const printed: string[] = [];
+	vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+		printed.push(String(line));
+	});
+	vi.spyOn(console, "error").mockImplementation((line: unknown) => {
+		printed.push(String(line));
+	});
+	const exitCode = process.exitCode;
+	try {
+		await workspaceCommand().parseAsync(["migrate-state", "--apply"], { from: "user" });
+		expect(process.exitCode).toBe(1);
+		const refusal = printed.join("\n");
+		expect(refusal).toMatch(/^MIGRATION_IN_PROGRESS: /);
+		expect(refusal).toContain("Não encerre esse processo.");
+		expect(refusal).toContain(`letra workspace migrate-state --apply --interrupted-pid ${pid}`);
+		expect(existsSync(join(root, "migration-journal.json"))).toBe(true);
+
+		process.exitCode = exitCode;
+		printed.length = 0;
+		await workspaceCommand().parseAsync(
+			["migrate-state", "--apply", "--interrupted-pid", String(pid)],
+			{ from: "user" },
+		);
+		const report = JSON.parse(printed.join("\n"));
+		expect(report).toMatchObject({
+			message: "migração concluída",
+			recovery: { id: "interrupted", phase: "started", outcome: "rolled-back" },
+		});
+		expect(existsSync(join(root, "migration-journal.json"))).toBe(false);
+	} finally {
+		process.exitCode = exitCode;
+		sleeper.kill();
+	}
 });

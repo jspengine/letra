@@ -212,6 +212,7 @@ const LEGACY_STATE = [
 	"session-log",
 	"session-log.json",
 ] as const;
+const LEGACY = "legacy-0.15";
 const JOURNAL = "migration-journal.json";
 
 /**
@@ -229,7 +230,7 @@ interface MigrationJournal {
 	schemaVersion: 1;
 	id: string;
 	actor: string;
-	/** Process running the migration: alive means it is still working, not interrupted. */
+	/** Process running the migration: alive means it may still be working. */
 	pid: number;
 	startedAt: string;
 	phase: MigrationPhase;
@@ -247,9 +248,48 @@ export interface MigrationRecovery {
 	outcome: "completed" | "rolled-back";
 }
 
-/** Test seam: called after each phase is reached and journaled (fault injection). */
 export interface StateMigrationOptions {
+	/** Test seam: called after each phase is reached and journaled (fault injection). */
 	onPhase?: (phase: MigrationPhase) => void;
+	/**
+	 * PID a human confirmed is not this migration (reused by another program after
+	 * the crash). Only that exact PID is ignored; any other live PID still refuses.
+	 */
+	interruptedPid?: number;
+}
+
+function stateNameOf(key: string): (typeof LEGACY_STATE)[number] | undefined {
+	return LEGACY_STATE.find((name) => key === name || key.startsWith(`${name}/`));
+}
+
+/**
+ * ITEM-154 R2 (AC5): the manual procedure, by what is known of the interruption.
+ * Every path starts by stopping the writers and keeping a copy of the interrupted
+ * state, and nothing is removed before the restored files match the manifest.
+ */
+function manualProcedure(root: string, journal: MigrationJournal | null): string {
+	const steps = [
+		"Pare tudo que grava no workspace: board, agentes e outras sessões do letra.",
+		"Copie a pasta de dados inteira para fora dela, do jeito que está: é o estado interrompido, e nada deve ser apagado antes dessa cópia.",
+	];
+	if (!journal)
+		steps.push(
+			"Sem o diário não se sabe em que fase a migração parou. Só serve uma pasta migration-backup-*/ que tenha manifest.sha256.json, gravado depois de a cópia inteira conferir, e cujos arquivos confiram todos com os hashes desse manifesto.",
+			"Se nenhuma pasta passar nessa conferência, não apague nada e peça ajuda a quem conhece o Letra: os originais estão na raiz ou em legacy-0.15/.",
+			"Com um backup conferido, copie os arquivos dele de volta para a pasta de dados, confira os hashes restaurados com o manifesto e só então apague legacy-0.15/, migration-*.db, o backup e migration-journal.json.",
+		);
+	else if (!existsSync(join(root, LEGACY)))
+		steps.push(
+			`Nenhum arquivo de estado saiu da raiz: os arquivos dela são o estado vigente, inclusive o que tiver sido gravado durante a migração. Não copie ${journal.backup}/ por cima deles${journal.phase === "started" ? "; nessa fase ele nem estava completo" : ""}.`,
+			`Confira a raiz com o manifesto que está em ${JOURNAL}. Se só mudou o que os escritores gravaram, apague apenas ${journal.temporary}, ${journal.backup}/ e ${JOURNAL}. Se não souber explicar a diferença, não apague nada e peça ajuda.`,
+		);
+	else
+		steps.push(
+			`O backup ${journal.backup}/ foi conferido antes de mover os arquivos. Confira cada arquivo dele com ${journal.backup}/manifest.sha256.json; se algum não conferir, não apague nada e peça ajuda a quem conhece o Letra.`,
+			`Copie os arquivos do backup de volta para a pasta de dados, confira os hashes restaurados com o manifesto e só então apague legacy-0.15/, ${journal.temporary}, ${journal.backup}/ e ${JOURNAL}.`,
+		);
+	steps.push("Rode `letra workspace migrate-state --apply` de novo.");
+	return `Procedimento manual: ${steps.map((step, index) => `(${index + 1}) ${step}`).join(" ")}`;
 }
 
 function readMigrationJournal(root: string): MigrationJournal | null {
@@ -262,7 +302,7 @@ function readMigrationJournal(root: string): MigrationJournal | null {
 		// falls through to the refusal below
 	}
 	throw new Error(
-		`MIGRATION_INTERRUPTED: ${JOURNAL} está ilegível. Não mexa em legacy-0.15/ nem em migration-backup-*/; restaure manualmente a partir do backup (confira manifest.sha256.json) e apague ${JOURNAL}.`,
+		`MIGRATION_INTERRUPTED: ${JOURNAL} está ilegível, e nada foi alterado. ${manualProcedure(root, null)}`,
 	);
 }
 
@@ -280,21 +320,87 @@ function isAlive(pid: number): boolean {
 	}
 }
 
+/** Where a file of the manifest is now: in legacy-0.15/ when its state file was moved. */
+function currentLocation(root: string, key: string): string {
+	const name = stateNameOf(key);
+	return name && existsSync(join(root, LEGACY, name)) ? join(root, LEGACY, key) : join(root, key);
+}
+
+/**
+ * ITEM-154 R2 (AC4): every reason not to roll back, found before anything is moved
+ * or removed. Null when the originals, wherever they are now, match the manifest.
+ */
+function rollbackRefusal(root: string, journal: MigrationJournal): string | null {
+	const legacy = join(root, LEGACY);
+	for (const name of LEGACY_STATE)
+		if (existsSync(join(legacy, name)) && existsSync(join(root, name)))
+			return `${name} existe na pasta de dados e em legacy-0.15/.`;
+	const foreign = files(legacy)
+		.map((path) => relative(legacy, path).replaceAll("\\", "/"))
+		.filter((key) => !stateNameOf(key));
+	if (foreign.length)
+		return `legacy-0.15/ tem arquivos que a migração não moveu: ${foreign.join(", ")}.`;
+	for (const [key, hash] of Object.entries(journal.manifest)) {
+		const path = currentLocation(root, key);
+		if (!existsSync(path) || sha256File(path) !== hash)
+			return `${key} não confere com o manifesto tirado antes da migração.`;
+	}
+	return null;
+}
+
+/**
+ * ITEM-154 R2 (AC3): undoes a migration that was not installed, for an exception in
+ * this process and for a process that died alike. The originals are checked against
+ * the manifest before anything moves and again where they end up; the backup and the
+ * journal are the last things removed, so any failure leaves them for a new attempt.
+ * The caller holds the workspace lock.
+ */
+function rollBack(root: string, gate: WriteGate, journal: MigrationJournal): void {
+	const refusal = rollbackRefusal(root, journal);
+	if (refusal)
+		throw new Error(
+			`MIGRATION_INTERRUPTED: ${refusal} Nada foi alterado. ${manualProcedure(root, journal)}`,
+		);
+	try {
+		const legacy = join(root, LEGACY);
+		for (const name of LEGACY_STATE)
+			if (existsSync(join(legacy, name))) gate.rename(join(legacy, name), join(root, name));
+		gate.remove(legacy, { recursive: true });
+		for (const suffix of ["", "-wal", "-shm"])
+			gate.remove(join(root, journal.temporary + suffix));
+		const restored = rollbackRefusal(root, journal);
+		if (restored) throw new Error(restored);
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		throw new Error(
+			`ROLLBACK_INCOMPLETE: ${reason} ${journal.backup}/ e ${JOURNAL} foram mantidos; rode \`letra workspace migrate-state --apply\` de novo para continuar. ${manualProcedure(root, journal)}`,
+			{ cause: error },
+		);
+	}
+	gate.remove(join(root, journal.backup), { recursive: true });
+	gate.remove(join(root, JOURNAL));
+}
+
 /**
  * ITEM-154 (R1, P1): finishes or undoes a migration whose process died. Installed
- * (the letra.db carries this migration's marker): only the journal is left to clear.
- * Otherwise every moved file goes back, the temporary database and the partial backup
- * are removed, and the restored files must match the manifest taken before the start.
- * Anything else is refused with the exact manual procedure.
+ * (the letra.db carries this migration's marker): only the journal is left to clear,
+ * and legacy-0.15/ and the backup stay. Otherwise it rolls back (see `rollBack`).
  */
-function recoverInterruptedMigration(root: string, gate: WriteGate): MigrationRecovery | null {
+function recoverInterruptedMigration(
+	root: string,
+	gate: WriteGate,
+	options: StateMigrationOptions,
+): MigrationRecovery | null {
 	const journal = readMigrationJournal(root);
 	if (!journal) return null;
-	if (journal.pid !== process.pid && isAlive(journal.pid))
+	if (
+		journal.pid !== process.pid &&
+		journal.pid !== options.interruptedPid &&
+		isAlive(journal.pid)
+	)
 		throw new Error(
-			`MIGRATION_IN_PROGRESS: o processo ${journal.pid} ainda está migrando (fase "${journal.phase}"). Espere ele terminar; se ele não for o letra, encerre-o e rode a migração de novo.`,
+			`MIGRATION_IN_PROGRESS: o diário da migração ${journal.id} (iniciada em ${journal.startedAt}, fase "${journal.phase}") aponta o processo ${journal.pid}, que está ativo. Pode ser a migração ainda em andamento ou outro programa que recebeu o mesmo número depois de uma queda; o Letra não distingue os dois e não alterou nada. Não encerre esse processo. Se ele for a migração, espere terminar. Se você confirmou que não é (a máquina foi reiniciada, ou o processo é de outro programa), rode \`letra workspace migrate-state --apply --interrupted-pid ${journal.pid}\`.`,
 		);
-	const manual = `Procedimento manual: os arquivos originais estão em ${journal.backup}/ (confira com manifest.sha256.json); copie-os de volta para a pasta de dados, apague legacy-0.15/, ${journal.temporary} e ${JOURNAL}, e rode a migração de novo.`;
 	const target = join(root, "letra.db");
 	// Taking the lock removes one left by a dead process (R1: the old WORKSPACE_BUSY).
 	return withWorkspaceTransactionLockSync(root, (): MigrationRecovery => {
@@ -302,31 +408,7 @@ function recoverInterruptedMigration(root: string, gate: WriteGate): MigrationRe
 			gate.remove(join(root, JOURNAL));
 			return { id: journal.id, phase: journal.phase, outcome: "completed" };
 		}
-		const legacy = join(root, "legacy-0.15");
-		const moved = LEGACY_STATE.filter((name) => existsSync(join(legacy, name)));
-		// Checked before moving anything back, so a refusal leaves everything where it was.
-		for (const name of moved)
-			if (existsSync(join(root, name)))
-				throw new Error(
-					`MIGRATION_INTERRUPTED: ${name} existe na pasta de dados e em legacy-0.15/. ${manual}`,
-				);
-		for (const name of moved) gate.rename(join(legacy, name), join(root, name));
-		if (files(legacy).length > 0)
-			throw new Error(
-				`MIGRATION_INTERRUPTED: legacy-0.15/ tem arquivos que a migração não moveu. ${manual}`,
-			);
-		gate.remove(legacy, { recursive: true });
-		for (const suffix of ["", "-wal", "-shm"])
-			gate.remove(join(root, journal.temporary + suffix));
-		for (const [key, hash] of Object.entries(journal.manifest)) {
-			const path = join(root, key);
-			if (!existsSync(path) || sha256File(path) !== hash)
-				throw new Error(
-					`MIGRATION_INTERRUPTED: ${key} não confere com o manifesto tirado antes da migração. ${manual}`,
-				);
-		}
-		gate.remove(join(root, journal.backup), { recursive: true });
-		gate.remove(join(root, JOURNAL));
+		rollBack(root, gate, journal);
 		return { id: journal.id, phase: journal.phase, outcome: "rolled-back" };
 	});
 }
@@ -335,9 +417,12 @@ function recoverInterruptedMigration(root: string, gate: WriteGate): MigrationRe
  * Finishes or undoes an interrupted migration and nothing else: null when there is none.
  * `applyStateMigration` runs it first, so calling it alone is only needed to inspect.
  */
-export function recoverStateMigration(workspaceRoot: string): MigrationRecovery | null {
+export function recoverStateMigration(
+	workspaceRoot: string,
+	options: StateMigrationOptions = {},
+): MigrationRecovery | null {
 	const root = getLetraDir(workspaceRoot);
-	return recoverInterruptedMigration(root, createWriteGate({ roots: [root] }));
+	return recoverInterruptedMigration(root, createWriteGate({ roots: [root] }), options);
 }
 
 /** O banco só se torna visível após a leitura de volta conferir com a origem. */
@@ -349,11 +434,11 @@ export function applyStateMigration(
 	const root = getLetraDir(workspaceRoot);
 	const gate = createWriteGate({ roots: [root] });
 	const target = join(root, "letra.db");
-	const recovery = recoverInterruptedMigration(root, gate);
+	const recovery = recoverInterruptedMigration(root, gate, options);
 	const previous = previousMigration(target);
 	if (previous) return { ...previous, alreadyMigrated: true, ...(recovery ? { recovery } : {}) };
 	checkSource(root);
-	if (existsSync(join(root, "legacy-0.15")))
+	if (existsSync(join(root, LEGACY)))
 		throw new Error("LEGACY_EXISTS: pasta legacy-0.15 já existe.");
 	const id = randomUUID();
 	const temporaryName = `migration-${id}.db`;
@@ -380,18 +465,13 @@ export function applyStateMigration(
 		gate.replaceFile(join(root, JOURNAL), JSON.stringify(journal, null, 2));
 		options.onPhase?.(phase);
 	};
-	const moved: string[] = [];
 	let installed = false;
 	reach("started");
 	try {
 		// O backup integral precede qualquer gravação no banco temporário.
 		for (const path of originals) gate.copyFile(path, join(backup, relative(root, path)));
 		for (const [key, hash] of Object.entries(manifest))
-			if (
-				createHash("sha256")
-					.update(readFileSync(join(backup, key)))
-					.digest("hex") !== hash
-			)
+			if (sha256File(join(backup, key)) !== hash)
 				throw new Error("BACKUP_MISMATCH: cópia divergente.");
 		gate.writeFile(join(backup, "manifest.sha256.json"), JSON.stringify(manifest, null, 2));
 		reach("backup-verified");
@@ -407,11 +487,7 @@ export function applyStateMigration(
 		reach("database-verified");
 		const result = withWorkspaceTransactionLockSync(root, () => {
 			for (const [key, hash] of Object.entries(manifest))
-				if (
-					createHash("sha256")
-						.update(readFileSync(join(root, key)))
-						.digest("hex") !== hash
-				)
+				if (sha256File(join(root, key)) !== hash)
 					throw new Error("SOURCE_CHANGED: origem mudou durante a migração.");
 			const store = createSqliteStore(temporary);
 			try {
@@ -437,11 +513,11 @@ export function applyStateMigration(
 			}
 			for (const name of LEGACY_STATE) {
 				if (!existsSync(join(root, name))) continue;
-				gate.rename(join(root, name), join(root, "legacy-0.15", name));
-				moved.push(name);
+				gate.rename(join(root, name), join(root, LEGACY, name));
 				reach(`moved:${name}`);
 			}
 			gate.rename(temporary, target);
+			// From here on the migration is committed: nothing undoes it any more.
 			installed = true;
 			reach("installed");
 			return { ...report, alreadyMigrated: false, ...(recovery ? { recovery } : {}) };
@@ -449,14 +525,21 @@ export function applyStateMigration(
 		gate.remove(join(root, JOURNAL));
 		return result;
 	} catch (error) {
-		for (const name of moved.reverse())
-			gate.rename(join(root, "legacy-0.15", name), join(root, name));
-		if (moved.length) gate.remove(join(root, "legacy-0.15"), { recursive: true });
-		gate.remove(backup, { recursive: true });
-		if (!installed) gate.remove(join(root, JOURNAL));
+		const reason = error instanceof Error ? error.message : String(error);
+		// ITEM-154 R2 (P1-A): after the install only the journal is left to clear, which
+		// the next run does. letra.db, legacy-0.15/ and the backup stay as they are.
+		if (installed)
+			throw new Error(
+				`MIGRATION_FINALIZE_FAILED: o letra.db já está instalado e conferido, mas a migração não terminou de fechar (${reason}). letra.db, legacy-0.15/, ${backupName}/ e ${JOURNAL} foram mantidos; rode \`letra workspace migrate-state --apply\` de novo para concluir.`,
+				{ cause: error },
+			);
+		try {
+			withWorkspaceTransactionLockSync(root, () => rollBack(root, gate, journal));
+		} catch (rollbackError) {
+			const detail =
+				rollbackError instanceof Error ? rollbackError.message : String(rollbackError);
+			throw new Error(`${reason} ${detail}`, { cause: error });
+		}
 		throw error;
-	} finally {
-		if (!installed) gate.remove(temporary);
-		for (const suffix of ["-wal", "-shm"]) gate.remove(`${temporary}${suffix}`);
 	}
 }

@@ -8,7 +8,11 @@ export default function workspaceCommand(): Command {
 		.command("migrate-state")
 		.description("Confere a migração de arquivos 0.15 para SQLite")
 		.option("--apply", "Aplica após conferir e preservar o backup integral")
-		.action((options: { apply?: boolean }) => {
+		.option(
+			"--interrupted-pid <pid>",
+			"Confirma que esse processo, apontado pelo diário, não é a migração (número reaproveitado depois de uma queda)",
+		)
+		.action((options: { apply?: boolean; interruptedPid?: string }) => {
 			try {
 				const root = process.cwd();
 				if (options.apply) {
@@ -27,7 +31,13 @@ export default function workspaceCommand(): Command {
 					const actor = resolveCliActor(root);
 					const refusal = requireLocalHumanStrict(root, actor, "workspace.migrate-state");
 					if (refusal) throw new Error(refusal);
-					const result = applyStateMigration(root, actor);
+					const interruptedPid =
+						options.interruptedPid === undefined
+							? undefined
+							: Number(options.interruptedPid);
+					if (interruptedPid !== undefined && !Number.isInteger(interruptedPid))
+						throw new Error("--interrupted-pid precisa ser um número de processo.");
+					const result = applyStateMigration(root, actor, { interruptedPid });
 					console.log(
 						JSON.stringify(
 							{

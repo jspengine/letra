@@ -2,7 +2,7 @@
 
 ## Situação
 
-AC1 a AC7 concluídos no Letra. A revisão R1 (`REVIEW_ITEM-154_R1.md`) reprovou por dois achados, corrigidos no retrabalho descrito no fim deste documento.
+AC1 a AC7 concluídos no Letra. A revisão R1 (`REVIEW_ITEM-154_R1.md`) reprovou por dois achados, e a R2 (`REVIEW_ITEM-154_R2.md`) por quatro. Os dois retrabalhos estão descritos no fim deste documento.
 
 ## Prova na cópia do letra-mvp (AC6)
 
@@ -99,3 +99,71 @@ O relatório do AC6 (`item-154-migration-report.json`) foi gerado antes desta co
   - Falharam os mesmos três arquivos de antes: `codex-executor` e o desempenho de `session-log`, já conhecidos no Windows, e `flow-serve.integration` por carga.
   - Rodados isolados, `flow-serve.integration` e todo o `storage` passam: 134 aprovados.
 - Biome nos arquivos da migração: nenhum erro. Os 7 avisos de `!` já existiam.
+
+## Retrabalho da R2
+
+A R2 apontou defeitos no caminho de erro dentro do próprio processo. A recuperação depois de uma queda já estava certa.
+
+### Uma rotina só para desfazer (AC3 e AC4)
+
+`rollBack` passa a ser usada pelos dois caminhos: o erro no próprio processo e a recuperação depois de uma queda. Ela segue esta ordem:
+
+1. **Antes de mover qualquer coisa,** levanta todos os motivos de recusa:
+   - arquivo de estado ao mesmo tempo na raiz e em `legacy-0.15/`;
+   - arquivo em `legacy-0.15/` que a migração não moveu;
+   - original que não confere com o manifesto, conferido onde ele está agora: na raiz, ou em `legacy-0.15/` se já foi movido.
+
+   Qualquer um deles recusa com `MIGRATION_INTERRUPTED` e "Nada foi alterado".
+2. **Desfaz:** devolve os arquivos, apaga `legacy-0.15/` e o banco temporário.
+3. **Confere de novo** os originais, agora no lugar.
+4. **Só então** apaga o backup e o diário.
+
+Se uma falha acontecer no meio, a migração responde `ROLLBACK_INCOMPLETE`, mantém o backup e o diário, e uma nova execução continua de onde parou.
+
+Depois de `installed = true`, um erro nunca desfaz nada. Isso vale para a gravação da fase `installed` e para a remoção do diário. A migração responde `MIGRATION_FINALIZE_FAILED` e mantém `letra.db`, `legacy-0.15/`, o backup e o diário. A execução seguinte só conclui.
+
+### Diagnóstico e procedimento manual (AC5)
+
+- **Processo ativo no diário:** a migração recusa com `MIGRATION_IN_PROGRESS` e não mexe em nada. A mensagem não manda encerrar o processo e explica que o número pode ter sido reaproveitado por outro programa. A pessoa confirma isso com `--interrupted-pid <pid>`, que libera só aquele número.
+- **O procedimento manual depende da situação:**
+  - **Sempre começa por** parar o board, os agentes e as outras sessões, e por copiar a pasta de dados como está.
+  - **Sem diário:** só serve um backup com `manifest.sha256.json` cujos arquivos confiram. Se nenhum conferir, a orientação é não apagar nada e pedir ajuda.
+  - **Nada movido ainda:** a raiz é o estado vigente, então o backup não deve ser copiado por cima dela. Na fase `started`, o backup nem estava completo.
+  - **Arquivos já movidos:** o backup é conferido com o manifesto antes de ser usado.
+  - **Em todos os casos,** os hashes restaurados são conferidos antes de apagar qualquer coisa.
+
+### Provas
+
+Os testes novos estão em `state-migration-recovery.test.ts`, que passou a ter 35 testes, e em `state-migration-command.test.ts`, com 2. Eles provam por injeção determinística e por retrato sha256 da pasta inteira:
+
+- **Erro ao gravar `installed`,** com `letra.db` ausente, de 0 bytes e só com esquema: banco, legado e backup íntegros, e a execução seguinte conclui sem alterar nada.
+- **Erro ao remover o diário** depois de instalar: o mesmo resultado.
+- **Exceção antes da instalação,** nos três destinos: a pasta volta igual byte a byte.
+- **Original movido e alterado:** recusa sem mover nada, e o backup e o diário ficam.
+- **Falha no meio da devolução:** o backup e o diário ficam, e uma nova execução volta à pasta original.
+- **Arquivo devolvido com outro conteúdo:** `ROLLBACK_INCOMPLETE`, e o backup e o diário ficam.
+- **Recusas sem efeito:** arquivo duplicado, arquivo estranho, original divergente na raiz, original divergente em `legacy-0.15/` e diário ilegível. Cada uma é provada na recuperação e na aplicação, e só a trava do processo morto é removida. A simulação com diário não grava nada.
+- **Mensagens reais:**
+  - processo ativo, também pelo comando `migrate-state --apply` de verdade, seguido de `--interrupted-pid`;
+  - diário ilegível;
+  - nada movido;
+  - arquivos movidos.
+
+Sondagens temporárias, cada uma revertida depois. Rodaram as suítes de migração, com 50 testes:
+
+| Defeito reintroduzido | Testes que falharam |
+|---|---|
+| Erro depois da instalação desfaz (P1-A) | 4 |
+| Sem a conferência antes de mover (P1-B, P2-A) | 7 |
+| Sem a recusa por arquivo estranho (P2-A) | 1 |
+| Backup apagado antes da conferência final | 1 |
+| Mensagem volta a mandar encerrar o processo (P2-B) | 2 |
+| `--interrupted-pid` ignorado | 2 |
+
+### Qualidade do retrabalho da R2
+
+- `npm run typecheck`: código 0.
+- `npm test` no Windows: 2.006 aprovados e 10 com falha.
+  - Rodados isolados (`--maxWorkers=1`), `flow-serve.integration`, `domain-operations`, `security/adversarial-agent`, `workspace/entry` e todo o `storage` passam.
+  - Continuam falhando só as duas conhecidas do Windows: `codex-executor` e o desempenho de `session-log`.
+- Biome: nenhum erro nos arquivos alterados. Os 7 avisos de `!` já existiam.
