@@ -1,11 +1,4 @@
-import {
-  existsSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-  realpathSync,
-  statSync,
-} from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { writeGateFor } from "../write-gate/workspace.js";
 import { nextOf, type OperationNext } from "./compact-result.js";
