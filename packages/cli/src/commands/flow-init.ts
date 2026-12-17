@@ -19,7 +19,7 @@ import {
 } from "../workspace/resolver.js";
 import { getLetraDir } from "./../workspace/resolver.js";
 import { operationalStore, StorageError } from "../storage/index.js";
-import { type LegacyStageZone, type StageZone, type ValidationEvidence } from "@letra/types";
+import type { LegacyStageZone, StageZone, ValidationEvidence } from "@letra/types";
 import {
 	clearStagedSnapshotWrites,
 	stagedSnapshotWrites,

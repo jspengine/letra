@@ -133,7 +133,9 @@ export function readSnapshot<T>(
 	if (!file) return { ok: false, failure: "unreadable" };
 	let contents: string | null;
 	try {
-		contents = operationalStore(root).readDocument(relative(getLetraDir(root), file).split(sep).join("/"));
+		contents = operationalStore(root).readDocument(
+			relative(getLetraDir(root), file).split(sep).join("/"),
+		);
 	} catch {
 		return { ok: false, failure: "unreadable" };
 	}
