@@ -164,8 +164,20 @@ describe("migration killed before the database is installed", () => {
 			expect(tree(root)).not.toEqual(before);
 			expect(() => previewStateMigration(root)).toThrow("MIGRATION_INTERRUPTED");
 
-			expect(recoverStateMigration(root)).toMatchObject({ phase, outcome: "rolled-back" });
-			expect(tree(root)).toEqual(before);
+			// The lock is held only while files move: the phases before it leave none.
+			const lock = existsSync(join(root, DEAD_LOCK))
+				? readFileSync(join(root, DEAD_LOCK), "utf8")
+				: undefined;
+			const recovery = recoverStateMigration(root);
+			expect(recovery).toMatchObject({ phase, outcome: "rolled-back" });
+			// R5 (AC11): the dead migration's lock is kept as a copy, and nothing else differs.
+			const { [`/${recovery?.staleLock}`]: copy, ...restored } = tree(root);
+			if (lock === undefined) expect(recovery?.staleLock).toBeUndefined();
+			else {
+				expect(copy).toBeDefined();
+				expect(readFileSync(join(root, recovery?.staleLock as string), "utf8")).toBe(lock);
+			}
+			expect(restored).toEqual(before);
 
 			const result = applyStateMigration(root, "agent:after-crash");
 			expect(result.alreadyMigrated).toBe(false);
@@ -420,7 +432,7 @@ describe("ITEM-154 R2 AC4: refusals change nothing", () => {
 	async function interrupted(): Promise<string> {
 		const root = workspace();
 		await killAt(root, "moved:runtime/runs.json");
-		// The child died holding the workspace lock; taking the lock removes it.
+		// The child died holding the workspace lock.
 		expect(existsSync(join(root, DEAD_LOCK))).toBe(true);
 		return root;
 	}
@@ -451,7 +463,8 @@ describe("ITEM-154 R2 AC4: refusals change nothing", () => {
 		async (_, change, refusal) => {
 			const root = await interrupted();
 			change(root);
-			const before = tree(root, [DEAD_LOCK]);
+			// R5: the dead lock is copied before the lock is taken; a refusal puts it back.
+			const before = tree(root);
 			expect(() => recoverStateMigration(root)).toThrow(refusal);
 			expect(tree(root)).toEqual(before);
 			expect(() => applyStateMigration(root, "agent:test")).toThrow(refusal);
@@ -509,10 +522,11 @@ describe("ITEM-154 R2 AC5: diagnosis and manual procedure", () => {
 			);
 			expect(tree(root)).toEqual(before);
 
-			expect(recoverStateMigration(root, { interruptedPid: pid })).toMatchObject({
-				outcome: "rolled-back",
-			});
-			expect(tree(root)).toEqual(original);
+			const recovery = recoverStateMigration(root, { interruptedPid: pid });
+			expect(recovery).toMatchObject({ outcome: "rolled-back" });
+			const { [`/${recovery?.staleLock}`]: copy, ...restored } = tree(root);
+			expect(copy).toBeDefined();
+			expect(restored).toEqual(original);
 		} finally {
 			sleeper.kill();
 		}

@@ -274,6 +274,8 @@ export interface MigrationRecovery {
 	id: string;
 	phase: MigrationPhase;
 	outcome: "completed" | "rolled-back";
+	/** The lock left by the dead migration, copied before it was retired (relative path). */
+	staleLock?: string;
 }
 
 export interface StateMigrationOptions {
@@ -528,16 +530,44 @@ function recoverInterruptedMigration(
 			`MIGRATION_IN_PROGRESS: o diário da migração ${journal.id} (iniciada em ${journal.startedAt}, fase "${journal.phase}") aponta o processo ${journal.pid}, que está ativo. Pode ser a migração ainda em andamento ou outro programa que recebeu o mesmo número depois de uma queda; o Letra não distingue os dois e não alterou nada. Não encerre esse processo. Se ele for a migração, espere terminar. Se você confirmou que não é (a máquina foi reiniciada, ou o processo é de outro programa), rode \`letra workspace migrate-state --apply --interrupted-pid ${journal.pid}\`.`,
 		);
 	const target = join(root, "letra.db");
-	// Taking the lock removes one left by a dead process (R1: the old WORKSPACE_BUSY).
-	return withWorkspaceTransactionLockSync(root, (): MigrationRecovery => {
-		if (journal.phase === "installed" || previousMigration(target)) {
-			refuseLegacyStateAtRoot(root);
-			gate.remove(join(root, JOURNAL));
-			return { id: journal.id, phase: journal.phase, outcome: "completed" };
-		}
-		rollBack(root, gate, journal);
-		return { id: journal.id, phase: journal.phase, outcome: "rolled-back" };
+	// ITEM-154 R5 (AC11, AC12): the lock the dead migration left is copied and retired
+	// here, before the lock is taken. Taking it would remove a dead owner's lock with no
+	// copy, and would refuse the PID a human confirmed with --interrupted-pid.
+	const staleLock = retireStaleLock(root, gate, options);
+	const report = (outcome: MigrationRecovery["outcome"]): MigrationRecovery => ({
+		id: journal.id,
+		phase: journal.phase,
+		outcome,
+		...(staleLock ? { staleLock } : {}),
 	});
+	try {
+		return withLock(root, (): MigrationRecovery => {
+			if (journal.phase === "installed" || previousMigration(target)) {
+				refuseLegacyStateAtRoot(root);
+				gate.remove(join(root, JOURNAL));
+				return report("completed");
+			}
+			rollBack(root, gate, journal);
+			return report("rolled-back");
+		});
+	} catch (error) {
+		// A refusal changes nothing: the lock goes back where it was, byte for byte,
+		// unless another writer has taken the lock meanwhile (then the copy stays).
+		if (staleLock && !existsSync(join(root, WORKSPACE_LOCK)))
+			gate.rename(join(root, staleLock), join(root, WORKSPACE_LOCK));
+		throw error;
+	}
+}
+
+/** The workspace lock, with WORKSPACE_BUSY naming its owner when it cannot be taken. */
+function withLock<T>(root: string, action: () => T): T {
+	try {
+		return withWorkspaceTransactionLockSync(root, action);
+	} catch (error) {
+		if (error instanceof Error && error.message === "WORKSPACE_TRANSACTION_BUSY")
+			throw new Error(lockBusy(root), { cause: error });
+		throw error;
+	}
 }
 
 /**
@@ -553,10 +583,9 @@ export function recoverStateMigration(
 }
 
 /**
- * ITEM-154 R4 (AC9): a migration killed while holding the workspace lock leaves the
- * lock file. With a readable journal the recovery takes the lock and so removes it;
- * after the manual procedure for an unreadable journal nothing did, and every new run
- * answered WORKSPACE_BUSY. The lock is retired only when its owner is dead, or is the
+ * ITEM-154 R4 (AC9), R5 (AC11, AC12): a migration killed while holding the workspace
+ * lock leaves the lock file. It is retired here, both by the recovery of a readable
+ * journal and by a new run after the manual procedure for an unreadable one. The lock is retired only when its owner is dead, or is the
  * PID a human confirmed with --interrupted-pid, and a copy of it is kept first. A live
  * owner, or a lock not written yet, is left for `checkSource` to refuse.
  * Returns the copy, relative to the data folder.
@@ -623,7 +652,7 @@ export function applyStateMigration(
 		refuseLegacyStateAtRoot(root);
 		return { ...previous, alreadyMigrated: true, ...(recovery ? { recovery } : {}) };
 	}
-	const staleLock = retireStaleLock(root, gate, options);
+	const staleLock = recovery?.staleLock ?? retireStaleLock(root, gate, options);
 	const concludedOperation = concludePendingOperation(root);
 	checkSource(root);
 	if (existsSync(join(root, LEGACY)))

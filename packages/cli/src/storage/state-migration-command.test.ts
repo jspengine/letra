@@ -2,9 +2,10 @@
  * ITEM-154 R1 (AC2 of the review): the report the command prints and the audit it
  * writes name the backup relative to the data folder. Checked on the real output of
  * `letra workspace migrate-state --apply`, with no redaction made by the test.
+ * ITEM-154 R5 (AC12): the command a MIGRATION_IN_PROGRESS refusal gives, run as given.
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -174,3 +175,72 @@ it.each(["0", "-1", "1.5", "abc", "1e3"])(
 		}
 	},
 );
+
+it("ITEM-154 R5 AC12: with the journal and the lock both naming a reused PID, the command the refusal gives recovers and keeps a copy of the lock", async () => {
+	const root = mkdtempSync(join(tmpdir(), "letra-state-command-"));
+	roots.push(root);
+	writeFileSync(
+		join(root, "workspace.json"),
+		JSON.stringify({ id: "ws-command", name: "command", folders: [] }),
+	);
+	writeFileSync(join(root, "workflow.json"), JSON.stringify(workflowWith([{ id: "ITEM-1" }])));
+	const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], {
+		stdio: "ignore",
+	});
+	const pid = sleeper.pid as number;
+	writeFileSync(
+		join(root, "migration-journal.json"),
+		JSON.stringify({
+			schemaVersion: 1,
+			id: "interrupted",
+			actor: "human:local",
+			pid,
+			startedAt: "2026-12-17T00:00:00.000Z",
+			phase: "started",
+			temporary: "migration-interrupted.db",
+			backup: "migration-backup-interrupted",
+			manifest: {},
+		}),
+	);
+	const lockPath = join(root, "runtime/workspace-transaction.lock");
+	mkdirSync(join(root, "runtime"), { recursive: true });
+	const lock = JSON.stringify({ pid, createdAt: "2026-12-17T00:00:00.000Z" });
+	writeFileSync(lockPath, lock);
+	vi.spyOn(process, "cwd").mockReturnValue(root);
+	const printed: string[] = [];
+	vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+		printed.push(String(line));
+	});
+	vi.spyOn(console, "error").mockImplementation((line: unknown) => {
+		printed.push(String(line));
+	});
+	const exitCode = process.exitCode;
+	try {
+		await workspaceCommand().parseAsync(["migrate-state", "--apply"], { from: "user" });
+		expect(process.exitCode).toBe(1);
+		const refusal = printed.join("\n");
+		expect(refusal).toMatch(/^MIGRATION_IN_PROGRESS: /);
+		const command = `letra workspace migrate-state --apply --interrupted-pid ${pid}`;
+		expect(refusal).toContain(command);
+		expect(readFileSync(lockPath, "utf8")).toBe(lock);
+
+		// The command exactly as the refusal gave it.
+		process.exitCode = exitCode;
+		printed.length = 0;
+		await workspaceCommand().parseAsync(command.split(" ").slice(2), { from: "user" });
+		expect(process.exitCode).toBe(exitCode);
+		const report = JSON.parse(printed.join("\n"));
+		expect(report).toMatchObject({
+			message: "migração concluída",
+			recovery: { id: "interrupted", phase: "started", outcome: "rolled-back" },
+		});
+		expect(report.staleLock).toMatch(
+			new RegExp(`^runtime/workspace-transaction\\.lock\\.stale-${pid}-`),
+		);
+		expect(readFileSync(join(root, report.staleLock), "utf8")).toBe(lock);
+		expect(existsSync(lockPath)).toBe(false);
+	} finally {
+		process.exitCode = exitCode;
+		sleeper.kill();
+	}
+});
