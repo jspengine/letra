@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { getLetraDir } from "../workspace/resolver.js";
+import { writeGateFor } from "../write-gate/workspace.js";
 import { logEntry } from "../session-log.js";
 import { assertOperationLevel, OPERATION_REQUIRED_LEVELS } from "../identity/guard.js";
 import type { SignedOperationProof } from "../identity/signing.js";
@@ -32,7 +33,14 @@ const draftRevisionPath = (root: string, id: string, revision: number) => join(d
 const publicationTransactionPath = (root: string, id: string) => join(definitionDir(root, id), "publication.transaction.json");
 const draftTransactionPath = (root: string, id: string) => join(definitionDir(root, id), "draft.transaction.json");
 
-function atomicJson(path: string, value: unknown): void { const temp = `${path}.tmp-${process.pid}-${Date.now()}`; writeFileSync(temp, JSON.stringify(value, null, 2), "utf8"); renameSync(temp, path); }
+/**
+ * ITEM-139 AC1: every write of this module goes through the write gate, which checks
+ * the real destination (a `workflow-definitions` linked outside the workspace is
+ * refused with WRITE_OUTSIDE_WORKSPACE) and replaces files verifiably.
+ */
+function atomicJson(root: string, path: string, value: unknown): void { writeGateFor(root).replaceFile(path, JSON.stringify(value, null, 2), { encoding: "utf8" }); }
+/** Removes a file through the gate; a missing file is not an error. */
+function removeFile(root: string, path: string): void { writeGateFor(root).remove(path); }
 function readJson<T>(path: string): T { return JSON.parse(readFileSync(path, "utf8")) as T; }
 
 interface PublicationTransaction { operation: "publish"; workflowId: string; number: number; previousVersionId: string | null; draft: WorkflowVersion; published: WorkflowVersion; originalDefinition: WorkflowDefinition; startedAt: string; reason: string; actor: string }
@@ -48,16 +56,16 @@ function recoverPendingPublication(root: string, id: string): void {
 	const current = existsSync(indexPath(root, id)) ? readJson<WorkflowDefinition>(indexPath(root, id)) : null;
 	const committed = current?.activeVersionId === transaction.published.id && existsSync(snapshot);
 	if (committed) {
-		try { if (existsSync(draftPath(root, id))) unlinkSync(draftPath(root, id)); } catch {}
+		try { if (existsSync(draftPath(root, id))) removeFile(root, draftPath(root, id)); } catch {}
 		logEntry(root, "system", `Recovered workflow ${id} publication v${transaction.number}`, { details: { actor: transaction.actor, reason: transaction.reason, versionId: transaction.published.id, previousVersionId: transaction.previousVersionId, contentHash: transaction.published.contentHash } });
-		try { unlinkSync(transactionPath); } catch {}
+		try { removeFile(root, transactionPath); } catch {}
 		return;
 	}
-	atomicJson(indexPath(root, id), transaction.originalDefinition);
-	try { if (existsSync(snapshot)) unlinkSync(snapshot); } catch {}
-	if (!existsSync(draftPath(root, id))) atomicJson(draftPath(root, id), transaction.draft);
+	atomicJson(root, indexPath(root, id), transaction.originalDefinition);
+	try { if (existsSync(snapshot)) removeFile(root, snapshot); } catch {}
+	if (!existsSync(draftPath(root, id))) atomicJson(root, draftPath(root, id), transaction.draft);
 	logEntry(root, "system", `Recovered workflow ${id} publication rollback`, { details: { actor: transaction.actor, reason: transaction.reason, versionId: transaction.published.id, previousVersionId: transaction.previousVersionId } });
-	try { unlinkSync(transactionPath); } catch {}
+	try { removeFile(root, transactionPath); } catch {}
 }
 
 function recoverPendingDraftTransaction(root: string, id: string): void {
@@ -72,18 +80,18 @@ function recoverPendingDraftTransaction(root: string, id: string): void {
 		if (committed) {
 			const revPath = draftRevisionPath(root, id, 1);
 			if (transaction.draft && !existsSync(revPath)) {
-				atomicJson(revPath, transaction.draft);
+				atomicJson(root, revPath, transaction.draft);
 			}
 			logEntry(root, "system", `Recovered workflow ${id} draft creation ${transaction.draftId}`, { details: { actor: transaction.actor, workflowId: id, draftId: transaction.draftId } });
-			try { unlinkSync(transactionPath); } catch {}
+			try { removeFile(root, transactionPath); } catch {}
 			return;
 		}
-		atomicJson(indexPath(root, id), transaction.originalDefinition);
-		try { if (existsSync(draftFilePath)) unlinkSync(draftFilePath); } catch {}
+		atomicJson(root, indexPath(root, id), transaction.originalDefinition);
+		try { if (existsSync(draftFilePath)) removeFile(root, draftFilePath); } catch {}
 		const revPath = draftRevisionPath(root, id, 1);
-		try { if (existsSync(revPath)) unlinkSync(revPath); } catch {}
+		try { if (existsSync(revPath)) removeFile(root, revPath); } catch {}
 		logEntry(root, "system", `Recovered workflow ${id} draft creation rollback`, { details: { actor: transaction.actor, workflowId: id, draftId: transaction.draftId } });
-		try { unlinkSync(transactionPath); } catch {}
+		try { removeFile(root, transactionPath); } catch {}
 		return;
 	}
 
@@ -92,15 +100,15 @@ function recoverPendingDraftTransaction(root: string, id: string): void {
 		const committed = current?.draftVersionId === null && !existsSync(draftFilePath);
 		if (committed) {
 			logEntry(root, "system", `Recovered workflow ${id} draft discard`, { details: { actor: transaction.actor, workflowId: id } });
-			try { unlinkSync(transactionPath); } catch {}
+			try { removeFile(root, transactionPath); } catch {}
 			return;
 		}
-		atomicJson(indexPath(root, id), transaction.originalDefinition);
+		atomicJson(root, indexPath(root, id), transaction.originalDefinition);
 		if (transaction.draft && !existsSync(draftFilePath)) {
-			atomicJson(draftFilePath, transaction.draft);
+			atomicJson(root, draftFilePath, transaction.draft);
 		}
 		logEntry(root, "system", `Recovered workflow ${id} draft discard rollback`, { details: { actor: transaction.actor, workflowId: id } });
-		try { unlinkSync(transactionPath); } catch {}
+		try { removeFile(root, transactionPath); } catch {}
 	}
 }
 
@@ -343,8 +351,8 @@ export function createWorkflowDefinition(root: string, input: { name: string; de
 	if (input.duplicateFrom) content = structuredClone(getWorkflowVersion(root, input.duplicateFrom.workflowId, input.duplicateFrom.versionNumber).content);
 	const draft: WorkflowVersion = { id: `draft-${randomUUID()}`, workflowId: id, number: null, status: "draft", basedOnVersionId: null, schemaVersion: "1", content, contentHash: workflowContentHash(content), revision: 1, createdBy: input.actor, createdAt: now };
 	const definition: WorkflowDefinition = { id, name: input.name, description: input.description, activeVersionId: null, draftVersionId: draft.id, nextVersionNumber: 1, createdAt: now, updatedAt: now };
-	mkdirSync(baseDir(root), { recursive: true }); const staging = join(baseDir(root), `.create-${id}-${randomUUID()}`);
-	try { mkdirSync(join(staging, "versions"), { recursive: true }); mkdirSync(join(staging, "draft-revisions"), { recursive: true }); atomicJson(join(staging, "draft.json"), draft); atomicJson(join(staging, "draft-revisions", "r1.json"), draft); atomicJson(join(staging, "index.json"), definition); renameSync(staging, definitionDir(root, id)); } catch (error) { rmSync(staging, { recursive: true, force: true }); throw error; }
+	writeGateFor(root).mkdir(baseDir(root)); const staging = join(baseDir(root), `.create-${id}-${randomUUID()}`);
+	try { writeGateFor(root).mkdir(join(staging, "versions")); writeGateFor(root).mkdir(join(staging, "draft-revisions")); atomicJson(root, join(staging, "draft.json"), draft); atomicJson(root, join(staging, "draft-revisions", "r1.json"), draft); atomicJson(root, join(staging, "index.json"), definition); writeGateFor(root).rename(staging, definitionDir(root, id)); } catch (error) { try { writeGateFor(root).remove(staging, { recursive: true }); } catch {} throw error; }
 	logEntry(root, "system", `Workflow definition ${id} created`, { details: { actor: input.actor, workflowId: id, draftId: draft.id } });
 	return { definition, draft };
 }
@@ -392,7 +400,7 @@ export function createWorkflowDraft(
 	};
 
 	const transactionPath = draftTransactionPath(root, workflowId);
-	atomicJson(transactionPath, {
+	atomicJson(root, transactionPath, {
 		operation: "create_draft",
 		workflowId,
 		draftId: draft.id,
@@ -404,28 +412,28 @@ export function createWorkflowDraft(
 	} satisfies DraftTransaction);
 
 	const revDir = join(definitionDir(root, workflowId), "draft-revisions");
-	mkdirSync(revDir, { recursive: true });
+	writeGateFor(root).mkdir(revDir);
 	const rev1Path = draftRevisionPath(root, workflowId, 1);
 	const draftFilePath = draftPath(root, workflowId);
 
 	try {
-		atomicJson(rev1Path, draft);
-		atomicJson(draftFilePath, draft);
+		atomicJson(root, rev1Path, draft);
+		atomicJson(root, draftFilePath, draft);
 		faultInjection?.beforeCommit?.();
-		atomicJson(indexPath(root, workflowId), updatedDefinition);
+		atomicJson(root, indexPath(root, workflowId), updatedDefinition);
 		faultInjection?.afterCommit?.();
 	} catch (error) {
-		atomicJson(indexPath(root, workflowId), originalDefinition);
-		try { if (existsSync(draftFilePath)) unlinkSync(draftFilePath); } catch {}
-		try { if (existsSync(rev1Path)) unlinkSync(rev1Path); } catch {}
-		try { unlinkSync(transactionPath); } catch {}
+		atomicJson(root, indexPath(root, workflowId), originalDefinition);
+		try { if (existsSync(draftFilePath)) removeFile(root, draftFilePath); } catch {}
+		try { if (existsSync(rev1Path)) removeFile(root, rev1Path); } catch {}
+		try { removeFile(root, transactionPath); } catch {}
 		throw error;
 	}
 
 	logEntry(root, "system", `Workflow draft ${draft.id} created`, {
 		details: { actor, workflowId, draftId: draft.id },
 	});
-	try { unlinkSync(transactionPath); } catch {}
+	try { removeFile(root, transactionPath); } catch {}
 	return draft;
 }
 
@@ -450,7 +458,7 @@ export function discardWorkflowDraft(
 	};
 
 	const transactionPath = draftTransactionPath(root, workflowId);
-	atomicJson(transactionPath, {
+	atomicJson(root, transactionPath, {
 		operation: "discard_draft",
 		workflowId,
 		draftId: draft.id,
@@ -464,26 +472,26 @@ export function discardWorkflowDraft(
 	const draftFilePath = draftPath(root, workflowId);
 	try {
 		faultInjection?.beforeCommit?.();
-		atomicJson(indexPath(root, workflowId), updatedDefinition);
+		atomicJson(root, indexPath(root, workflowId), updatedDefinition);
 		faultInjection?.afterCommit?.();
-		unlinkSync(draftFilePath);
+		removeFile(root, draftFilePath);
 	} catch (error) {
-		atomicJson(indexPath(root, workflowId), originalDefinition);
-		if (!existsSync(draftFilePath)) atomicJson(draftFilePath, draft);
-		try { unlinkSync(transactionPath); } catch {}
+		atomicJson(root, indexPath(root, workflowId), originalDefinition);
+		if (!existsSync(draftFilePath)) atomicJson(root, draftFilePath, draft);
+		try { removeFile(root, transactionPath); } catch {}
 		throw error;
 	}
 
 	logEntry(root, "system", `Workflow draft ${draft.id} discarded`, {
 		details: { actor, workflowId, draftId: draft.id },
 	});
-	try { unlinkSync(transactionPath); } catch {}
+	try { removeFile(root, transactionPath); } catch {}
 }
 
 export function updateWorkflowDraft(root: string, workflowId: string, input: { expectedRevision: number; actor: string; content: WorkflowDefinitionContent; changeSummary?: string }): WorkflowVersion {
 	const draft = loadDraft(root, workflowId); if (draft.revision !== input.expectedRevision) throw new Error(`DRAFT_REVISION_CONFLICT:${draft.revision}`);
 	const next = { ...draft, content: structuredClone(input.content), contentHash: workflowContentHash(input.content), revision: draft.revision + 1, changeSummary: input.changeSummary };
-	atomicJson(draftRevisionPath(root, workflowId, next.revision), next); atomicJson(draftPath(root, workflowId), next); logEntry(root, "system", `Workflow draft ${draft.id} updated`, { details: { actor: input.actor, workflowId, revision: next.revision } }); return next;
+	atomicJson(root, draftRevisionPath(root, workflowId, next.revision), next); atomicJson(root, draftPath(root, workflowId), next); logEntry(root, "system", `Workflow draft ${draft.id} updated`, { details: { actor: input.actor, workflowId, revision: next.revision } }); return next;
 }
 
 /**
@@ -518,23 +526,23 @@ function publishDraftVerified(root: string, workflowId: string, input: { expecte
 	const number = definition.nextVersionNumber; const now = new Date().toISOString();
 	const published: WorkflowVersion = { ...draft, id: `version-${randomUUID()}`, number, status: "published", content: structuredClone(draft.content), contentHash: workflowContentHash(draft.content), publishedBy: input.actor, publishedAt: now, changeSummary: input.reason, restoredFromVersionId: input.restoredFromVersionId ?? draft.restoredFromVersionId };
 	const snapshot = versionPath(root, workflowId, number); const transaction = publicationTransactionPath(root, workflowId); const previous = definition.activeVersionId; const originalDefinition = structuredClone(definition);
-	atomicJson(transaction, { operation: "publish", workflowId, number, previousVersionId: previous, draft, published, originalDefinition, startedAt: now, actor: input.actor, reason: input.reason } satisfies PublicationTransaction);
+	atomicJson(root, transaction, { operation: "publish", workflowId, number, previousVersionId: previous, draft, published, originalDefinition, startedAt: now, actor: input.actor, reason: input.reason } satisfies PublicationTransaction);
 	try {
-		atomicJson(snapshot, published);
+		atomicJson(root, snapshot, published);
 		faultInjection?.beforeActivation?.();
-		definition.activeVersionId = published.id; definition.draftVersionId = null; definition.nextVersionNumber += 1; definition.updatedAt = now; atomicJson(indexPath(root, workflowId), definition);
+		definition.activeVersionId = published.id; definition.draftVersionId = null; definition.nextVersionNumber += 1; definition.updatedAt = now; atomicJson(root, indexPath(root, workflowId), definition);
 		faultInjection?.afterActivation?.();
-		unlinkSync(draftPath(root, workflowId));
+		removeFile(root, draftPath(root, workflowId));
 	} catch (error) {
-		atomicJson(indexPath(root, workflowId), originalDefinition); try { unlinkSync(snapshot); } catch {} if (!existsSync(draftPath(root, workflowId))) atomicJson(draftPath(root, workflowId), draft); try { unlinkSync(transaction); } catch {} throw error;
+		atomicJson(root, indexPath(root, workflowId), originalDefinition); try { removeFile(root, snapshot); } catch {} if (!existsSync(draftPath(root, workflowId))) atomicJson(root, draftPath(root, workflowId), draft); try { removeFile(root, transaction); } catch {} throw error;
 	}
-	logEntry(root, "system", `Workflow ${workflowId} published as v${number}`, { details: { actor: input.actor, reason: input.reason, versionId: published.id, previousVersionId: previous, contentHash: published.contentHash } }); try { unlinkSync(transaction); } catch {} return published;
+	logEntry(root, "system", `Workflow ${workflowId} published as v${number}`, { details: { actor: input.actor, reason: input.reason, versionId: published.id, previousVersionId: previous, contentHash: published.contentHash } }); try { removeFile(root, transaction); } catch {} return published;
 }
 
 export function rollbackWorkflowVersion(root: string, workflowId: string, input: { versionNumber: number; actor: string; reason: string; proof?: SignedOperationProof }): WorkflowVersion {
 	assertOperationLevel(root, input.actor, OPERATION_REQUIRED_LEVELS["workflow.rollback"], { operation: "workflow.rollback", details: { workflowId, versionNumber: input.versionNumber, reason: input.reason }, proof: input.proof });
 	if (!input.actor.startsWith("human:") || !input.reason.trim()) throw new Error("HUMAN_ROLLBACK_REQUIRED"); const historic = getWorkflowVersion(root, workflowId, input.versionNumber);
-	if (existsSync(draftPath(root, workflowId))) throw new Error("DRAFT_ALREADY_EXISTS"); const draft = createWorkflowDraft(root, workflowId, input.actor, input.versionNumber); draft.restoredFromVersionId = historic.id; atomicJson(draftPath(root, workflowId), draft);
+	if (existsSync(draftPath(root, workflowId))) throw new Error("DRAFT_ALREADY_EXISTS"); const draft = createWorkflowDraft(root, workflowId, input.actor, input.versionNumber); draft.restoredFromVersionId = historic.id; atomicJson(root, draftPath(root, workflowId), draft);
 	// The rollback proof already signed this publication (workflow.rollback is `signed`).
 	return publishDraftVerified(root, workflowId, { expectedRevision: draft.revision, actor: input.actor, reason: input.reason, restoredFromVersionId: historic.id });
 }

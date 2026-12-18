@@ -1,11 +1,4 @@
-import {
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	writeFileSync,
-	unlinkSync,
-	readdirSync,
-} from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Item, Workflow } from "../commands/flow-init.js";
 import type {
@@ -23,18 +16,22 @@ import { loadHarness, resolveHarnessRoot, DEFAULT_HARNESS_VERSION } from "../har
 import { getLetraDir } from "../workspace/resolver.js";
 import {
 	CanonicalOrchestratorGateway,
+	DEFAULT_ORCHESTRATOR_LEASE_MS,
+	claimLeaseExpiry,
 	type OrchestratorGateway,
 } from "../domain-operations/orchestrator-gateway.js";
 
-const DEFAULT_HEARTBEAT_INTERVAL = 30_000;
 const DEFAULT_HEARTBEAT_TIMEOUT = 60_000;
-const DEFAULT_MAX_EXECUTION_TIME = 1_800_000;
 const RECLAIM_INTERVAL = 60_000;
 
-export interface FileLock {
-	executor: string;
-	claimedAt: number;
-}
+/**
+ * ITEM-140 AC6: the orchestrator keeps no state of its own. The claim of an
+ * item, its lease and its pending handoff live in the item, in the store, and
+ * are read with loadWorkflow and written through the gateway. The former
+ * `locks/<item>.lock` and `handoffs/<item>.json` files were a second record
+ * that could disagree with the store (a lock left behind by a claim the store
+ * refused); they are no longer read or written.
+ */
 
 export interface OrchestratorConfig {
 	root: string;
@@ -152,7 +149,6 @@ export class Orchestrator {
 
 		const persisted = await this.gateway.emitHandoff(this.root, payload);
 		if (!persisted.ok) return { success: false, reason: persisted.reason };
-		this.writeHandoffFile({ ...item, handoff: payload });
 
 		if (this.onHandoffEvent) {
 			this.onHandoffEvent({
@@ -186,32 +182,20 @@ export class Orchestrator {
 			return { success: false, reason: `Item ${itemId} not found` };
 		}
 
-		const lock = this.readFileLock(itemId);
-		if (lock && lock.executor !== executorId) {
-			const lockOwnerConfig = this.executors.get(lock.executor);
-			const lockMaxExecTime = lockOwnerConfig?.maxExecutionTime
-				? lockOwnerConfig.maxExecutionTime * 1000
-				: DEFAULT_MAX_EXECUTION_TIME;
-			const lockAge = Date.now() - lock.claimedAt;
-			if (lockAge < lockMaxExecTime) {
-				return { success: false, reason: `Item already claimed by ${lock.executor}` };
-			}
-		}
-
-		if (item.handoff && item.handoff.to !== agentId) {
-			return {
-				success: false,
-				reason: `Item handoff is for ${item.handoff.to}, not ${agentId}`,
-			};
-		}
-
-		this.writeFileLock(itemId, { executor: executorId, claimedAt: Date.now() });
-
-		const handoffData =
-			item.handoff && item.handoff.to === agentId ? { ...item.handoff } : null;
-		const persisted = await this.gateway.claim(this.root, { itemId, executorId, agentId });
+		// The holder check, the handoff check and the write happen in the store,
+		// under its lock: a refused claim leaves nothing behind.
+		const executorConfig = this.executors.get(executorId);
+		const leaseMs = executorConfig?.maxExecutionTime
+			? executorConfig.maxExecutionTime * 1000
+			: DEFAULT_ORCHESTRATOR_LEASE_MS;
+		const persisted = await this.gateway.claim(this.root, {
+			itemId,
+			executorId,
+			agentId,
+			leaseMs,
+		});
 		if (!persisted.ok) return { success: false, reason: persisted.reason };
-		if (handoffData) this.removeHandoffFile(itemId);
+		const handoffData = persisted.handoff;
 
 		if (this.onHandoffEvent && handoffData) {
 			this.onHandoffEvent({
@@ -295,14 +279,11 @@ export class Orchestrator {
 		const reclaimed: string[] = [];
 		const now = Date.now();
 
-		const lockFiles = this.listLockFiles();
-		for (const [itemId, lock] of lockFiles) {
-			const item = workflow.items.find((i) => i.id === itemId);
-			const expiry = item?.claimExpiresAt ? Date.parse(item.claimExpiresAt) : lock.claimedAt + DEFAULT_MAX_EXECUTION_TIME;
-			if (item && Number.isFinite(expiry) && now >= expiry) {
-				reclaimed.push(itemId);
-			}
-			if (!item || (Number.isFinite(expiry) && now >= expiry)) this.deleteFileLock(itemId);
+		for (const item of workflow.items) {
+			// Only the orchestrator's own claims: a claim of the domain operations
+			// carries claimExecutorId and is recovered by the reclaim operation.
+			if (!item.claimedBy || item.claimExecutorId) continue;
+			if (now >= claimLeaseExpiry(item)) reclaimed.push(item.id);
 		}
 
 		for (const [executorId, heartbeat] of this.heartbeats) {
@@ -350,83 +331,6 @@ export class Orchestrator {
 		return Array.from(this.heartbeats.values());
 	}
 
-	private getLocksDir(): string {
-		return join(getLetraDir(this.root), "locks");
-	}
-
-	private readFileLock(itemId: string): FileLock | null {
-		const lockPath = join(this.getLocksDir(), `${itemId}.lock`);
-		if (!existsSync(lockPath)) return null;
-		try {
-			const data = JSON.parse(readFileSync(lockPath, "utf-8"));
-			return { executor: data.executor, claimedAt: data.claimedAt };
-		} catch {
-			return null;
-		}
-	}
-
-	private writeFileLock(itemId: string, lock: FileLock): void {
-		const dir = this.getLocksDir();
-		mkdirSync(dir, { recursive: true });
-		const lockPath = join(dir, `${itemId}.lock`);
-		writeFileSync(lockPath, JSON.stringify(lock, null, 2));
-	}
-
-	private deleteFileLock(itemId: string): void {
-		const lockPath = join(this.getLocksDir(), `${itemId}.lock`);
-		if (existsSync(lockPath)) {
-			unlinkSync(lockPath);
-		}
-	}
-
-	private listLockFiles(): Map<string, FileLock> {
-		const dir = this.getLocksDir();
-		if (!existsSync(dir)) return new Map();
-		const files = readdirSync(dir).filter((f) => f.endsWith(".lock"));
-		const locks = new Map<string, FileLock>();
-		for (const file of files) {
-			const itemId = file.replace(".lock", "");
-			const lock = this.readFileLock(itemId);
-			if (lock) locks.set(itemId, lock);
-		}
-		return locks;
-	}
-
-	private getHandoffsDir(): string {
-		return join(getLetraDir(this.root), "handoffs");
-	}
-
-	private writeHandoffFile(item: Item): void {
-		if (!item.handoff) return;
-		const dir = this.getHandoffsDir();
-		mkdirSync(dir, { recursive: true });
-		const filePath = join(dir, `${item.id}.json`);
-		writeFileSync(
-			filePath,
-			JSON.stringify(
-				{
-					itemId: item.id,
-					from: item.handoff.from,
-					to: item.handoff.to,
-					summary: item.handoff.summary,
-					evidence: item.handoff.evidence,
-					timestamp: item.handoff.timestamp,
-					expiresAt: item.handoff.expiresAt,
-					executorId: item.handoff.executorId,
-				},
-				null,
-				2,
-			),
-		);
-	}
-
-	private removeHandoffFile(itemId: string): void {
-		const filePath = join(this.getHandoffsDir(), `${itemId}.json`);
-		if (existsSync(filePath)) {
-			unlinkSync(filePath);
-		}
-	}
-
 	async retryHandoff(
 		itemId: string,
 	): Promise<{ success: boolean; reason?: string; reEmittedTo?: string }> {
@@ -459,9 +363,13 @@ export class Orchestrator {
 				timestamp: now.toISOString(),
 				expiresAt: new Date(now.getTime() + 24 * 60 * 60_000).toISOString(),
 			};
-			const persisted = await this.gateway.retry(this.root, { itemId, deadLetter: true, handoff: deadLetter, retryCount });
+			const persisted = await this.gateway.retry(this.root, {
+				itemId,
+				deadLetter: true,
+				handoff: deadLetter,
+				retryCount,
+			});
 			if (!persisted.ok) return { success: false, reason: persisted.reason };
-			this.writeHandoffFile({ ...item, handoff: deadLetter });
 			return { success: true, reEmittedTo: "human" };
 		}
 
@@ -513,7 +421,6 @@ export class Orchestrator {
 			lastOperationKey: `retry:${itemId}:${retryCount + 1}:${nextExecutor.id}`,
 		});
 		if (!persisted.ok) return { success: false, reason: persisted.reason };
-		this.writeHandoffFile({ ...item, handoff: nextHandoff });
 
 		if (this.onHandoffEvent) {
 			this.onHandoffEvent({
@@ -532,19 +439,15 @@ export class Orchestrator {
 		return { success: true, reEmittedTo: nextExecutor.id };
 	}
 
-	getPendingHandoffFiles(): { itemId: string; to: string; expiresAt: string }[] {
-		const dir = this.getHandoffsDir();
-		if (!existsSync(dir)) return [];
-		const files: string[] = readdirSync(dir).filter((f: string) => f.endsWith(".json"));
-		const now = new Date();
-		return files.flatMap((file: string) => {
-			try {
-				const data = JSON.parse(readFileSync(join(dir, file), "utf-8"));
-				if (new Date(data.expiresAt) < now) return [];
-				return [{ itemId: data.itemId, to: data.to, expiresAt: data.expiresAt }];
-			} catch {
-				return [];
-			}
-		});
+	/** Unexpired handoffs, as the store records them in the items. */
+	getPendingHandoffs(): { itemId: string; to: string; expiresAt: string }[] {
+		const workflow = loadWorkflow(this.root);
+		if (!workflow) return [];
+		const now = Date.now();
+		return workflow.items.flatMap((item) =>
+			item.handoff && Date.parse(item.handoff.expiresAt) >= now
+				? [{ itemId: item.id, to: item.handoff.to, expiresAt: item.handoff.expiresAt }]
+				: [],
+		);
 	}
 }

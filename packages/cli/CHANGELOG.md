@@ -2,28 +2,37 @@
 
 ## 0.16.0
 
-**Quebra de compatibilidade.** Não há migração. Workspaces e dados de versões anteriores não são lidos por esta versão.
+**Quebra de compatibilidade.** O estado operacional passa de arquivos para SQLite. O comando de migração preserva o histórico da 0.15; não apague `~/.letra`.
 
 ### Como atualizar
 
 1. Atualize o Node para 22.13 ou superior.
-2. Apague a raiz antiga de `~/.letra`. Tudo o que não for `workspaces/` criado pela versão nova deve sair. Na prática, apague `~/.letra` inteira:
+2. Encerre os agentes e servidores antigos. Não pode haver claim vigente nem Run com lease ativo.
+3. No workspace existente, confira a simulação:
 
    ```bash
-   rm -rf ~/.letra
+   letra --workspace <nome> workspace migrate-state
    ```
 
-3. Rode `letra init`:
+4. Em um terminal humano, aplique:
 
    ```bash
-   letra init
+   letra --workspace <nome> workspace migrate-state --apply
    ```
 
-4. Rode `letra folder add` para cada repositório:
+A aplicação cria um backup integral com manifesto SHA-256, grava e confere um banco temporário e só então instala `letra.db`. Os arquivos antigos de estado ficam intactos em `legacy-0.15/`. Specs, versões publicadas e `workspace.json` permanecem no lugar. Um banco existente com estado ou uma versão publicada com `contentHash` divergente recusam a migração; restaure a versão íntegra pelo procedimento autorizado antes de tentar novamente. Rodar novamente informa “já migrado”.
 
-   ```bash
-   letra folder add <pasta>
-   ```
+Se a migração for interrompida (queda de energia, processo encerrado, erro de disco), rode `migrate-state --apply` de novo. Um diário em `migration-journal.json` registra a fase em que ela parou.
+
+- **Banco já instalado:** a nova execução só conclui, sem desfazer nada. Os arquivos `letra.db`, `legacy-0.15/` e o backup ficam como estão. Um erro depois da instalação responde `MIGRATION_FINALIZE_FAILED` e também não desfaz nada.
+- **Banco ainda não instalado:** a nova execução confere cada arquivo original com o manifesto tirado antes do início, esteja ele na raiz ou em `legacy-0.15/`. Só então devolve os arquivos ao lugar e apaga o banco temporário. O backup e o diário são apagados por último, depois de os arquivos devolvidos conferirem de novo.
+- **Recusas (`MIGRATION_INTERRUPTED`):** um arquivo divergente, duplicado ou estranho em `legacy-0.15/` recusa sem mudar nada. Uma falha no meio da devolução mantém o backup e o diário, e uma nova execução continua de onde parou.
+- **Procedimento manual:** a recusa traz o passo a passo de acordo com a fase em que a migração parou. Ele sempre começa por parar o board, os agentes e as outras sessões, e por copiar a pasta de dados como está.
+- **Processo ativo:** se o diário aponta um processo que ainda está ativo, a migração recusa com `MIGRATION_IN_PROGRESS` e não mexe em nada. Pode ser a migração ainda em andamento, ou outro programa que recebeu o mesmo número depois de uma queda. Não encerre esse processo. Depois de confirmar que ele não é a migração, rode `migrate-state --apply --interrupted-pid <pid>`.
+
+O relatório e a auditoria indicam o backup pelo nome da pasta (`migration-backup-<id>`), dentro da pasta de dados, sem o caminho absoluto da máquina.
+
+Para projetos novos, use `letra init` e registre os repositórios com `letra folder add <pasta>`. Layouts anteriores que ainda não tenham um workspace nomeado não estão cobertos por esta migração.
 
 ### O que mudou
 

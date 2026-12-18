@@ -1,0 +1,72 @@
+{
+  "originalUnchanged": true,
+  "claimsExpiredByTestClock": "2100-01-01",
+  "entities": {
+    "items": {
+      "source": {
+        "count": 158,
+        "sha256": "5e831338cc28c85234ca8714c808ed3cf3c56b2f6492f5103aa86e71ef2c6a6a"
+      },
+      "destination": {
+        "count": 158,
+        "sha256": "5e831338cc28c85234ca8714c808ed3cf3c56b2f6492f5103aa86e71ef2c6a6a"
+      }
+    },
+    "runs": {
+      "source": {
+        "count": 93,
+        "sha256": "ce04fbc7663c6b48f0462988f7b88a6d65ef203deeb6723943066ca24a8bbbc9"
+      },
+      "destination": {
+        "count": 93,
+        "sha256": "ce04fbc7663c6b48f0462988f7b88a6d65ef203deeb6723943066ca24a8bbbc9"
+      }
+    },
+    "log": {
+      "source": {
+        "count": 56740,
+        "sha256": "3dcf651f4cf2a292772ec9f98139bd60a4ec71c1bff485d9b4dcd3981727ef06"
+      },
+      "destination": {
+        "count": 56740,
+        "sha256": "3dcf651f4cf2a292772ec9f98139bd60a4ec71c1bff485d9b4dcd3981727ef06"
+      }
+    },
+    "idempotency": {
+      "source": {
+        "count": 224,
+        "sha256": "309e2ee2a2d3bacfa61dee5118cbb91e9ba5fcdcc48d777d379345b861e65f4b"
+      },
+      "destination": {
+        "count": 224,
+        "sha256": "309e2ee2a2d3bacfa61dee5118cbb91e9ba5fcdcc48d777d379345b861e65f4b"
+      }
+    },
+    "documents": {
+      "source": {
+        "count": 103,
+        "sha256": "473b3fa24fa7006a94eb06cd6e1e48c8c6decedb1cf1845d3c469c219dc98259"
+      },
+      "destination": {
+        "count": 103,
+        "sha256": "473b3fa24fa7006a94eb06cd6e1e48c8c6decedb1cf1845d3c469c219dc98259"
+      }
+    },
+    "workflowVersions": {
+      "source": {
+        "count": 13,
+        "sha256": "8030b45bd8739712f20bee9e5667172d7130edbbe229bc8cdb356eaaa0af73aa"
+      },
+      "destination": {
+        "count": 13,
+        "sha256": "8030b45bd8739712f20bee9e5667172d7130edbbe229bc8cdb356eaaa0af73aa"
+      }
+    }
+  },
+  "stateRevision": {
+    "source": "sha256:a3a23410e1b5f08de6b6882c1a455f64e577a44fc5c58779361f22d7a08e8675",
+    "destination": "sha256:a3a23410e1b5f08de6b6882c1a455f64e577a44fc5c58779361f22d7a08e8675"
+  },
+  "backup": "<isolated-copy>\\migration-backup-b05ddde9-b9b4-4cba-a442-702aa4cfd99e",
+  "alreadyMigrated": false
+}
