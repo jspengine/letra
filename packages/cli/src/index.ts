@@ -1,3 +1,4 @@
+import workspaceCommand from "./commands/workspace.js";
 import "./runtime/enforce-node-version.js";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -194,6 +195,7 @@ program.addCommand(directionCommand());
 program.addCommand(hookCommand());
 program.addCommand(resumeCommand());
 program.addCommand(folderCommand());
+program.addCommand(workspaceCommand());
 program.addCommand(openCommand());
 program.addCommand(mcpCommand());
 program.addCommand(operationCommand());

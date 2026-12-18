@@ -104,7 +104,7 @@ function busyError(holder: "this-process" | "other-process"): StorageError {
 
 function openDatabase(path: string): DatabaseSync {
 	const folder = resolve(dirname(path));
-	createWriteGate({ roots: [folder] }).mkdir(folder);
+	if (path !== ":memory:") createWriteGate({ roots: [folder] }).mkdir(folder);
 	const { DatabaseSync: Database } = loadNodeSqlite();
 	const db = new Database(path);
 	try {
@@ -290,8 +290,9 @@ function rollback(db: DatabaseSync): void {
 	}
 }
 
-export function createSqliteStore(databasePath: string): OperationalStore {
-	const path = resolve(databasePath);
+export function createSqliteStore(databasePath: string): OperationalStore & { close(): void } {
+	const path = databasePath === ":memory:" ? databasePath : resolve(databasePath);
+	const memory = path === ":memory:" ? openDatabase(path) : undefined;
 
 	const hold = (): Hold | undefined => holdsOfContext.getStore()?.get(path);
 
@@ -304,7 +305,7 @@ export function createSqliteStore(databasePath: string): OperationalStore {
 	 * short-lived connection.
 	 */
 	function withDatabase<T>(action: (db: DatabaseSync) => T): T {
-		const open = shared();
+		const open = shared() ?? memory;
 		if (open) return action(open);
 		const db = openDatabase(path);
 		try {
@@ -386,6 +387,9 @@ export function createSqliteStore(databasePath: string): OperationalStore {
 	}
 
 	return {
+		close() {
+			memory?.close();
+		},
 		read() {
 			return read(loadSnapshot);
 		},
@@ -406,11 +410,11 @@ export function createSqliteStore(databasePath: string): OperationalStore {
 				}
 			}
 			if (holders.has(path)) throw busyError("this-process");
-			const db = openDatabase(path);
+			const db = memory ?? openDatabase(path);
 			try {
 				return writeTransaction(db, () => applyOn(db, change));
 			} finally {
-				db.close();
+				if (!memory) db.close();
 			}
 		},
 		recall(key) {
