@@ -533,7 +533,7 @@ describe("ITEM-154 R2 AC5: diagnosis and manual procedure", () => {
 		writeFileSync(join(root, "migration-journal.json"), "{trunc");
 		const message = refusalOf(() => recoverStateMigration(root));
 		expect(message).toMatch(
-			/\(1\) Pare tudo que grava no workspace.*\(2\) Copie a pasta de dados inteira.*\(3\) O letra\.db não tem a marca da migração.*\(4\) .*manifest\.sha256\.json.*Se nenhuma pasta passar nessa conferência.*não apague nada e peça ajuda.*\(5\) .*confira os hashes restaurados com o manifesto e só então apague.*\(6\) Rode/,
+			/\(1\) Pare tudo que grava no workspace.*\(2\) Copie a pasta de dados inteira.*\(3\) O letra\.db não tem a marca da migração.*\(4\) .*manifest\.sha256\.json.*Se nenhuma pasta passar nessa conferência.*não apague nada e peça ajuda.*\(5\) .*confira os hashes restaurados com o manifesto e só então apague.*\(6\) Não apague runtime\/workspace-transaction\.lock.*\(7\) Rode/,
 		);
 	}, 60_000);
 

@@ -1,4 +1,8 @@
-import { withWorkspaceTransactionLockSync } from "./files/workspace-transaction.js";
+import {
+	recoverWorkspaceTransaction,
+	workspaceTransactionLockOwnerPid,
+	withWorkspaceTransactionLockSync,
+} from "./files/workspace-transaction.js";
 import { pathToFileURL } from "node:url";
 import { normalizeLogEntry } from "./files/audit-files.js";
 import { loadNodeSqlite } from "./sqlite/node-sqlite.js";
@@ -7,7 +11,7 @@ import { createWriteGate, type WriteGate } from "../write-gate/index.js";
 import { randomUUID } from "node:crypto";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { createFileStore } from "./files/file-store.js";
 import { createSqliteStore } from "./sqlite/sqlite-store.js";
 import type { IdempotencyRecord, OperationalStore } from "./operational-store.js";
@@ -163,19 +167,41 @@ function checkSource(root: string) {
 		if (version.contentHash !== workflowContentHash(version.content))
 			throw new Error(`WORKFLOW_CONTENT_TAMPERED: ${path}`);
 	}
-	for (const name of [
-		"runtime/workspace-transaction.lock",
-		"runtime/workspace-transaction.json",
-		"runtime/runs.json.lock",
-	]) {
+	if (existsSync(join(root, WORKSPACE_LOCK))) throw new Error(lockBusy(root));
+	for (const name of [OPERATION_JOURNAL, "runtime/runs.json.lock"]) {
 		if (existsSync(join(root, name))) throw new Error(`WORKSPACE_BUSY: ${name}`);
 	}
 }
+
+const WORKSPACE_LOCK = "runtime/workspace-transaction.lock";
+/** Journal of an operation of the workspace (board, agents): never created by the migration. */
+const OPERATION_JOURNAL = "runtime/workspace-transaction.json";
+
+/** ITEM-154 R4 (AC9): the refusal for a lock the migration did not take, with what to do. */
+function lockBusy(root: string): string {
+	const owner = workspaceTransactionLockOwnerPid(root);
+	if (owner === null)
+		return `WORKSPACE_BUSY: ${WORKSPACE_LOCK}: a trava do workspace não informa o processo dono (está sendo criada agora ou ficou ilegível). Nada foi alterado. Rode de novo em instantes; se a resposta se repetir, não apague a trava: copie a pasta de dados inteira para fora dela e peça ajuda a quem conhece o Letra.`;
+	return `WORKSPACE_BUSY: ${WORKSPACE_LOCK}: a trava do workspace pertence ao processo ${owner}, que está ativo. Pode ser o board, um agente ou outra sessão do Letra gravando agora, ou outro programa que recebeu o mesmo número depois de uma queda; o Letra não distingue os dois e não alterou nada. Não apague a trava nem encerre esse processo. Feche board, agentes e outras sessões e rode de novo. Se você confirmou que o processo ${owner} não é do Letra (a máquina foi reiniciada, ou ele é de outro programa), rode \`letra workspace migrate-state --apply --interrupted-pid ${owner}\`: a trava é copiada para ${WORKSPACE_LOCK}.stale-${owner}-<horário> antes de ser retirada.`;
+}
 function previousMigration(target: string) {
-	if (!existsSync(target) || statSync(target).size === 0) return null;
+	// ITEM-154 R4 (AC10): sidecars are looked at before an absent or empty letra.db is
+	// taken for "never installed": they may hold pages of the database.
+	const sidecars = ["-wal", "-shm", "-journal"]
+		.filter((suffix) => existsSync(`${target}${suffix}`))
+		.map((suffix) => `${basename(target)}${suffix}`);
+	if (!existsSync(target) || statSync(target).size === 0) {
+		if (sidecars.length)
+			throw new Error(
+				`DATABASE_INCONCLUSIVE: o ${basename(target)} está ${existsSync(target) ? "vazio" : "ausente"}, mas ${sidecars.join(", ")} existe; esses arquivos podem guardar dados do banco, e o Letra não conclui se a migração foi instalada. Nada foi alterado.`,
+			);
+		return null;
+	}
 	const { DatabaseSync } = loadNodeSqlite();
-	if (["-wal", "-shm"].some((suffix) => existsSync(`${target}${suffix}`)))
-		throw new Error("DATABASE_BUSY: há arquivos WAL/SHM; feche as conexões antes de migrar.");
+	if (sidecars.length)
+		throw new Error(
+			`DATABASE_BUSY: há ${sidecars.join(", ")}; feche as conexões antes de migrar.`,
+		);
 	const db = new DatabaseSync(`${pathToFileURL(target).href}?immutable=1`, { readOnly: true });
 	try {
 		const tables = (
@@ -306,7 +332,11 @@ function manualProcedure(root: string, journal: MigrationJournal | null): string
 			`O backup ${journal.backup}/ foi conferido antes de mover os arquivos. Confira cada arquivo dele com ${journal.backup}/manifest.sha256.json; se algum não conferir, não apague nada e peça ajuda a quem conhece o Letra.`,
 			`Copie os arquivos do backup de volta para a pasta de dados, confira os hashes restaurados com o manifesto e só então apague legacy-0.15/, ${journal.temporary}, ${journal.backup}/ e ${JOURNAL}.`,
 		);
-	steps.push("Rode `letra workspace migrate-state --apply` de novo.");
+	// ITEM-154 R4 (AC9): the lock a killed migration leaves is part of the procedure.
+	steps.push(
+		`Não apague ${WORKSPACE_LOCK}, se existir: a próxima execução guarda uma cópia dela e a retira sozinha quando o processo dono já terminou. Se a resposta for WORKSPACE_BUSY, siga o que ela diz.`,
+		"Rode `letra workspace migrate-state --apply` de novo.",
+	);
 	return numbered(steps);
 }
 
@@ -343,14 +373,18 @@ function refuseLegacyStateAtRoot(root: string): void {
 	);
 }
 
-/** Paths the migration and the workspace lock create in the data folder: not source. */
+/**
+ * Paths the migration and its own workspace lock create in the data folder: not source.
+ * ITEM-154 R4 (AC8): the operation journal is not one of them. A writer that died after
+ * committing leaves it with an operation not yet projected on the files, so it is a
+ * change of the source like any other.
+ */
 function isMigrationArtifact(key: string, journal: MigrationJournal): boolean {
 	return (
 		key === JOURNAL ||
 		key.startsWith(`${journal.backup}/`) ||
 		["", "-wal", "-shm", "-journal"].some((suffix) => key === journal.temporary + suffix) ||
-		key === "runtime/workspace-transaction.lock" ||
-		key === "runtime/workspace-transaction.json"
+		key === WORKSPACE_LOCK
 	);
 }
 
@@ -518,6 +552,53 @@ export function recoverStateMigration(
 	return recoverInterruptedMigration(root, createWriteGate({ roots: [root] }), options);
 }
 
+/**
+ * ITEM-154 R4 (AC9): a migration killed while holding the workspace lock leaves the
+ * lock file. With a readable journal the recovery takes the lock and so removes it;
+ * after the manual procedure for an unreadable journal nothing did, and every new run
+ * answered WORKSPACE_BUSY. The lock is retired only when its owner is dead, or is the
+ * PID a human confirmed with --interrupted-pid, and a copy of it is kept first. A live
+ * owner, or a lock not written yet, is left for `checkSource` to refuse.
+ * Returns the copy, relative to the data folder.
+ */
+function retireStaleLock(
+	root: string,
+	gate: WriteGate,
+	options: StateMigrationOptions,
+): string | undefined {
+	const lock = join(root, WORKSPACE_LOCK);
+	if (!existsSync(lock)) return undefined;
+	const owner = workspaceTransactionLockOwnerPid(root);
+	if (owner === null || owner === process.pid) return undefined;
+	if (owner !== options.interruptedPid && isAlive(owner)) return undefined;
+	const copy = `${WORKSPACE_LOCK}.stale-${owner}-${new Date().toISOString().replaceAll(":", "-")}`;
+	gate.copyFile(lock, join(root, copy));
+	// Another writer may have retired it and taken the lock meanwhile: then it is theirs.
+	if (workspaceTransactionLockOwnerPid(root) === owner) gate.remove(lock);
+	return copy;
+}
+
+/**
+ * ITEM-154 R4 (AC8): a writer that died mid-operation leaves the operation journal.
+ * It is concluded (committed: projected; prepared: discarded) by the workspace's own
+ * recovery, under its lock, before the manifest is taken: the migration then starts
+ * from files that already carry the operation. True when there was one.
+ */
+function concludePendingOperation(root: string): boolean {
+	if (!existsSync(join(root, OPERATION_JOURNAL)) || existsSync(join(root, WORKSPACE_LOCK)))
+		return false;
+	try {
+		recoverWorkspaceTransaction(root);
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		throw new Error(
+			`WORKSPACE_TRANSACTION_PENDING: ${OPERATION_JOURNAL} guarda uma operação do workspace que não terminou, e concluí-la falhou (${reason}). Nada foi migrado. Pare tudo que grava no workspace, copie a pasta de dados inteira para fora dela e peça ajuda a quem conhece o Letra antes de apagar ${OPERATION_JOURNAL}.`,
+			{ cause: error },
+		);
+	}
+	return true;
+}
+
 /** True when letra.db carries the marker of the migration whose backup is `backup`. */
 function isInstalledBy(target: string, backup: string): boolean {
 	try {
@@ -542,6 +623,8 @@ export function applyStateMigration(
 		refuseLegacyStateAtRoot(root);
 		return { ...previous, alreadyMigrated: true, ...(recovery ? { recovery } : {}) };
 	}
+	const staleLock = retireStaleLock(root, gate, options);
+	const concludedOperation = concludePendingOperation(root);
 	checkSource(root);
 	if (existsSync(join(root, LEGACY)))
 		throw new Error("LEGACY_EXISTS: pasta legacy-0.15 já existe.");
@@ -594,7 +677,7 @@ export function applyStateMigration(
 			const changes = sourceChanges(root, journal);
 			if (changes.length)
 				throw new Error(
-					`SOURCE_CHANGED: a origem mudou durante a migração (${changes.join("; ")}). Nada foi instalado, e o que foi gravado ficou na pasta de dados; rode \`letra workspace migrate-state --apply\` de novo quando nada estiver gravando no workspace.`,
+					`SOURCE_CHANGED: a origem mudou durante a migração (${changes.join("; ")}). Nada foi instalado, e o que foi gravado ficou na pasta de dados${changes.includes(`novo: ${OPERATION_JOURNAL}`) ? `, inclusive ${OPERATION_JOURNAL}, uma operação do workspace ainda não concluída: a próxima execução a conclui antes de tirar o manifesto` : ""}; rode \`letra workspace migrate-state --apply\` de novo quando nada estiver gravando no workspace.`,
 				);
 			const store = createSqliteStore(temporary);
 			try {
@@ -627,7 +710,13 @@ export function applyStateMigration(
 			// From here on the migration is committed: nothing undoes it any more.
 			installed = true;
 			reach("installed");
-			return { ...report, alreadyMigrated: false, ...(recovery ? { recovery } : {}) };
+			return {
+				...report,
+				alreadyMigrated: false,
+				...(recovery ? { recovery } : {}),
+				...(staleLock ? { staleLock } : {}),
+				...(concludedOperation ? { concludedOperation } : {}),
+			};
 		});
 		gate.remove(join(root, JOURNAL));
 		return result;

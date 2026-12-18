@@ -8,6 +8,11 @@
  * AC7: with an unreadable journal, the manual procedure tells an installed migration
  * from one to undo by the marker in letra.db, and escalates when letra.db cannot
  * tell. Already migrated is never answered with 0.15 state files back at the root.
+ *
+ * ITEM-154 R4. AC8: an operation a writer committed and did not project is concluded
+ * before the manifest, or refused when it appears after it. AC9: the lock a killed
+ * migration leaves is copied and retired when its owner is dead or confirmed, and the
+ * procedure says so. AC10: WAL/SHM beside an absent or empty letra.db is inconclusive.
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -29,6 +34,11 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as writeGate from "../write-gate/index.js";
 import { workflowWith } from "./contract/store-contract.js";
+import {
+	commitWorkspaceTransaction,
+	isWorkspaceTransactionCommitted,
+	setWorkspaceTransactionFailureInjectorForTests,
+} from "./files/workspace-transaction.js";
 import { createSqliteStore } from "./sqlite/sqlite-store.js";
 import {
 	type MigrationPhase,
@@ -155,6 +165,8 @@ process.exit(0);
 	expect(code, `the migration ran past ${phase}`).not.toBe(0);
 }
 
+const DEAD_LOCK = "/runtime/workspace-transaction.lock";
+
 const STATE_AT_ROOT = [
 	"/workflow.json",
 	"/runtime/runs.json",
@@ -276,8 +288,8 @@ describe("ITEM-154 R3 AC7: unreadable journal after the install", () => {
 			const original = tree(root);
 			await killAt(root, "moved:runtime/runs.json");
 			writeFileSync(join(root, "migration-journal.json"), "{trunc");
-			// The child died holding the workspace lock: part of the interrupted state.
-			rmSync(join(root, "runtime/workspace-transaction.lock"), { force: true });
+			// The child died holding the workspace lock; the procedure does not touch it.
+			expect(existsSync(join(root, DEAD_LOCK))).toBe(true);
 			const message = refusalOf(() => recoverStateMigration(root));
 			expect(message).toMatch(/O letra\.db não tem a marca da migração/);
 			expect(message).toMatch(/nunca o letra\.db/);
@@ -300,9 +312,15 @@ describe("ITEM-154 R3 AC7: unreadable journal after the install", () => {
 			rmSync(join(root, "legacy-0.15"), { recursive: true, force: true });
 			for (const name of readdirSync(root))
 				if (name.startsWith("migration-")) rmSync(join(root, name), { recursive: true });
-			expect(tree(root)).toEqual(original);
+			const { [DEAD_LOCK]: deadLock, ...restored } = tree(root);
+			expect(restored).toEqual(original);
 
-			expect(applyStateMigration(root, "agent:test").alreadyMigrated).toBe(false);
+			// The dead lock does not block the next run (it used to answer WORKSPACE_BUSY):
+			// it is copied, then retired.
+			const result = applyStateMigration(root, "agent:test");
+			expect(result.alreadyMigrated).toBe(false);
+			expect(existsSync(join(root, DEAD_LOCK))).toBe(false);
+			expect(sha256(join(root, result.staleLock as string))).toBe(deadLock);
 		},
 		60_000,
 	);
@@ -406,4 +424,223 @@ describe("ITEM-154 R3 (P3): a cleanup that fails at the end of the rollback says
 		expect(recoverStateMigration(root)).toMatchObject({ outcome: "rolled-back" });
 		expect(tree(root)).toEqual(original);
 	});
+});
+
+describe("ITEM-154 R3: the workspace lock left by a dead migration", () => {
+	it("a lock whose owner is alive still refuses, and nothing changes", () => {
+		const root = workspace();
+		const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], {
+			stdio: "ignore",
+		});
+		try {
+			writeFileSync(
+				join(root, DEAD_LOCK),
+				JSON.stringify({ pid: sleeper.pid, createdAt: new Date().toISOString() }),
+			);
+			const before = tree(root);
+			expect(refusalOf(() => applyStateMigration(root, "agent:test"))).toMatch(
+				/^WORKSPACE_BUSY: runtime\/workspace-transaction\.lock/,
+			);
+			expect(tree(root)).toEqual(before);
+		} finally {
+			sleeper.kill();
+		}
+	});
+
+	it("a lock whose owner is dead is copied, retired, and the migration runs", async () => {
+		const root = workspace();
+		const dead = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+		await new Promise((resolve) => dead.on("close", resolve));
+		const contents = JSON.stringify({ pid: dead.pid, createdAt: new Date().toISOString() });
+		writeFileSync(join(root, DEAD_LOCK), contents);
+		const result = applyStateMigration(root, "agent:test");
+		expect(result.alreadyMigrated).toBe(false);
+		expect(existsSync(join(root, DEAD_LOCK))).toBe(false);
+		expect(result.staleLock).toMatch(
+			new RegExp(`^runtime/workspace-transaction\\.lock\\.stale-${dead.pid}-`),
+		);
+		expect(readFileSync(join(root, result.staleLock as string), "utf8")).toBe(contents);
+	});
+
+	it("a live owner is named, with the confirmation; --interrupted-pid retires only that one", () => {
+		const root = workspace();
+		const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], {
+			stdio: "ignore",
+		});
+		try {
+			const contents = JSON.stringify({
+				pid: sleeper.pid,
+				createdAt: new Date().toISOString(),
+			});
+			writeFileSync(join(root, DEAD_LOCK), contents);
+			const before = tree(root);
+			const message = refusalOf(() => applyStateMigration(root, "agent:test"));
+			expect(message).toContain(`pertence ao processo ${sleeper.pid}, que está ativo`);
+			expect(message).toContain("Não apague a trava nem encerre esse processo");
+			expect(message).toContain(
+				`letra workspace migrate-state --apply --interrupted-pid ${sleeper.pid}`,
+			);
+			// Another PID confirmed does not unlock this one.
+			expect(
+				refusalOf(() =>
+					applyStateMigration(root, "agent:test", {
+						interruptedPid: (sleeper.pid as number) + 1,
+					}),
+				),
+			).toMatch(/^WORKSPACE_BUSY: runtime\/workspace-transaction\.lock/);
+			expect(tree(root)).toEqual(before);
+
+			const result = applyStateMigration(root, "agent:test", {
+				interruptedPid: sleeper.pid,
+			});
+			expect(result.alreadyMigrated).toBe(false);
+			expect(existsSync(join(root, DEAD_LOCK))).toBe(false);
+			expect(readFileSync(join(root, result.staleLock as string), "utf8")).toBe(contents);
+		} finally {
+			sleeper.kill();
+		}
+	});
+
+	it("the procedure for an unreadable journal tells what to do with the lock", () => {
+		const root = workspace();
+		writeFileSync(join(root, "migration-journal.json"), "{trunc");
+		const message = refusalOf(() => applyStateMigration(root, "agent:test"));
+		expect(message).toContain("Não apague runtime/workspace-transaction.lock");
+		expect(message).toMatch(/guarda uma cópia dela e a retira sozinha/);
+	});
+});
+
+describe("ITEM-154 R4 AC8: an operation committed by a writer and not yet projected", () => {
+	/** Commits a new description of ITEM-1 and dies, as a writer would, before projecting it. */
+	function commitWithoutProjecting(root: string, description: string): void {
+		const path = join(root, "workflow.json");
+		const current = readFileSync(path, "utf8");
+		const workflow = JSON.parse(current);
+		workflow.items[0].description = description;
+		setWorkspaceTransactionFailureInjectorForTests((point) => {
+			if (point === "after-commit-marker") throw new Error("writer died after the commit");
+		});
+		try {
+			expect(() =>
+				commitWorkspaceTransaction(root, {
+					transactionId: "tx-during-migration",
+					writes: [
+						{
+							path: "workflow.json",
+							expectedHash: createHash("sha256").update(current).digest("hex"),
+							contents: JSON.stringify(workflow),
+						},
+					],
+					validate: () => undefined,
+				}),
+			).toThrow("writer died after the commit");
+		} finally {
+			setWorkspaceTransactionFailureInjectorForTests();
+		}
+		expect(readFileSync(path, "utf8")).toBe(current);
+		expect(isWorkspaceTransactionCommitted(root, "tx-during-migration")).toBe(true);
+	}
+
+	function descriptionInDatabase(root: string): string | undefined {
+		const store = createSqliteStore(join(root, "letra.db"));
+		try {
+			return store.read().workflow?.items.find((item) => item.id === "ITEM-1")?.description;
+		} finally {
+			store.close();
+		}
+	}
+
+	it("committed after the manifest: refused, nothing installed, the journal kept byte for byte; the next run concludes it and migrates it", () => {
+		const root = workspace();
+		const original = tree(root);
+		let journal = "";
+		const message = refusalOf(() =>
+			applyStateMigration(root, "agent:test", {
+				onPhase: at("database-verified", () => {
+					commitWithoutProjecting(root, "Committed during migration");
+					journal = readFileSync(
+						join(root, "runtime/workspace-transaction.json"),
+						"utf8",
+					);
+				}),
+			}),
+		);
+		expect(message).toMatch(/^SOURCE_CHANGED: /);
+		expect(message).toContain("novo: runtime/workspace-transaction.json");
+		expect(message).toMatch(/a próxima execução a conclui antes de tirar o manifesto/);
+		// Rolled back: originals untouched, no letra.db, no backup; the journal where the writer left it.
+		expect(tree(root)).toEqual({
+			...original,
+			"/runtime/workspace-transaction.json": sha256(
+				join(root, "runtime/workspace-transaction.json"),
+			),
+		});
+		expect(readFileSync(join(root, "runtime/workspace-transaction.json"), "utf8")).toBe(
+			journal,
+		);
+
+		const result = applyStateMigration(root, "agent:test");
+		expect(result.alreadyMigrated).toBe(false);
+		expect(result.concludedOperation).toBe(true);
+		for (const entity of Object.values(result.entities))
+			expect(entity.destination).toEqual(entity.source);
+		expect(descriptionInDatabase(root)).toBe("Committed during migration");
+		expect(existsSync(join(root, "runtime/workspace-transaction.json"))).toBe(false);
+		const backedUp = JSON.parse(
+			readFileSync(join(root, result.backup as string, "workflow.json"), "utf8"),
+		);
+		expect(backedUp.items[0].description).toBe("Committed during migration");
+	});
+
+	it("committed before the run: concluded under the lock before the manifest, and migrated", () => {
+		const root = workspace();
+		commitWithoutProjecting(root, "Committed before migration");
+		const result = applyStateMigration(root, "agent:test");
+		expect(result.concludedOperation).toBe(true);
+		expect(descriptionInDatabase(root)).toBe("Committed before migration");
+		const backup = result.backup as string;
+		expect(existsSync(join(root, backup, "runtime/workspace-transaction.json"))).toBe(false);
+	});
+});
+
+describe("ITEM-154 R4 AC10: sidecars beside an absent or empty letra.db", () => {
+	const cases = DESTINATIONS.flatMap((destination) =>
+		["-wal", "-shm"].map((suffix) => [destination, suffix] as const),
+	);
+
+	it.each(cases)(
+		"letra.db %s with letra.db%s and an unreadable journal: inconclusive, preserve and ask for help",
+		(destination, suffix) => {
+			const root = workspace(destination);
+			writeFileSync(join(root, "migration-journal.json"), "{trunc");
+			writeFileSync(join(root, `letra.db${suffix}`), "synthetic sidecar bytes");
+			const before = tree(root);
+			const message = refusalOf(() => applyStateMigration(root, "agent:test"));
+			expect(tree(root)).toEqual(before);
+			expect(message).toMatch(/Não dá para saber pelo letra\.db se a migração foi instalada/);
+			expect(message).toContain(`letra.db${suffix}`);
+			expect(message).toMatch(/não apague, não copie e não mova nada/);
+			expect(message).not.toMatch(/não foi instalada/);
+			expect(message).not.toMatch(/copie os arquivos dele de volta/i);
+		},
+	);
+
+	it.each(cases.filter(([destination]) => destination !== "schema-only"))(
+		"letra.db %s with letra.db%s and no journal: the migration and the preview refuse, changing nothing",
+		(destination, suffix) => {
+			const root = workspace(destination);
+			writeFileSync(join(root, `letra.db${suffix}`), "synthetic sidecar bytes");
+			const before = tree(root);
+			for (const action of [
+				() => applyStateMigration(root, "agent:test"),
+				() => previewStateMigration(root),
+			])
+				expect(refusalOf(action)).toMatch(
+					new RegExp(
+						`^DATABASE_INCONCLUSIVE: .*letra\\.db${suffix}.*Nada foi alterado\\.`,
+					),
+				);
+			expect(tree(root)).toEqual(before);
+		},
+	);
 });
