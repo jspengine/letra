@@ -1,5 +1,12 @@
 # Changelog
 
+## Não publicado
+
+### Correções
+
+- Passo a passo da 0.16.0: os exemplos publicados no pacote 0.16.0 punham a opção `--workspace` antes de `workspace migrate-state`, mas a CLI não tem essa opção global e recusa com `unknown option '--workspace'`. O certo é indicar o workspace pela variável `LETRA_WORKSPACE`, como está corrigido na seção 0.16.0 abaixo. O exemplo de `folder add` também omitia o `--workspace <nome>`, que ele exige. Os comandos antigos não alteram nada: eles param antes de ler o workspace (ITEM-142).
+- ITEM-154: a recuperação de uma migração interrompida com o diário legível guarda uma cópia da trava deixada pelo processo encerrado em `runtime/workspace-transaction.lock.stale-<pid>-<horário>` antes de retirá-la, e aceita o `--interrupted-pid` que a própria recusa `MIGRATION_IN_PROGRESS` recomenda. Antes, a trava era apagada sem cópia, e o comando recomendado respondia `WORKSPACE_TRANSACTION_BUSY`. Se a recuperação recusar, a trava volta ao lugar como estava.
+
 ## 0.16.0
 
 **Quebra de compatibilidade.** O estado operacional passa de arquivos para SQLite. O comando de migração preserva o histórico da 0.15; não apague `~/.letra`.
@@ -8,19 +15,38 @@
 
 1. Atualize o Node para 22.13 ou superior.
 2. Encerre os agentes e servidores antigos. Não pode haver claim vigente nem Run com lease ativo.
-3. No workspace existente, confira a simulação:
+3. No workspace existente, confira a simulação. Indique o workspace pela variável `LETRA_WORKSPACE`, com o nome da pasta dele em `~/.letra/workspaces`:
 
    ```bash
-   letra --workspace <nome> workspace migrate-state
+   # Linux, macOS, WSL e Git Bash
+   LETRA_WORKSPACE=<nome> letra workspace migrate-state
    ```
 
-4. Em um terminal humano, aplique:
+   ```powershell
+   # PowerShell
+   $env:LETRA_WORKSPACE = "<nome>"
+   letra workspace migrate-state
+   ```
+
+   ```bat
+   :: Prompt de comando (cmd)
+   set LETRA_WORKSPACE=<nome>
+   letra workspace migrate-state
+   ```
+
+4. Em um terminal humano, aplique. No PowerShell e no cmd, a variável continua valendo na mesma janela:
 
    ```bash
-   letra --workspace <nome> workspace migrate-state --apply
+   # Linux, macOS, WSL e Git Bash
+   LETRA_WORKSPACE=<nome> letra workspace migrate-state --apply
    ```
 
-No WSL, rode a CLI pelo Windows ou aponte `HOME` para o seu perfil do Windows (`HOME=/mnt/c/Users/<usuário> letra ...`). Sem isso, a CLI procura os workspaces em `~/.letra` do Linux e responde `WORKSPACE_REQUIRED`.
+   ```powershell
+   # PowerShell e cmd, na mesma janela do passo 3
+   letra workspace migrate-state --apply
+   ```
+
+No WSL, rode a CLI pelo Windows ou aponte `HOME` para o seu perfil do Windows: `HOME=/mnt/c/Users/<usuário> LETRA_WORKSPACE=<nome> letra workspace migrate-state`. Sem isso, a CLI procura os workspaces em `~/.letra` do Linux e responde `WORKSPACE_REQUIRED`.
 
 Depois de aplicar, só reabra o board, os agentes e os servidores MCP com a 0.16. A 0.15 não lê o `letra.db` e não encontra mais o estado. Isso vale também para cópias da CLI que um cliente mantém por conta própria (por exemplo, um runtime MCP instalado à parte): atualize-as antes de reabrir.
 
@@ -45,7 +71,7 @@ Outras recusas, todas sem alterar arquivos:
 
 O relatório e a auditoria indicam o backup pelo nome da pasta (`migration-backup-<id>`), dentro da pasta de dados, sem o caminho absoluto da máquina.
 
-Para projetos novos, use `letra init` e registre os repositórios com `letra folder add <pasta>`. Layouts anteriores que ainda não tenham um workspace nomeado não estão cobertos por esta migração.
+Para projetos novos, use `letra init` e registre os repositórios com `letra folder add <pasta> --workspace <nome>`. Layouts anteriores que ainda não tenham um workspace nomeado não estão cobertos por esta migração.
 
 ### O que mudou
 
