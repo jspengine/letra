@@ -20,6 +20,10 @@
    letra --workspace <nome> workspace migrate-state --apply
    ```
 
+No WSL, rode a CLI pelo Windows ou aponte `HOME` para o seu perfil do Windows (`HOME=/mnt/c/Users/<usuário> letra ...`). Sem isso, a CLI procura os workspaces em `~/.letra` do Linux e responde `WORKSPACE_REQUIRED`.
+
+Depois de aplicar, só reabra o board, os agentes e os servidores MCP com a 0.16. A 0.15 não lê o `letra.db` e não encontra mais o estado. Isso vale também para cópias da CLI que um cliente mantém por conta própria (por exemplo, um runtime MCP instalado à parte): atualize-as antes de reabrir.
+
 A aplicação cria um backup integral com manifesto SHA-256, grava e confere um banco temporário e só então instala `letra.db`. Os arquivos antigos de estado ficam intactos em `legacy-0.15/`. Specs, versões publicadas e `workspace.json` permanecem no lugar. Um banco existente com estado ou uma versão publicada com `contentHash` divergente recusam a migração; restaure a versão íntegra pelo procedimento autorizado antes de tentar novamente. Rodar novamente informa “já migrado”.
 
 Se a migração for interrompida (queda de energia, processo encerrado, erro de disco), rode `migrate-state --apply` de novo. Um diário em `migration-journal.json` registra a fase em que ela parou.
@@ -29,6 +33,15 @@ Se a migração for interrompida (queda de energia, processo encerrado, erro de 
 - **Recusas (`MIGRATION_INTERRUPTED`):** um arquivo divergente, duplicado ou estranho em `legacy-0.15/` recusa sem mudar nada. Uma falha no meio da devolução mantém o backup e o diário, e uma nova execução continua de onde parou.
 - **Procedimento manual:** a recusa traz o passo a passo de acordo com a fase em que a migração parou. Ele sempre começa por parar o board, os agentes e as outras sessões, e por copiar a pasta de dados como está.
 - **Processo ativo:** se o diário aponta um processo que ainda está ativo, a migração recusa com `MIGRATION_IN_PROGRESS` e não mexe em nada. Pode ser a migração ainda em andamento, ou outro programa que recebeu o mesmo número depois de uma queda. Não encerre esse processo. Depois de confirmar que ele não é a migração, rode `migrate-state --apply --interrupted-pid <pid>`.
+- **Diário ilegível:** a recusa decide pela marca da migração no `letra.db`. Com a marca, a migração foi instalada: não restaure o backup, apague só o diário. Sem a marca, restaure a partir de um backup cujo manifesto confira, nunca apagando o `letra.db`. Quando o banco não permite concluir, a orientação é não mexer em nada e pedir ajuda.
+- **Trava deixada por uma migração encerrada:** a próxima execução guarda uma cópia de `runtime/workspace-transaction.lock` em `runtime/workspace-transaction.lock.stale-<pid>-<horário>` e retira a trava, mas só quando o processo dono já terminou. Se ele ainda está ativo, a recusa `WORKSPACE_BUSY` informa o número do processo; não apague a trava nem encerre o processo. Depois de confirmar que ele não é do Letra, use `--interrupted-pid <pid>`.
+
+Outras recusas, todas sem alterar arquivos:
+
+- `SOURCE_CHANGED`: um arquivo da pasta de dados foi criado, alterado ou removido durante a migração. Nada é instalado, e o que foi gravado fica onde o escritor o deixou. Rode de novo quando nada estiver gravando.
+- Operação do workspace pendente: uma operação que o board ou um agente confirmou e não terminou de gravar (`runtime/workspace-transaction.json`) é concluída antes de a migração começar, para entrar no banco e no backup. Se concluí-la falhar, a migração recusa com `WORKSPACE_TRANSACTION_PENDING`.
+- `LEGACY_STATE_AT_ROOT`: o `letra.db` tem a marca da migração, mas arquivos de estado da 0.15 voltaram para a pasta de dados. Seriam dois estados graváveis; peça ajuda antes de apagar ou mover qualquer arquivo.
+- `DATABASE_INCONCLUSIVE`: o `letra.db` está ausente ou vazio, mas existe `letra.db-wal`, `letra.db-shm` ou `letra.db-journal` ao lado dele. Esses arquivos podem guardar dados do banco; preserve tudo e peça ajuda.
 
 O relatório e a auditoria indicam o backup pelo nome da pasta (`migration-backup-<id>`), dentro da pasta de dados, sem o caminho absoluto da máquina.
 
@@ -42,6 +55,7 @@ Para projetos novos, use `letra init` e registre os repositórios com `letra fol
 - ITEM-139: gravar fora do workspace e das pastas registradas é recusado com `WRITE_OUTSIDE_WORKSPACE`. A limpeza do `.vscode/mcp.json` só acontece depois que o `.mcp.json` foi gravado e verificado.
 - ITEM-140: interface de armazenamento do estado. Novos comandos `letra inspect` e `letra export`.
 - ITEM-141: estado em `~/.letra/workspaces/<ws>/letra.db`, com `node:sqlite`. O claim é transacional. Node 22.13 ou superior é necessário. Abaixo disso, a CLI para na partida com uma mensagem clara.
+- ITEM-154: `letra workspace migrate-state` migra o estado da 0.15 para o `letra.db`, com simulação, backup conferido, recuperação de interrupções e as recusas descritas acima.
 
 ### O que saiu
 
