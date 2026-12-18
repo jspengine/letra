@@ -33,7 +33,8 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
-import { dirname, resolve } from "node:path";
+import { lstatSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { RunEntity } from "@letra/types";
 import type { Item, Workflow } from "../../commands/flow-init.js";
@@ -102,9 +103,34 @@ function busyError(holder: "this-process" | "other-process"): StorageError {
 	return new StorageError("BUSY", BUSY_MESSAGE, holder);
 }
 
+/**
+ * ITEM-154 security (S3): SQLite opens the file it is given and follows a link at the
+ * last component, so checking the folder is not enough. The database and its sidecars
+ * must be regular files (or not exist yet) whose real destination is in the folder.
+ */
+function assertConfinedDatabase(path: string, folder: string): void {
+	const gate = createWriteGate({ roots: [folder] });
+	for (const file of ["", "-wal", "-shm", "-journal"].map((suffix) => path + suffix)) {
+		let link = false;
+		try {
+			link = lstatSync(file).isSymbolicLink();
+		} catch {
+			// Missing: SQLite creates it in the folder checked below.
+		}
+		if (link)
+			throw new Error(
+				`DATABASE_LINK_REFUSED: ${basename(file)} é um link; o Letra só abre o banco como arquivo comum na pasta de dados.`,
+			);
+		gate.check(file);
+	}
+}
+
 function openDatabase(path: string): DatabaseSync {
 	const folder = resolve(dirname(path));
-	if (path !== ":memory:") createWriteGate({ roots: [folder] }).mkdir(folder);
+	if (path !== ":memory:") {
+		createWriteGate({ roots: [folder] }).mkdir(folder);
+		assertConfinedDatabase(path, folder);
+	}
 	const { DatabaseSync: Database } = loadNodeSqlite();
 	const db = new Database(path);
 	try {

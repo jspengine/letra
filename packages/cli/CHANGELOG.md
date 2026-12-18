@@ -7,6 +7,15 @@
 - Passo a passo da 0.16.0: os exemplos publicados no pacote 0.16.0 punham a opção `--workspace` antes de `workspace migrate-state`, mas a CLI não tem essa opção global e recusa com `unknown option '--workspace'`. O certo é indicar o workspace pela variável `LETRA_WORKSPACE`, como está corrigido na seção 0.16.0 abaixo. O exemplo de `folder add` também omitia o `--workspace <nome>`, que ele exige. Os comandos antigos não alteram nada: eles param antes de ler o workspace (ITEM-142).
 - ITEM-154: a recuperação de uma migração interrompida com o diário legível guarda uma cópia da trava deixada pelo processo encerrado em `runtime/workspace-transaction.lock.stale-<pid>-<horário>` antes de retirá-la, e aceita o `--interrupted-pid` que a própria recusa `MIGRATION_IN_PROGRESS` recomenda. Antes, a trava era apagada sem cópia, e o comando recomendado respondia `WORKSPACE_TRANSACTION_BUSY`. Se a recuperação recusar, a trava volta ao lugar como estava.
 
+### Segurança
+
+Correções da análise de segurança da migração (ITEM-154):
+
+- O diário `migration-journal.json` é conferido por inteiro antes de a recuperação agir sobre ele. O banco temporário e o backup que ela remove precisam ter os nomes que o id da migração dá a eles. Fase, PID e hashes precisam ser válidos, e cada arquivo do manifesto precisa ser um caminho relativo dentro da pasta de dados, sem ser artefato da migração. Um diário legível mas incoerente é recusado sem alterar nada. Antes, um diário corrompido podia apontar a limpeza para um arquivo ou uma pasta original do workspace.
+- A trava deixada por um processo encerrado é movida para a cópia `.stale-<pid>-<horário>`, em vez de copiada e depois apagada. Se outro gravador tiver pegado a trava nesse meio-tempo, ela volta para ele e a migração recusa com `WORKSPACE_BUSY`. Na recusa, a trava é devolvida com criação exclusiva e nunca sobrescreve uma trava nova. A trava dos demais gravadores do workspace continua no ITEM-163.
+- O banco SQLite e seus arquivos `-wal`, `-shm` e `-journal` não são abertos quando são links ou quando apontam para fora da pasta de dados (`DATABASE_LINK_REFUSED`). A migração cria o banco temporário com criação exclusiva antes de abri-lo.
+- A recusa `WORKFLOW_CONTENT_TAMPERED` nomeia a versão divergente pelo caminho relativo à pasta de dados, sem o caminho da máquina.
+
 ## 0.16.0
 
 **Quebra de compatibilidade.** O estado operacional passa de arquivos para SQLite. O comando de migração preserva o histórico da 0.15; não apague `~/.letra`.

@@ -41,7 +41,8 @@ function atomicWrite(path: string, contents: string): void {
   writeFileSync(temporary, contents, { encoding: "utf8", flag: "wx" });
   try { renameSync(temporary, path); } catch (error) { try { unlinkSync(temporary); } catch { /* preserve original error */ } throw error; }
 }
-function lockOwnerPid(path: string): number | null {
+/** PID written in a lock file at `path` (the lock, or a retired copy of it); null when unknown. */
+export function lockOwnerPid(path: string): number | null {
   try {
     const value = JSON.parse(readFileSync(path, "utf8")) as { pid?: number };
     return Number.isInteger(value.pid) && value.pid! > 0 ? value.pid! : null;

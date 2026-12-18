@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { createFileStore } from "./files/file-store.js";
+import { lockOwnerPid } from "./files/workspace-transaction.js";
 import { createSqliteStore } from "./sqlite/sqlite-store.js";
 import type { IdempotencyRecord, OperationalStore } from "./operational-store.js";
 import { getLetraDir } from "../workspace/resolver.js";
@@ -165,7 +166,9 @@ function checkSource(root: string) {
 		if (!/[/\\]versions[/\\]v\d+\.json$/.test(path)) continue;
 		const version = JSON.parse(readFileSync(path, "utf8")) as WorkflowVersion;
 		if (version.contentHash !== workflowContentHash(version.content))
-			throw new Error(`WORKFLOW_CONTENT_TAMPERED: ${path}`);
+			throw new Error(
+				`WORKFLOW_CONTENT_TAMPERED: ${relative(root, path).replaceAll("\\", "/")}`,
+			);
 	}
 	if (existsSync(join(root, WORKSPACE_LOCK))) throw new Error(lockBusy(root));
 	for (const name of [OPERATION_JOURNAL, "runtime/runs.json.lock"]) {
@@ -409,18 +412,98 @@ function sourceChanges(root: string, journal: MigrationJournal): string[] {
 	return changes;
 }
 
+const PHASES: readonly string[] = [
+	"started",
+	"backup-verified",
+	"database-verified",
+	...LEGACY_STATE.map((name) => `moved:${name}`),
+	"installed",
+];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/**
+ * ITEM-154 security (S1): a key of the manifest names a file of the data folder: a
+ * relative path with forward slashes, no `.`/`..` or empty segment, no drive or root,
+ * and never a migration artifact (journal, temporary, backup, legacy-0.15/).
+ */
+function manifestKeyProblem(
+	key: string,
+	journal: { temporary: string; backup: string },
+): string | null {
+	const segments = key.split("/");
+	if (
+		!key ||
+		key.includes("\\") ||
+		key.includes("\0") ||
+		/^[a-zA-Z]:/.test(key) ||
+		segments.some((part) => part === "" || part === "." || part === "..")
+	)
+		return `o manifesto tem um caminho inválido: ${JSON.stringify(key)}`;
+	if (
+		key === JOURNAL ||
+		segments[0] === LEGACY ||
+		segments[0] === journal.backup ||
+		["", "-wal", "-shm", "-journal"].some((suffix) => key === journal.temporary + suffix)
+	)
+		return `o manifesto lista um artefato da migração: ${key}`;
+	return null;
+}
+
+/**
+ * ITEM-154 security (S1): every field the recovery acts on, checked before anything
+ * is read, copied, moved or removed. The temporary and the backup it removes are the
+ * names this migration's id gives them, so a journal cannot point the cleanup at an
+ * original. Null when the journal is coherent; otherwise why it is not.
+ */
+function journalProblem(value: unknown): string | null {
+	if (typeof value !== "object" || value === null || Array.isArray(value))
+		return "não é um objeto";
+	const journal = value as Record<string, unknown>;
+	if (journal.schemaVersion !== 1) return "schemaVersion não é 1";
+	if (typeof journal.id !== "string" || !UUID.test(journal.id)) return "id não é um UUID";
+	if (journal.temporary !== `migration-${journal.id}.db`)
+		return "temporary não é o banco temporário desta migração";
+	if (journal.backup !== `migration-backup-${journal.id}`)
+		return "backup não é a pasta de backup desta migração";
+	if (typeof journal.pid !== "number" || !Number.isSafeInteger(journal.pid) || journal.pid <= 0)
+		return "pid não é um número de processo";
+	if (typeof journal.phase !== "string" || !PHASES.includes(journal.phase))
+		return "fase desconhecida";
+	if (typeof journal.actor !== "string" || typeof journal.startedAt !== "string")
+		return "actor ou startedAt ausente";
+	const manifest = journal.manifest;
+	if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest))
+		return "manifesto ausente";
+	for (const [key, hash] of Object.entries(manifest)) {
+		const problem = manifestKeyProblem(key, {
+			temporary: journal.temporary,
+			backup: journal.backup,
+		});
+		if (problem) return problem;
+		if (typeof hash !== "string" || !SHA256.test(hash))
+			return `o manifesto tem um hash inválido para ${key}`;
+	}
+	return null;
+}
+
 function readMigrationJournal(root: string): MigrationJournal | null {
 	const path = join(root, JOURNAL);
 	if (!existsSync(path)) return null;
+	let value: unknown;
 	try {
-		const journal = JSON.parse(readFileSync(path, "utf8")) as MigrationJournal;
-		if (journal.schemaVersion === 1 && journal.id && journal.manifest) return journal;
+		value = JSON.parse(readFileSync(path, "utf8"));
 	} catch {
-		// falls through to the refusal below
+		throw new Error(
+			`MIGRATION_INTERRUPTED: ${JOURNAL} está ilegível, e nada foi alterado. ${manualProcedure(root, null)}`,
+		);
 	}
-	throw new Error(
-		`MIGRATION_INTERRUPTED: ${JOURNAL} está ilegível, e nada foi alterado. ${manualProcedure(root, null)}`,
-	);
+	const problem = journalProblem(value);
+	if (problem)
+		throw new Error(
+			`MIGRATION_INTERRUPTED: ${JOURNAL} é legível mas não é coerente (${problem}); o Letra não age sobre ele, e nada foi alterado. ${manualProcedure(root, null)}`,
+		);
+	return value as MigrationJournal;
 }
 
 function sha256File(path: string): string {
@@ -553,8 +636,7 @@ function recoverInterruptedMigration(
 	} catch (error) {
 		// A refusal changes nothing: the lock goes back where it was, byte for byte,
 		// unless another writer has taken the lock meanwhile (then the copy stays).
-		if (staleLock && !existsSync(join(root, WORKSPACE_LOCK)))
-			gate.rename(join(root, staleLock), join(root, WORKSPACE_LOCK));
+		if (staleLock) restoreLock(root, gate, staleLock);
 		throw error;
 	}
 }
@@ -601,10 +683,31 @@ function retireStaleLock(
 	if (owner === null || owner === process.pid) return undefined;
 	if (owner !== options.interruptedPid && isAlive(owner)) return undefined;
 	const copy = `${WORKSPACE_LOCK}.stale-${owner}-${new Date().toISOString().replaceAll(":", "-")}`;
-	gate.copyFile(lock, join(root, copy));
-	// Another writer may have retired it and taken the lock meanwhile: then it is theirs.
-	if (workspaceTransactionLockOwnerPid(root) === owner) gate.remove(lock);
-	return copy;
+	// ITEM-154 security (S2): the lock is moved, not copied then removed. A rename takes
+	// the very file that was there, so the copy is the dead owner's lock byte for byte,
+	// and nothing is removed on the strength of a check made before.
+	gate.rename(lock, join(root, copy));
+	if (lockOwnerPid(join(root, copy)) === owner) return copy;
+	// Another writer retired the dead lock and took a new one between the check and the
+	// move: the file moved is theirs. It goes back at once, never over a newer lock.
+	restoreLock(root, gate, copy);
+	throw new Error(lockBusy(root));
+}
+
+/**
+ * ITEM-154 security (S2): puts a retired lock back, byte for byte, only where no lock
+ * is: the file is created exclusively (`wx`), so a lock another writer took meanwhile
+ * is never replaced. Then the copy stays, and the refusal says the lock is taken.
+ */
+function restoreLock(root: string, gate: WriteGate, copy: string): void {
+	const from = join(root, copy);
+	try {
+		gate.writeFile(join(root, WORKSPACE_LOCK), readFileSync(from), { flag: "wx" });
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
+		throw error;
+	}
+	gate.remove(from);
 }
 
 /**
@@ -693,6 +796,9 @@ export function applyStateMigration(
 		gate.writeFile(join(backup, "manifest.sha256.json"), JSON.stringify(manifest, null, 2));
 		reach("backup-verified");
 		// The report is shared (printed, audited): the backup is named relative to the data folder.
+		// ITEM-154 security (S3): a fresh regular file of this migration, created exclusively
+		// (`wx` fails on anything already there, a link included) before SQLite opens it.
+		gate.writeFile(temporary, "", { flag: "wx" });
 		const report = { ...simulate(root, temporary), backup: backupName };
 		if (
 			Object.values(report.entities).some(

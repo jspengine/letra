@@ -93,13 +93,13 @@ it("ITEM-154 R2 AC5: the command refuses a live process without telling to end i
 		join(root, "migration-journal.json"),
 		JSON.stringify({
 			schemaVersion: 1,
-			id: "interrupted",
+			id: "00000000-0000-4000-8000-00000000c0de",
 			actor: "human:local",
 			pid,
 			startedAt: "2026-12-17T00:00:00.000Z",
 			phase: "started",
-			temporary: "migration-interrupted.db",
-			backup: "migration-backup-interrupted",
+			temporary: "migration-00000000-0000-4000-8000-00000000c0de.db",
+			backup: "migration-backup-00000000-0000-4000-8000-00000000c0de",
 			manifest: {},
 		}),
 	);
@@ -130,7 +130,11 @@ it("ITEM-154 R2 AC5: the command refuses a live process without telling to end i
 		const report = JSON.parse(printed.join("\n"));
 		expect(report).toMatchObject({
 			message: "migração concluída",
-			recovery: { id: "interrupted", phase: "started", outcome: "rolled-back" },
+			recovery: {
+				id: "00000000-0000-4000-8000-00000000c0de",
+				phase: "started",
+				outcome: "rolled-back",
+			},
 		});
 		expect(existsSync(join(root, "migration-journal.json"))).toBe(false);
 	} finally {
@@ -192,13 +196,13 @@ it("ITEM-154 R5 AC12: with the journal and the lock both naming a reused PID, th
 		join(root, "migration-journal.json"),
 		JSON.stringify({
 			schemaVersion: 1,
-			id: "interrupted",
+			id: "00000000-0000-4000-8000-00000000c0de",
 			actor: "human:local",
 			pid,
 			startedAt: "2026-12-17T00:00:00.000Z",
 			phase: "started",
-			temporary: "migration-interrupted.db",
-			backup: "migration-backup-interrupted",
+			temporary: "migration-00000000-0000-4000-8000-00000000c0de.db",
+			backup: "migration-backup-00000000-0000-4000-8000-00000000c0de",
 			manifest: {},
 		}),
 	);
@@ -232,7 +236,11 @@ it("ITEM-154 R5 AC12: with the journal and the lock both naming a reused PID, th
 		const report = JSON.parse(printed.join("\n"));
 		expect(report).toMatchObject({
 			message: "migração concluída",
-			recovery: { id: "interrupted", phase: "started", outcome: "rolled-back" },
+			recovery: {
+				id: "00000000-0000-4000-8000-00000000c0de",
+				phase: "started",
+				outcome: "rolled-back",
+			},
 		});
 		expect(report.staleLock).toMatch(
 			new RegExp(`^runtime/workspace-transaction\\.lock\\.stale-${pid}-`),

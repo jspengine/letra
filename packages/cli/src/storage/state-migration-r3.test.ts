@@ -609,7 +609,7 @@ describe("ITEM-154 R4 AC8: an operation committed by a writer and not yet projec
 
 describe("ITEM-154 R4 AC10: sidecars beside an absent or empty letra.db", () => {
 	const cases = DESTINATIONS.flatMap((destination) =>
-		["-wal", "-shm"].map((suffix) => [destination, suffix] as const),
+		["-wal", "-shm", "-journal"].map((suffix) => [destination, suffix] as const),
 	);
 
 	it.each(cases)(
