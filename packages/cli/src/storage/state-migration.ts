@@ -277,6 +277,12 @@ interface MigrationJournal {
 	backup: string;
 	/** sha256 of every file of the data folder before the migration, by relative path. */
 	manifest: Record<string, string>;
+	/**
+	 * ITEM-154 R8 (AC16): true once this migration created the private folder and the
+	 * empty database in it. Only then are they its own to remove; a journal without it
+	 * (an occupied name, or a stop before the reservation) leaves them as they are.
+	 */
+	temporaryReserved?: true;
 }
 
 export interface MigrationRecovery {
@@ -437,12 +443,23 @@ export function redactMachinePaths(message: string, workspaceRoot: string): stri
 	return redacted;
 }
 
-/** The temporary database, its sidecars and, when empty, its private folder. */
-function removeTemporary(root: string, gate: WriteGate, journal: { temporary: string }): void {
+/**
+ * The temporary database, its sidecars and, when empty, its private folder.
+ *
+ * ITEM-154 R8 (AC16): only what this migration created. The private folder is removed
+ * only when the journal records the reservation; otherwise whatever is at that name,
+ * a folder, a database, sidecars or a link, was there before and stays untouched.
+ * A 0.16.0 journal names a database at the root, which that version always created.
+ */
+function removeTemporary(
+	root: string,
+	gate: WriteGate,
+	journal: { temporary: string; temporaryReserved?: true },
+): void {
 	const folder = temporaryFolder(journal);
 	const folderPath = folder ? join(root, folder) : null;
-	// A link planted at the folder's name is not this migration's folder: the link itself
-	// is removed (never what it points to), and nothing is looked for through it.
+	if (folderPath && journal.temporaryReserved !== true) return;
+	// Reserved, then replaced by a link: the link itself goes, never what it points to.
 	if (folderPath && lstatSync(folderPath, { throwIfNoEntry: false })?.isSymbolicLink()) {
 		gate.remove(folderPath);
 		return;
@@ -536,6 +553,8 @@ function journalProblem(value: unknown): string | null {
 		return "fase desconhecida";
 	if (typeof journal.actor !== "string" || typeof journal.startedAt !== "string")
 		return "actor ou startedAt ausente";
+	if (journal.temporaryReserved !== undefined && journal.temporaryReserved !== true)
+		return "temporaryReserved não é true";
 	const manifest = journal.manifest;
 	if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest))
 		return "manifesto ausente";
@@ -876,6 +895,7 @@ export function applyStateMigration(
 			gate.mkdirExclusive(join(root, temporaryFolderName));
 			gate.writeFile(temporary, "", { flag: "wx" });
 		} catch (error) {
+			// ITEM-154 R8 (AC16): not reserved, so the rollback below leaves the name alone.
 			// Something already at the name (EEXIST), or a link there leading out of the
 			// data folder (refused by the gate): not a folder this migration created.
 			if (
@@ -888,6 +908,9 @@ export function applyStateMigration(
 				{ cause: error },
 			);
 		}
+		// Recorded before SQLite writes anything in it: from here the folder is ours.
+		journal.temporaryReserved = true;
+		gate.replaceFile(join(root, JOURNAL), JSON.stringify(journal, null, 2));
 		const report = { ...simulate(root, temporary), backup: backupName };
 		if (
 			Object.values(report.entities).some(

@@ -37,7 +37,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as writeGate from "../write-gate/index.js";
 import { workflowWith } from "./contract/store-contract.js";
 import { createSqliteStore } from "./sqlite/sqlite-store.js";
-import { applyStateMigration, type MigrationPhase } from "./state-migration.js";
+import {
+	applyStateMigration,
+	type MigrationPhase,
+	recoverStateMigration,
+} from "./state-migration.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -445,6 +449,106 @@ describe("ITEM-154 security S3: SQLite opens no database through a link", () => 
 		},
 	);
 });
+
+describe(
+	"ITEM-154 R8 AC16: the cleanup removes only what the migration created",
+	{ timeout: 60_000 },
+	() => {
+		const TEMPORARY_FOLDER = /^migration-[0-9a-f-]{36}$/;
+
+		/** A regular folder at the temporary folder's name, with a database and its sidecars. */
+		function occupy(root: string, temporary: string): void {
+			mkdirSync(join(root, dirname(temporary)));
+			writeFileSync(join(root, temporary), "someone else's database");
+			writeFileSync(join(root, `${temporary}-wal`), "someone else's wal");
+			writeFileSync(join(root, `${temporary}-shm`), "someone else's shm");
+		}
+
+		function snapshotOf(root: string, folderName: string): Record<string, string> {
+			const all = tree(root);
+			return Object.fromEntries(
+				Object.entries(all).filter(([key]) => key.startsWith(`/${folderName}/`)),
+			);
+		}
+
+		it("an occupied folder is refused and left byte for byte; the migration is undone", () => {
+			const root = workspace();
+			const original = tree(root);
+			let occupied = "";
+			const message = refusalOf(() =>
+				applyStateMigration(root, "agent:test", {
+					onPhase: (phase) => {
+						if (phase !== "backup-verified") return;
+						const temporary = journalOf(root).temporary as string;
+						occupy(root, temporary);
+						occupied = dirname(temporary);
+					},
+				}),
+			);
+			expect(message).toMatch(/^MIGRATION_TEMPORARY_TAKEN: /);
+			const kept = snapshotOf(root, occupied);
+			expect(Object.keys(kept).sort()).toEqual(
+				["letra.db", "letra.db-shm", "letra.db-wal"].map((name) => `/${occupied}/${name}`),
+			);
+			expect(readFileSync(join(root, occupied, "letra.db"), "utf8")).toBe(
+				"someone else's database",
+			);
+			// Everything else is as it was before the migration: undone, journal and backup gone.
+			const rest = Object.fromEntries(
+				Object.entries(tree(root)).filter(([key]) => !key.startsWith(`/${occupied}/`)),
+			);
+			expect(rest).toEqual(original);
+		});
+
+		it("a journal that stopped before the reservation leaves an occupied folder alone on recovery", async () => {
+			const root = workspace();
+			await killAt(root, "backup-verified");
+			const journal = journalOf(root);
+			expect(journal.temporaryReserved).toBeUndefined();
+			occupy(root, journal.temporary as string);
+			const occupied = dirname(journal.temporary as string);
+			const before = snapshotOf(root, occupied);
+			expect(recoverStateMigration(root)?.outcome).toBe("rolled-back");
+			expect(snapshotOf(root, occupied)).toEqual(before);
+		});
+
+		it("a journal that recorded the reservation removes its own folder on recovery", async () => {
+			const root = workspace();
+			await killAt(root, "database-verified");
+			expect(journalOf(root).temporaryReserved).toBe(true);
+			expect(readdirSync(root).some((name) => TEMPORARY_FOLDER.test(name))).toBe(true);
+			expect(recoverStateMigration(root)?.outcome).toBe("rolled-back");
+			expect(readdirSync(root).filter((name) => TEMPORARY_FOLDER.test(name))).toEqual([]);
+		});
+
+		it("a 0.16.0 journal, with the temporary database at the root, still removes it", async () => {
+			const root = workspace();
+			await killAt(root, "backup-verified");
+			rewriteJournal(root, (journal) => {
+				journal.temporary = `migration-${journal.id}.db`;
+			});
+			const temporary = journalOf(root).temporary as string;
+			writeFileSync(join(root, temporary), "temporary of 0.16.0");
+			writeFileSync(join(root, `${temporary}-wal`), "wal of 0.16.0");
+			expect(recoverStateMigration(root)?.outcome).toBe("rolled-back");
+			expect(existsSync(join(root, temporary))).toBe(false);
+			expect(existsSync(join(root, `${temporary}-wal`))).toBe(false);
+		});
+
+		it("temporaryReserved, when present, must be true", async () => {
+			const root = workspace();
+			await killAt(root, "backup-verified");
+			rewriteJournal(root, (journal) => {
+				journal.temporaryReserved = "yes";
+			});
+			const before = tree(root);
+			expect(refusalOf(() => applyStateMigration(root, "agent:test"))).toMatch(
+				/não é coerente \(temporaryReserved não é true\)/,
+			);
+			expect(tree(root)).toEqual(before);
+		});
+	},
+);
 
 describe("ITEM-154 security S4: refusals name files relative to the data folder", () => {
 	it("a tampered workflow version is named without the machine's path", () => {
