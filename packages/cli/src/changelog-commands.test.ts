@@ -13,8 +13,8 @@ import folderCommand from "./commands/folder.js";
 import workspaceCommand from "./commands/workspace.js";
 
 const CHANGELOG = join(import.meta.dirname, "..", "CHANGELOG.md");
-/** The sections a person upgrading today follows: up to the first version before 0.16.0. */
-const CURRENT = /^## (Não publicado|0\.16\.0)$/;
+/** The sections a person upgrading today follows: every 0.16.x and what is not published yet. */
+const CURRENT = /^## (Não publicado|0\.16\.\d+)$/;
 const NAMES_ONLY = /^### (O que mudou|O que saiu)$/;
 
 /** Commands with no options in the guide, declared in index.ts rather than in a factory. */

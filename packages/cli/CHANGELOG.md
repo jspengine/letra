@@ -1,6 +1,8 @@
 # Changelog
 
-## Não publicado
+## 0.16.1
+
+Correções do passo a passo da 0.16.0 e da migração do estado, sem quebra de compatibilidade. Quem já migrou para o `letra.db` não precisa fazer nada além de atualizar. Quem ainda não migrou segue o passo a passo da seção 0.16.0 abaixo, que agora traz os comandos corretos. Uma migração interrompida na 0.16.0 continua recuperável pela 0.16.1.
 
 ### Correções
 
