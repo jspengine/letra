@@ -6,7 +6,7 @@ import { resolveCliActor, resolveCliOnBehalfOf } from "../identity/agent-runtime
 import { resolveSessionExecutor } from "../identity/session-executor.js";
 import { presenceProofFor } from "../identity/policy-presence.js";
 import { itemActionPresenceDetails, PRESENCE_OPERATIONS, transitionPresenceDetails } from "../workflow-policy/policy.js";
-import { activityOperation, migrateRunWorkflowOperation } from "../domain-operations/service.js";
+import { activityOperation, migrateItemsOperation, migrateRunWorkflowOperation, migrationItemsSignedDetails, type MigrateItemsInput } from "../domain-operations/service.js";
 import { signWithHumanPresence } from "../identity/presence.js";
 import { validateExecutionUsage, type ExecutionUsage } from "../usage/execution-usage.js";
 
@@ -57,6 +57,28 @@ export default function operationCommand(): Command {
 	const command = new Command("operation").description(
 		"Execute controlled harness operations with structured JSON results",
 	);
+
+	command.command("migrate-items")
+		.description("Mostra a prévia ou aplica a migração de itens")
+		.option("--item <item-id>", "Item a migrar. Pode ser repetido.", collectEvidence, [])
+		.option("--from-stage <stage-id>", "Seleciona os itens neste estágio")
+		.requiredOption("--map <origem=destino>", "Mapeamento de estágios. Pode ser repetido.", collectEvidence, [])
+		.option("--to-version <version-id>", "Versão de destino")
+		.requiredOption("--reason <motivo>", "Motivo da migração")
+		.option("--apply", "Aplica a migração com presença humana")
+		.option("--expected-revision <revisão>", "Revisão retornada na prévia")
+		.action(async (options: MigrateItemsInput & { item: string[] }) => {
+			const root = resolve(process.cwd());
+			const input = { ...options, itemId: options.item };
+			const actor = options.apply ? resolveCliActor(root) : undefined;
+			const proof = options.apply && options.expectedRevision && actor?.startsWith("human:")
+				? (await signWithHumanPresence(root, actor, "items.migrate", migrationItemsSignedDetails(input), {
+					summary: `Aplicar a migração prevista na revisão ${options.expectedRevision}.`,
+					expected: options.expectedRevision,
+				})).proof
+				: undefined;
+			printJson(migrateItemsOperation(root, { ...input, actor, proof }));
+		});
 
 	command.command("run-migrate-workflow <run-id>")
 		.requiredOption("--to-version <version-id>", "Published workflow version ID")

@@ -1,3 +1,4 @@
+import { shellArg } from "../domain-operations/operation-commands.js";
 import { hasSubstantiveContent } from "../workspace/substantive.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -6,6 +7,7 @@ import type {
 	AgentDirectionAction,
 	AgentDirectionCommand,
 	AgentDirectionSnapshot,
+	AgentDirectionWarning,
 	FlowActivityHint,
 	GovernanceReference,
 	ResolvedFlowDefinition,
@@ -273,10 +275,16 @@ export function createAgentDirectionSnapshot(
 	const nextStageId = stageIndex >= 0 ? (sortedStages[stageIndex + 1]?.id ?? null) : null;
 	const hint = activeHint(stage);
 	const pendingAC = firstPendingAC(input.specContent);
-	const warnings = (input.flow?.warnings ?? []).map((warning) => ({
+	const warnings: AgentDirectionWarning[] = (input.flow?.warnings ?? []).map((warning) => ({
 		code: warning.code,
 		message: warning.message,
 	}));
+	if (item?.workflowVersionId && input.flow?.workflowVersionId === item.workflowVersionId && !stage) {
+		warnings.push({
+			code: "ITEM_STAGE_NOT_IN_VERSION",
+			message: `O estágio "${item.stage}" não existe na versão fixada. Gere a prévia com letra operation migrate-items --item ${shellArg(item.id)} --map ${shellArg(`${item.stage}=<destino>`)} --reason "<motivo>".`,
+		});
+	}
 	const mode: AgentDirectionSnapshot["mode"] = !input.workflow
 		? "unconfigured"
 		: !input.flow || (input.flow.source !== "workflow-template" && input.flow.source !== "workflow-version") || warnings.length > 0
@@ -361,6 +369,7 @@ export function createAgentDirectionSnapshot(
 	const outcome = item?.spec ? extractSpecOutcome(input.specContent ?? null) : null;
 	const links = item?.spec ? specLinks(letraDir, item.spec) : null;
 	const rework = item ? recentReworks(item) : null;
+	const lastMigration = item?.workflowMigrationHistory?.at(-1);
 	const semantic = {
 		schemaVersion: "1" as const,
 		source: {
@@ -397,6 +406,7 @@ export function createAgentDirectionSnapshot(
 					...(outcome ? { outcome } : {}),
 					...(links ? { links } : {}),
 ...(rework ? { rework } : {}),
+					...(lastMigration ? { lastMigration } : {}),
 				}
 			: null,
 		roleIds: stage ? [...stage.roleIds] : [],

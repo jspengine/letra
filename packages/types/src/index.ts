@@ -186,7 +186,19 @@ export interface ValidationEvidence {
 	};
 }
 
+export interface ItemWorkflowMigration {
+	batchId: string;
+	fromWorkflowVersionId: string;
+	toWorkflowVersionId: string;
+	fromStageId: string;
+	toStageId: string;
+	actorId: string;
+	reason: string;
+	migratedAt: string;
+}
+
 export interface Item {
+	workflowMigrationHistory?: ItemWorkflowMigration[];
 	id: string;
 	description: string;
 	stage: string;
@@ -244,6 +256,7 @@ export interface WorkflowLocation {
 }
 
 export interface Workflow {
+	itemsWithoutStage?: string[];
 	version: string;
 	name: string;
 	description?: string;
@@ -372,6 +385,7 @@ export interface AgentDirectionSnapshot {
 		/** ITEM-78: the item's last three reworks (oldest first). Absent when the item never went through rework. */
 		rework?: Array<{ from: string; to: string; kind?: string; reason: string; at: string }>;
 		validation?: ValidationEvidence | null;
+		lastMigration?: ItemWorkflowMigration;
 	} | null;
 	roleIds: string[];
 	allowedStageIds: string[];

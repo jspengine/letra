@@ -30,6 +30,7 @@ import {
 	requestPassageOperation,
 	requestReworkOperation,
 	runSecurityReviewOperation,
+	migrateItemsOperation,
 	migrateRunWorkflowOperation,
 	createItemOperation,
 	updateItemOperation,
@@ -182,6 +183,7 @@ export const AGENT_PROFILE_TOOLS: ReadonlySet<string> = new Set([
 	"get_direction",
 	"get_active_spec",
 	"load_reference",
+	"migrate_items",
 	// 2. Assumir e executar a Run.
 	"claim",
 	"next_work",
@@ -578,6 +580,19 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 		if (!executorId) return reply({ outcome: "rejected", reasonCode: "EXECUTOR_REQUIRED", reason: "Informe executorId: esta sessão não tem um executor derivado.", humanRequired: false });
 		return reply(await nextWorkOperation(operationRoot, { ...input, executorId }));
 	});
+	server.registerTool("migrate_items", {
+		description: "Mostra a prévia da migração de itens. Uma pessoa aplica o lote no terminal.",
+		inputSchema: {
+			itemId: z.array(z.string()).optional(),
+			fromStage: z.string().optional(),
+			map: z.array(z.string()),
+			toVersion: z.string().optional(),
+			reason,
+			apply: z.boolean().optional(),
+			expectedRevision: z.string().optional(),
+		},
+		annotations: readOnlyAnnotations,
+	}, async (input) => reply(migrateItemsOperation(operationRoot, { ...input, actor: mcpActor() })));
 	server.registerTool("claim", { description: "Solicita claim exclusivo.", inputSchema: { itemId: z.string(), executorId: z.string(), capability: z.string(), expectedRevision, reason, ttlMinutes: z.number().optional(), idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await claimOperation(operationRoot, { ...input, actor: mcpActor() })));
 	// ITEM-69: who may create, change, activate and remove an item is the
 	// published workflow's policy for that action (`actions.<ação>`, else the

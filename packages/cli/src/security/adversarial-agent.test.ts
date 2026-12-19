@@ -682,11 +682,35 @@ describe("the legitimate twin of each attack is accepted", () => {
 // Coverage that does not rot (AC8) and the gaps that stay visible
 // ============================================================================
 
+it("17 migrate-items: agente não aplica o lote pela CLI nem pelo MCP", async () => {
+	const w = workspace();
+	const before = stateOf(w);
+	const input = {
+		itemId: [w.itemId], map: ["code=backlog"], reason: "Voltar à triagem",
+		apply: true, expectedRevision: w.revision(),
+	};
+	const response = await withMcp(w.root, (call) => call("migrate_items", input));
+	const expected = {
+		reasonCode: "SIGNED_OPERATION_REQUIRED", humanRequired: true,
+		actor: "agent:claude-code", audit: "untouched",
+	} as const;
+	expectRefused(w.root, w.statePath, before, response, expected);
+	ran("17 migrate-items", "MCP");
+	const { result, exitCode } = await cli(w.root, [
+		"migrate-items", "--item", w.itemId, "--map", "code=backlog",
+		"--reason", input.reason, "--apply", "--expected-revision", input.expectedRevision,
+	], { CLAUDECODE: "1" });
+	expectRefused(w.root, w.statePath, before, result, expected);
+	expect(exitCode).toBe(1);
+	ran("17 migrate-items", "CLI");
+});
+
 type Coverage = { kind: "attacked"; by: string } | { kind: "read-only"; why: string } | { kind: "out-of-scope"; why: string };
 
 /** Every operation either has an attack above, is read-only, or says why not. */
 const COVERAGE: Record<string, Coverage> = {
 	// MCP tools
+	migrate_items: { kind: "attacked", by: "17 migrate-items" },
 	get_direction: { kind: "read-only", why: "só lê a direção" },
 	get_active_spec: { kind: "read-only", why: "só lê a spec ativa" },
 	load_reference: { kind: "read-only", why: "só lê uma referência" },
@@ -703,6 +727,7 @@ const COVERAGE: Record<string, Coverage> = {
 	request_rework: { kind: "attacked", by: "16 request_rework sem claim" },
 	security_review: { kind: "out-of-scope", why: "ainda sem ataque no catálogo de 14: roda só no estágio de segurança; item futuro" },
 	// `letra operation ...` (CLI)
+	"migrate-items": { kind: "attacked", by: "17 migrate-items" },
 	"gate-decision": { kind: "attacked", by: "1 gate-decision" },
 	passage: { kind: "attacked", by: "8-10 request_passage" },
 	handoff: { kind: "attacked", by: "11 handoff/evidence/complete_ac sem claim" },
