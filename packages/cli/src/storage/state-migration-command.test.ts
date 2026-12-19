@@ -5,13 +5,23 @@
  * ITEM-154 R5 (AC12): the command a MIGRATION_IN_PROGRESS refusal gives, run as given.
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import workspaceCommand from "../commands/workspace.js";
 import { workflowWith } from "./contract/store-contract.js";
 import { createSqliteStore } from "./sqlite/sqlite-store.js";
+import { redactMachinePaths } from "./state-migration.js";
+import { getLetraDir } from "../workspace/resolver.js";
 
 // Only who may run it is stubbed: a human at a local terminal. The migration is real.
 vi.mock("../identity/agent-runtime.js", () => ({
@@ -93,13 +103,13 @@ it("ITEM-154 R2 AC5: the command refuses a live process without telling to end i
 		join(root, "migration-journal.json"),
 		JSON.stringify({
 			schemaVersion: 1,
-			id: "interrupted",
+			id: "00000000-0000-4000-8000-00000000c0de",
 			actor: "human:local",
 			pid,
 			startedAt: "2026-12-17T00:00:00.000Z",
 			phase: "started",
-			temporary: "migration-interrupted.db",
-			backup: "migration-backup-interrupted",
+			temporary: "migration-00000000-0000-4000-8000-00000000c0de.db",
+			backup: "migration-backup-00000000-0000-4000-8000-00000000c0de",
 			manifest: {},
 		}),
 	);
@@ -130,7 +140,11 @@ it("ITEM-154 R2 AC5: the command refuses a live process without telling to end i
 		const report = JSON.parse(printed.join("\n"));
 		expect(report).toMatchObject({
 			message: "migração concluída",
-			recovery: { id: "interrupted", phase: "started", outcome: "rolled-back" },
+			recovery: {
+				id: "00000000-0000-4000-8000-00000000c0de",
+				phase: "started",
+				outcome: "rolled-back",
+			},
 		});
 		expect(existsSync(join(root, "migration-journal.json"))).toBe(false);
 	} finally {
@@ -192,13 +206,13 @@ it("ITEM-154 R5 AC12: with the journal and the lock both naming a reused PID, th
 		join(root, "migration-journal.json"),
 		JSON.stringify({
 			schemaVersion: 1,
-			id: "interrupted",
+			id: "00000000-0000-4000-8000-00000000c0de",
 			actor: "human:local",
 			pid,
 			startedAt: "2026-12-17T00:00:00.000Z",
 			phase: "started",
-			temporary: "migration-interrupted.db",
-			backup: "migration-backup-interrupted",
+			temporary: "migration-00000000-0000-4000-8000-00000000c0de.db",
+			backup: "migration-backup-00000000-0000-4000-8000-00000000c0de",
 			manifest: {},
 		}),
 	);
@@ -232,7 +246,11 @@ it("ITEM-154 R5 AC12: with the journal and the lock both naming a reused PID, th
 		const report = JSON.parse(printed.join("\n"));
 		expect(report).toMatchObject({
 			message: "migração concluída",
-			recovery: { id: "interrupted", phase: "started", outcome: "rolled-back" },
+			recovery: {
+				id: "00000000-0000-4000-8000-00000000c0de",
+				phase: "started",
+				outcome: "rolled-back",
+			},
 		});
 		expect(report.staleLock).toMatch(
 			new RegExp(`^runtime/workspace-transaction\\.lock\\.stale-${pid}-`),
@@ -243,4 +261,72 @@ it("ITEM-154 R5 AC12: with the journal and the lock both naming a reused PID, th
 		process.exitCode = exitCode;
 		sleeper.kill();
 	}
+});
+
+it("ITEM-154 R7 AC15: a filesystem failure is printed without the machine's paths", async (ctx) => {
+	const root = mkdtempSync(join(tmpdir(), "letra-state-command-"));
+	roots.push(root);
+	writeFileSync(
+		join(root, "workspace.json"),
+		JSON.stringify({ id: "ws-command", name: "command", folders: [] }),
+	);
+	writeFileSync(join(root, "workflow.json"), JSON.stringify(workflowWith([{ id: "ITEM-1" }])));
+	mkdirSync(join(root, "specs"));
+	// A link whose target is gone: reading it for the manifest fails with ENOENT and
+	// the absolute path, a real error of the filesystem, not one made by the test.
+	try {
+		symlinkSync(join(root, "gone"), join(root, "specs/broken.md"), "file");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EPERM") ctx.skip();
+		throw error;
+	}
+	vi.spyOn(process, "cwd").mockReturnValue(root);
+	const printed: string[] = [];
+	vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+		printed.push(String(line));
+	});
+	vi.spyOn(console, "error").mockImplementation((line: unknown) => {
+		printed.push(String(line));
+	});
+	const exitCode = process.exitCode;
+	try {
+		await workspaceCommand().parseAsync(["migrate-state", "--apply"], { from: "user" });
+		expect(process.exitCode).toBe(1);
+	} finally {
+		process.exitCode = exitCode;
+	}
+	const output = printed.join("\n");
+	expect(output).toMatch(/ENOENT/);
+	expect(output).toContain("<pasta de dados>/specs/broken.md");
+	for (const spelling of [...spellings(root), ...spellings(homedir())])
+		expect(output).not.toContain(spelling);
+});
+
+it("ITEM-154 R7 AC15: every spelling of the data folder, the workspace and the home is redacted", () => {
+	const home = homedir();
+	const workspace = mkdtempSync(join(home, "proj-"));
+	roots.push(workspace);
+	writeFileSync(
+		join(workspace, "workspace.json"),
+		JSON.stringify({ id: "ws-redact", name: "redact", folders: [] }),
+	);
+	const data = getLetraDir(workspace);
+	const message = [
+		`a ${data}/x.json`,
+		`b ${data.replaceAll("\\", "/")}/y`,
+		`c ${JSON.stringify(join(data, "z")).slice(1, -1)}`,
+		`d ${workspace}/w`,
+		`e ${home}/h`,
+		"f migration-journal.json",
+	].join("\n");
+	const redacted = redactMachinePaths(message, workspace);
+	for (const spelling of [...spellings(data), ...spellings(workspace), ...spellings(home)])
+		expect(redacted).not.toContain(spelling);
+	expect(redacted).toContain("<pasta de dados>/x.json");
+	expect(redacted).toContain("f migration-journal.json");
+	// A folder with no workspace: the refusal that says so is redacted all the same.
+	const nowhere = join(home, "nowhere");
+	expect(redactMachinePaths(`WORKSPACE_REQUIRED: ${nowhere}`, nowhere)).toBe(
+		"WORKSPACE_REQUIRED: <workspace>",
+	);
 });

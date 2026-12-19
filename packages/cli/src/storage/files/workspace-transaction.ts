@@ -41,7 +41,8 @@ function atomicWrite(path: string, contents: string): void {
   writeFileSync(temporary, contents, { encoding: "utf8", flag: "wx" });
   try { renameSync(temporary, path); } catch (error) { try { unlinkSync(temporary); } catch { /* preserve original error */ } throw error; }
 }
-function lockOwnerPid(path: string): number | null {
+/** PID written in a lock file at `path` (the lock, or a retired copy of it); null when unknown. */
+export function lockOwnerPid(path: string): number | null {
   try {
     const value = JSON.parse(readFileSync(path, "utf8")) as { pid?: number };
     return Number.isInteger(value.pid) && value.pid! > 0 ? value.pid! : null;
@@ -57,7 +58,15 @@ const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
 function sleepSync(ms: number): void {
   Atomics.wait(sleepBuffer, 0, 0, ms);
 }
-function acquire(root: string): () => void {
+/**
+ * ITEM-154 R7 (AC13): `retireOwner` is a PID a human confirmed is not a Letra process
+ * (`--interrupted-pid`): its lock is retired like a dead owner's, by this same code,
+ * so the migration never takes the lock out of its place on its own.
+ */
+export interface WorkspaceLockOptions {
+  retireOwner?: number;
+}
+function acquire(root: string, options: WorkspaceLockOptions = {}): () => void {
   const location = paths(root);
   mkdirSync(location.runtime, { recursive: true });
   for (let attempt = 0; attempt <= LOCK_RETRY_DELAYS_MS.length; attempt++) {
@@ -76,6 +85,10 @@ function acquire(root: string): () => void {
         // Held by this very process (re-entry outside the owning async
         // context): waiting cannot help, keep the immediate answer.
         if (pid === process.pid) break;
+        if (pid !== null && pid === options.retireOwner) {
+          try { unlinkSync(location.lock); } catch { /* another process won the cleanup */ }
+          continue;
+        }
         if (pid !== null) {
           try { process.kill(pid, 0); } catch (probeError) {
             if ((probeError as NodeJS.ErrnoException).code === "ESRCH") {
@@ -97,10 +110,10 @@ function isOwner(root: string): boolean { return owner.getStore() === rootKey(ro
 export function workspaceTransactionLockOwnerPid(root: string): number | null {
   return lockOwnerPid(paths(root).lock);
 }
-export function withWorkspaceTransactionLockSync<T>(root: string, action: () => T): T {
+export function withWorkspaceTransactionLockSync<T>(root: string, action: () => T, options: WorkspaceLockOptions = {}): T {
   const key = rootKey(root);
   if (owner.getStore() === key) return action();
-  const release = acquire(root);
+  const release = acquire(root, options);
   try { return owner.run(key, action); } finally { release(); }
 }
 export async function withWorkspaceTransactionLock<T>(root: string, action: () => Promise<T>): Promise<T> {

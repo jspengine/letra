@@ -2,17 +2,24 @@ import {
 	recoverWorkspaceTransaction,
 	workspaceTransactionLockOwnerPid,
 	withWorkspaceTransactionLockSync,
+	type WorkspaceLockOptions,
 } from "./files/workspace-transaction.js";
 import { pathToFileURL } from "node:url";
 import { normalizeLogEntry } from "./files/audit-files.js";
 import { loadNodeSqlite } from "./sqlite/node-sqlite.js";
 import { workflowContentHash, type WorkflowVersion } from "../workflow-versions/service.js";
-import { createWriteGate, type WriteGate } from "../write-gate/index.js";
+import {
+	createWriteGate,
+	type WriteGate,
+	WriteOutsideWorkspaceError,
+} from "../write-gate/index.js";
 import { randomUUID } from "node:crypto";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { createFileStore } from "./files/file-store.js";
+import { lockOwnerPid } from "./files/workspace-transaction.js";
 import { createSqliteStore } from "./sqlite/sqlite-store.js";
 import type { IdempotencyRecord, OperationalStore } from "./operational-store.js";
 import { getLetraDir } from "../workspace/resolver.js";
@@ -165,7 +172,9 @@ function checkSource(root: string) {
 		if (!/[/\\]versions[/\\]v\d+\.json$/.test(path)) continue;
 		const version = JSON.parse(readFileSync(path, "utf8")) as WorkflowVersion;
 		if (version.contentHash !== workflowContentHash(version.content))
-			throw new Error(`WORKFLOW_CONTENT_TAMPERED: ${path}`);
+			throw new Error(
+				`WORKFLOW_CONTENT_TAMPERED: ${relative(root, path).replaceAll("\\", "/")}`,
+			);
 	}
 	if (existsSync(join(root, WORKSPACE_LOCK))) throw new Error(lockBusy(root));
 	for (const name of [OPERATION_JOURNAL, "runtime/runs.json.lock"]) {
@@ -268,6 +277,12 @@ interface MigrationJournal {
 	backup: string;
 	/** sha256 of every file of the data folder before the migration, by relative path. */
 	manifest: Record<string, string>;
+	/**
+	 * ITEM-154 R8 (AC16): true once this migration created the private folder and the
+	 * empty database in it. Only then are they its own to remove; a journal without it
+	 * (an occupied name, or a stop before the reservation) leaves them as they are.
+	 */
+	temporaryReserved?: true;
 }
 
 export interface MigrationRecovery {
@@ -322,7 +337,7 @@ function manualProcedure(root: string, journal: MigrationJournal | null): string
 			steps.push(
 				"O letra.db não tem a marca da migração: ela não foi instalada, e o estado vigente são os arquivos 0.15, na pasta de dados ou em legacy-0.15/.",
 				"Só serve uma pasta migration-backup-*/ que tenha manifest.sha256.json, gravado depois de a cópia inteira conferir, e cujos arquivos confiram todos com os hashes desse manifesto. Se nenhuma pasta passar nessa conferência, ou se houver na pasta de dados um letra.db que não esteja nesse manifesto, não apague nada e peça ajuda a quem conhece o Letra: os originais estão na pasta de dados ou em legacy-0.15/.",
-				"Com um backup conferido, copie os arquivos dele de volta para a pasta de dados, confira os hashes restaurados com o manifesto e só então apague legacy-0.15/, o banco temporário migration-<id>.db com seus -wal/-shm (nunca o letra.db), o backup e migration-journal.json. Guarde a cópia do passo 2 até a migração terminar.",
+				"Com um backup conferido, copie os arquivos dele de volta para a pasta de dados, confira os hashes restaurados com o manifesto e só então apague legacy-0.15/, a pasta do banco temporário migration-<id>/ (ou, numa migração da 0.16.0, o banco migration-<id>.db com seus -wal/-shm; nunca o letra.db), o backup e migration-journal.json. Guarde a cópia do passo 2 até a migração terminar.",
 			);
 	} else if (!existsSync(join(root, LEGACY)))
 		steps.push(
@@ -381,13 +396,77 @@ function refuseLegacyStateAtRoot(root: string): void {
  * committing leaves it with an operation not yet projected on the files, so it is a
  * change of the source like any other.
  */
+/**
+ * ITEM-154 R7 (AC14): the private folder holding the temporary database, null for a
+ * journal written by 0.16.0, whose temporary database sits at the root.
+ */
+function temporaryFolder(journal: { temporary: string }): string | null {
+	const slash = journal.temporary.indexOf("/");
+	return slash === -1 ? null : journal.temporary.slice(0, slash);
+}
+
 function isMigrationArtifact(key: string, journal: MigrationJournal): boolean {
+	const folder = temporaryFolder(journal);
 	return (
 		key === JOURNAL ||
 		key.startsWith(`${journal.backup}/`) ||
+		(folder !== null && key.startsWith(`${folder}/`)) ||
 		["", "-wal", "-shm", "-journal"].some((suffix) => key === journal.temporary + suffix) ||
 		key === WORKSPACE_LOCK
 	);
+}
+
+/**
+ * ITEM-154 R7 (AC15): a refusal or a failure is printed, copied into issues and logs:
+ * it names files relative to the data folder. Any absolute path a filesystem error
+ * carries (the data folder, the workspace, the home folder), in every spelling, is
+ * replaced by a neutral name; what is after it, the relative part, stays.
+ */
+export function redactMachinePaths(message: string, workspaceRoot: string): string {
+	const names: Array<[string, string]> = [];
+	try {
+		names.push([getLetraDir(workspaceRoot), "<pasta de dados>"]);
+	} catch {
+		// No workspace for this folder: the refusal that said so is still redacted below.
+	}
+	names.push([workspaceRoot, "<workspace>"], [homedir(), "~"]);
+	let redacted = message;
+	for (const [path, name] of names) {
+		if (!path || path === "/") continue;
+		const spellings = [
+			path,
+			path.replaceAll("\\", "/"),
+			JSON.stringify(path).slice(1, -1),
+		].sort((a, b) => b.length - a.length);
+		for (const spelling of new Set(spellings)) redacted = redacted.split(spelling).join(name);
+	}
+	return redacted;
+}
+
+/**
+ * The temporary database, its sidecars and, when empty, its private folder.
+ *
+ * ITEM-154 R8 (AC16): only what this migration created. The private folder is removed
+ * only when the journal records the reservation; otherwise whatever is at that name,
+ * a folder, a database, sidecars or a link, was there before and stays untouched.
+ * A 0.16.0 journal names a database at the root, which that version always created.
+ */
+function removeTemporary(
+	root: string,
+	gate: WriteGate,
+	journal: { temporary: string; temporaryReserved?: true },
+): void {
+	const folder = temporaryFolder(journal);
+	const folderPath = folder ? join(root, folder) : null;
+	if (folderPath && journal.temporaryReserved !== true) return;
+	// Reserved, then replaced by a link: the link itself goes, never what it points to.
+	if (folderPath && lstatSync(folderPath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+		gate.remove(folderPath);
+		return;
+	}
+	for (const suffix of ["", "-wal", "-shm", "-journal"])
+		gate.remove(join(root, journal.temporary + suffix));
+	if (folderPath && existsSync(folderPath)) gate.removeEmptyDir(folderPath);
 }
 
 /**
@@ -409,18 +488,105 @@ function sourceChanges(root: string, journal: MigrationJournal): string[] {
 	return changes;
 }
 
+const PHASES: readonly string[] = [
+	"started",
+	"backup-verified",
+	"database-verified",
+	...LEGACY_STATE.map((name) => `moved:${name}`),
+	"installed",
+];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/**
+ * ITEM-154 security (S1): a key of the manifest names a file of the data folder: a
+ * relative path with forward slashes, no `.`/`..` or empty segment, no drive or root,
+ * and never a migration artifact (journal, temporary, backup, legacy-0.15/).
+ */
+function manifestKeyProblem(
+	key: string,
+	journal: { temporary: string; backup: string },
+): string | null {
+	const segments = key.split("/");
+	if (
+		!key ||
+		key.includes("\\") ||
+		key.includes("\0") ||
+		/^[a-zA-Z]:/.test(key) ||
+		segments.some((part) => part === "" || part === "." || part === "..")
+	)
+		return `o manifesto tem um caminho inválido: ${JSON.stringify(key)}`;
+	if (
+		key === JOURNAL ||
+		segments[0] === LEGACY ||
+		segments[0] === journal.backup ||
+		segments[0] === temporaryFolder(journal) ||
+		["", "-wal", "-shm", "-journal"].some((suffix) => key === journal.temporary + suffix)
+	)
+		return `o manifesto lista um artefato da migração: ${key}`;
+	return null;
+}
+
+/**
+ * ITEM-154 security (S1): every field the recovery acts on, checked before anything
+ * is read, copied, moved or removed. The temporary and the backup it removes are the
+ * names this migration's id gives them, so a journal cannot point the cleanup at an
+ * original. Null when the journal is coherent; otherwise why it is not.
+ */
+function journalProblem(value: unknown): string | null {
+	if (typeof value !== "object" || value === null || Array.isArray(value))
+		return "não é um objeto";
+	const journal = value as Record<string, unknown>;
+	if (journal.schemaVersion !== 1) return "schemaVersion não é 1";
+	if (typeof journal.id !== "string" || !UUID.test(journal.id)) return "id não é um UUID";
+	// A journal written by 0.16.0 names a temporary database at the root.
+	if (
+		journal.temporary !== `migration-${journal.id}/letra.db` &&
+		journal.temporary !== `migration-${journal.id}.db`
+	)
+		return "temporary não é o banco temporário desta migração";
+	if (journal.backup !== `migration-backup-${journal.id}`)
+		return "backup não é a pasta de backup desta migração";
+	if (typeof journal.pid !== "number" || !Number.isSafeInteger(journal.pid) || journal.pid <= 0)
+		return "pid não é um número de processo";
+	if (typeof journal.phase !== "string" || !PHASES.includes(journal.phase))
+		return "fase desconhecida";
+	if (typeof journal.actor !== "string" || typeof journal.startedAt !== "string")
+		return "actor ou startedAt ausente";
+	if (journal.temporaryReserved !== undefined && journal.temporaryReserved !== true)
+		return "temporaryReserved não é true";
+	const manifest = journal.manifest;
+	if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest))
+		return "manifesto ausente";
+	for (const [key, hash] of Object.entries(manifest)) {
+		const problem = manifestKeyProblem(key, {
+			temporary: journal.temporary,
+			backup: journal.backup,
+		});
+		if (problem) return problem;
+		if (typeof hash !== "string" || !SHA256.test(hash))
+			return `o manifesto tem um hash inválido para ${key}`;
+	}
+	return null;
+}
+
 function readMigrationJournal(root: string): MigrationJournal | null {
 	const path = join(root, JOURNAL);
 	if (!existsSync(path)) return null;
+	let value: unknown;
 	try {
-		const journal = JSON.parse(readFileSync(path, "utf8")) as MigrationJournal;
-		if (journal.schemaVersion === 1 && journal.id && journal.manifest) return journal;
+		value = JSON.parse(readFileSync(path, "utf8"));
 	} catch {
-		// falls through to the refusal below
+		throw new Error(
+			`MIGRATION_INTERRUPTED: ${JOURNAL} está ilegível, e nada foi alterado. ${manualProcedure(root, null)}`,
+		);
 	}
-	throw new Error(
-		`MIGRATION_INTERRUPTED: ${JOURNAL} está ilegível, e nada foi alterado. ${manualProcedure(root, null)}`,
-	);
+	const problem = journalProblem(value);
+	if (problem)
+		throw new Error(
+			`MIGRATION_INTERRUPTED: ${JOURNAL} é legível mas não é coerente (${problem}); o Letra não age sobre ele, e nada foi alterado. ${manualProcedure(root, null)}`,
+		);
+	return value as MigrationJournal;
 }
 
 function sha256File(path: string): string {
@@ -483,8 +649,7 @@ function rollBack(root: string, gate: WriteGate, journal: MigrationJournal): voi
 		for (const name of LEGACY_STATE)
 			if (existsSync(join(legacy, name))) gate.rename(join(legacy, name), join(root, name));
 		gate.remove(legacy, { recursive: true });
-		for (const suffix of ["", "-wal", "-shm"])
-			gate.remove(join(root, journal.temporary + suffix));
+		removeTemporary(root, gate, journal);
 		const restored = rollbackRefusal(root, journal);
 		if (restored) throw new Error(restored);
 	} catch (error) {
@@ -544,6 +709,7 @@ function recoverInterruptedMigration(
 		return withLock(root, (): MigrationRecovery => {
 			if (journal.phase === "installed" || previousMigration(target)) {
 				refuseLegacyStateAtRoot(root);
+				removeTemporary(root, gate, journal);
 				gate.remove(join(root, JOURNAL));
 				return report("completed");
 			}
@@ -553,16 +719,15 @@ function recoverInterruptedMigration(
 	} catch (error) {
 		// A refusal changes nothing: the lock goes back where it was, byte for byte,
 		// unless another writer has taken the lock meanwhile (then the copy stays).
-		if (staleLock && !existsSync(join(root, WORKSPACE_LOCK)))
-			gate.rename(join(root, staleLock), join(root, WORKSPACE_LOCK));
+		if (staleLock) restoreLock(root, gate, staleLock);
 		throw error;
 	}
 }
 
 /** The workspace lock, with WORKSPACE_BUSY naming its owner when it cannot be taken. */
-function withLock<T>(root: string, action: () => T): T {
+function withLock<T>(root: string, action: () => T, options: WorkspaceLockOptions = {}): T {
 	try {
-		return withWorkspaceTransactionLockSync(root, action);
+		return withWorkspaceTransactionLockSync(root, action, options);
 	} catch (error) {
 		if (error instanceof Error && error.message === "WORKSPACE_TRANSACTION_BUSY")
 			throw new Error(lockBusy(root), { cause: error });
@@ -585,10 +750,17 @@ export function recoverStateMigration(
 /**
  * ITEM-154 R4 (AC9), R5 (AC11, AC12): a migration killed while holding the workspace
  * lock leaves the lock file. It is retired here, both by the recovery of a readable
- * journal and by a new run after the manual procedure for an unreadable one. The lock is retired only when its owner is dead, or is the
- * PID a human confirmed with --interrupted-pid, and a copy of it is kept first. A live
- * owner, or a lock not written yet, is left for `checkSource` to refuse.
- * Returns the copy, relative to the data folder.
+ * journal and by a new run after the manual procedure for an unreadable one, only
+ * when its owner is dead or is the PID a human confirmed with --interrupted-pid, and a
+ * copy of it is kept first. A live owner, or a lock not written yet, is left for
+ * `checkSource` to refuse. Returns the copy, relative to the data folder.
+ *
+ * ITEM-154 R7 (AC13): the migration never takes the lock out of its place by itself.
+ * It copies the file and checks the copy is the dead owner's; the retirement is done
+ * by taking the lock the normal way (`withWorkspaceTransactionLockSync`), the one code
+ * every writer uses, with the confirmed PID passed on. A lock that another writer took
+ * meanwhile is never moved, removed or left absent by the migration. Making that
+ * shared retirement atomic for every writer is ITEM-163.
  */
 function retireStaleLock(
 	root: string,
@@ -602,9 +774,29 @@ function retireStaleLock(
 	if (owner !== options.interruptedPid && isAlive(owner)) return undefined;
 	const copy = `${WORKSPACE_LOCK}.stale-${owner}-${new Date().toISOString().replaceAll(":", "-")}`;
 	gate.copyFile(lock, join(root, copy));
-	// Another writer may have retired it and taken the lock meanwhile: then it is theirs.
-	if (workspaceTransactionLockOwnerPid(root) === owner) gate.remove(lock);
+	if (lockOwnerPid(join(root, copy)) !== owner) {
+		// The file copied is a new writer's lock: the copy is not of the dead one.
+		gate.remove(join(root, copy));
+		return undefined;
+	}
+	withLock(root, () => undefined, owner === options.interruptedPid ? { retireOwner: owner } : {});
 	return copy;
+}
+
+/**
+ * ITEM-154 security (S2): puts a retired lock back, byte for byte, only where no lock
+ * is: the file is created exclusively (`wx`), so a lock another writer took meanwhile
+ * is never replaced. Then the copy stays, and the refusal says the lock is taken.
+ */
+function restoreLock(root: string, gate: WriteGate, copy: string): void {
+	const from = join(root, copy);
+	try {
+		gate.writeFile(join(root, WORKSPACE_LOCK), readFileSync(from), { flag: "wx" });
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
+		throw error;
+	}
+	gate.remove(from);
 }
 
 /**
@@ -658,7 +850,11 @@ export function applyStateMigration(
 	if (existsSync(join(root, LEGACY)))
 		throw new Error("LEGACY_EXISTS: pasta legacy-0.15 já existe.");
 	const id = randomUUID();
-	const temporaryName = `migration-${id}.db`;
+	// ITEM-154 R7 (AC14): the temporary database lives in a folder of its own, created
+	// new and private (0700) by this process, so no other user can put a link there
+	// between the checks and the moment SQLite opens it by name.
+	const temporaryFolderName = `migration-${id}`;
+	const temporaryName = `${temporaryFolderName}/letra.db`;
 	const backupName = `migration-backup-${id}`;
 	const temporary = join(root, temporaryName);
 	const backup = join(root, backupName);
@@ -693,6 +889,28 @@ export function applyStateMigration(
 		gate.writeFile(join(backup, "manifest.sha256.json"), JSON.stringify(manifest, null, 2));
 		reach("backup-verified");
 		// The report is shared (printed, audited): the backup is named relative to the data folder.
+		// ITEM-154 security (S3): a fresh regular file of this migration, created exclusively
+		// (`wx` fails on anything already there, a link included) before SQLite opens it.
+		try {
+			gate.mkdirExclusive(join(root, temporaryFolderName));
+			gate.writeFile(temporary, "", { flag: "wx" });
+		} catch (error) {
+			// ITEM-154 R8 (AC16): not reserved, so the rollback below leaves the name alone.
+			// Something already at the name (EEXIST), or a link there leading out of the
+			// data folder (refused by the gate): not a folder this migration created.
+			if (
+				(error as NodeJS.ErrnoException).code !== "EEXIST" &&
+				!(error instanceof WriteOutsideWorkspaceError)
+			)
+				throw error;
+			throw new Error(
+				`MIGRATION_TEMPORARY_TAKEN: ${temporaryName} já existia antes de a migração criá-lo, e a migração não abre um banco que não criou. Nada foi instalado.`,
+				{ cause: error },
+			);
+		}
+		// Recorded before SQLite writes anything in it: from here the folder is ours.
+		journal.temporaryReserved = true;
+		gate.replaceFile(join(root, JOURNAL), JSON.stringify(journal, null, 2));
 		const report = { ...simulate(root, temporary), backup: backupName };
 		if (
 			Object.values(report.entities).some(
@@ -738,6 +956,7 @@ export function applyStateMigration(
 			gate.rename(temporary, target);
 			// From here on the migration is committed: nothing undoes it any more.
 			installed = true;
+			removeTemporary(root, gate, journal);
 			reach("installed");
 			return {
 				...report,
