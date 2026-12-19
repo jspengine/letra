@@ -102,6 +102,11 @@ export interface WriteGate {
 	): string;
 	appendFile(path: string, data: FileData, encoding?: BufferEncoding): string;
 	mkdir(path: string): string;
+	/**
+	 * Creates one new folder, private to this user (0700), failing with EEXIST when
+	 * anything is already there, a link included. Its parent must exist.
+	 */
+	mkdirExclusive(path: string): string;
 	/** Removes a file or (with `recursive`) a folder; a missing path is not an error. */
 	remove(path: string, options?: { recursive?: boolean }): void;
 	/** Removes a folder only when it is empty; throws otherwise. */
@@ -306,6 +311,12 @@ export function createWriteGate(options: CreateWriteGateOptions): WriteGate {
 		return real;
 	}
 
+	function mkdirExclusive(path: string): string {
+		const real = check(path);
+		io.mkdirSync(real, { mode: 0o700 });
+		return real;
+	}
+
 	function remove(path: string, options: { recursive?: boolean } = {}): void {
 		const absolute = resolve(path);
 		let isLink = false;
@@ -363,6 +374,7 @@ export function createWriteGate(options: CreateWriteGateOptions): WriteGate {
 		replaceFile,
 		appendFile,
 		mkdir,
+		mkdirExclusive,
 		remove,
 		removeEmptyDir,
 		rename,

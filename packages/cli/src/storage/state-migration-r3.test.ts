@@ -13,6 +13,10 @@
  * before the manifest, or refused when it appears after it. AC9: the lock a killed
  * migration leaves is copied and retired when its owner is dead or confirmed, and the
  * procedure says so. AC10: WAL/SHM beside an absent or empty letra.db is inconclusive.
+ *
+ * ITEM-154 R5. AC11: with a readable journal, the recovery copies the dead migration's
+ * lock before retiring it. AC12: the --interrupted-pid the refusal recommends lets the
+ * recovery through, for that PID only.
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -605,7 +609,7 @@ describe("ITEM-154 R4 AC8: an operation committed by a writer and not yet projec
 
 describe("ITEM-154 R4 AC10: sidecars beside an absent or empty letra.db", () => {
 	const cases = DESTINATIONS.flatMap((destination) =>
-		["-wal", "-shm"].map((suffix) => [destination, suffix] as const),
+		["-wal", "-shm", "-journal"].map((suffix) => [destination, suffix] as const),
 	);
 
 	it.each(cases)(
@@ -643,4 +647,151 @@ describe("ITEM-154 R4 AC10: sidecars beside an absent or empty letra.db", () => 
 			expect(tree(root)).toEqual(before);
 		},
 	);
+});
+
+describe("ITEM-154 R5 AC11: the recovery of a readable journal keeps a copy of the lock", () => {
+	it.each(DESTINATIONS)(
+		"letra.db %s, killed before the install: applyStateMigration copies the lock, retires it and migrates",
+		async (destination) => {
+			const root = workspace(destination);
+			const original = tree(root);
+			await killAt(root, "moved:runtime/runs.json");
+			const lock = readFileSync(join(root, DEAD_LOCK), "utf8");
+			const result = applyStateMigration(root, "agent:test");
+			expect(result.recovery?.outcome).toBe("rolled-back");
+			expect(result.staleLock).toBe(result.recovery?.staleLock);
+			expect(result.staleLock).toMatch(/^runtime\/workspace-transaction\.lock\.stale-\d+-/);
+			expect(readFileSync(join(root, result.staleLock as string), "utf8")).toBe(lock);
+			expect(existsSync(join(root, DEAD_LOCK))).toBe(false);
+			expectInstalled(root, original);
+		},
+		60_000,
+	);
+
+	it.each(DESTINATIONS)(
+		"letra.db %s, killed before the install: recoverStateMigration alone copies the lock too",
+		async (destination) => {
+			const root = workspace(destination);
+			await killAt(root, "moved:runtime/runs.json");
+			const lock = readFileSync(join(root, DEAD_LOCK), "utf8");
+			const recovery = recoverStateMigration(root);
+			expect(recovery?.outcome).toBe("rolled-back");
+			expect(readFileSync(join(root, recovery?.staleLock as string), "utf8")).toBe(lock);
+			expect(existsSync(join(root, DEAD_LOCK))).toBe(false);
+		},
+		60_000,
+	);
+});
+
+describe("ITEM-154 R5 AC12: the --interrupted-pid the refusal recommends lets the recovery through", () => {
+	/** A migration killed before the install, whose PID was then given to a live program. */
+	async function reused(destination: Destination) {
+		const root = workspace(destination);
+		const original = tree(root);
+		await killAt(root, "moved:runtime/runs.json");
+		const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], {
+			stdio: "ignore",
+		});
+		const pid = sleeper.pid as number;
+		for (const name of ["migration-journal.json", DEAD_LOCK]) {
+			const path = join(root, name);
+			const value = JSON.parse(readFileSync(path, "utf8")) as { pid: number };
+			writeFileSync(path, JSON.stringify({ ...value, pid }));
+		}
+		return { root, original, pid, sleeper };
+	}
+
+	it.each(DESTINATIONS)(
+		"letra.db %s: the refusal names the command, and the command recovers and migrates",
+		async (destination) => {
+			const { root, original, pid, sleeper } = await reused(destination);
+			try {
+				const before = tree(root);
+				const message = refusalOf(() => applyStateMigration(root, "agent:test"));
+				expect(message).toMatch(/^MIGRATION_IN_PROGRESS: /);
+				expect(message).toContain(
+					`letra workspace migrate-state --apply --interrupted-pid ${pid}`,
+				);
+				expect(tree(root)).toEqual(before);
+
+				const lock = readFileSync(join(root, DEAD_LOCK), "utf8");
+				const result = applyStateMigration(root, "agent:test", { interruptedPid: pid });
+				expect(result.recovery?.outcome).toBe("rolled-back");
+				expect(result.staleLock).toMatch(
+					new RegExp(`^runtime/workspace-transaction\\.lock\\.stale-${pid}-`),
+				);
+				expect(readFileSync(join(root, result.staleLock as string), "utf8")).toBe(lock);
+				expect(existsSync(join(root, DEAD_LOCK))).toBe(false);
+				expectInstalled(root, original);
+			} finally {
+				sleeper.kill();
+			}
+		},
+		60_000,
+	);
+
+	it.each(DESTINATIONS)(
+		"letra.db %s: another PID confirmed does not unlock this one, and nothing changes",
+		async (destination) => {
+			const { root, pid, sleeper } = await reused(destination);
+			try {
+				const before = tree(root);
+				expect(
+					refusalOf(() =>
+						applyStateMigration(root, "agent:test", { interruptedPid: pid + 1 }),
+					),
+				).toMatch(/^MIGRATION_IN_PROGRESS: /);
+				expect(
+					refusalOf(() => recoverStateMigration(root, { interruptedPid: pid + 1 })),
+				).toMatch(/^MIGRATION_IN_PROGRESS: /);
+				expect(tree(root)).toEqual(before);
+			} finally {
+				sleeper.kill();
+			}
+		},
+		60_000,
+	);
+
+	it.each(["", "{}"])(
+		"the journal's PID confirmed while the lock does not name its owner (%j): WORKSPACE_BUSY, nothing changes",
+		async (contents) => {
+			const { root, pid, sleeper } = await reused("absent");
+			try {
+				writeFileSync(join(root, DEAD_LOCK), contents);
+				const before = tree(root);
+				const message = refusalOf(() =>
+					applyStateMigration(root, "agent:test", { interruptedPid: pid }),
+				);
+				expect(message).toMatch(/^WORKSPACE_BUSY: runtime\/workspace-transaction\.lock/);
+				expect(message).toContain("não informa o processo dono");
+				expect(tree(root)).toEqual(before);
+			} finally {
+				sleeper.kill();
+			}
+		},
+		60_000,
+	);
+
+	it("the journal's PID confirmed while the lock belongs to another live program: WORKSPACE_BUSY names it, nothing changes", async () => {
+		const { root, pid, sleeper } = await reused("absent");
+		const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], {
+			stdio: "ignore",
+		});
+		try {
+			writeFileSync(
+				join(root, DEAD_LOCK),
+				JSON.stringify({ pid: other.pid, createdAt: new Date().toISOString() }),
+			);
+			const before = tree(root);
+			const message = refusalOf(() =>
+				applyStateMigration(root, "agent:test", { interruptedPid: pid }),
+			);
+			expect(message).toMatch(/^WORKSPACE_BUSY: runtime\/workspace-transaction\.lock/);
+			expect(message).toContain(`pertence ao processo ${other.pid}, que está ativo`);
+			expect(tree(root)).toEqual(before);
+		} finally {
+			sleeper.kill();
+			other.kill();
+		}
+	}, 60_000);
 });
