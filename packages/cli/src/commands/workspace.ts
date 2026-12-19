@@ -1,7 +1,11 @@
 import { resolveCliActor, detectAgentRuntime } from "../identity/agent-runtime.js";
 import { requireLocalHumanStrict } from "../identity/guard.js";
 import { Command } from "commander";
-import { previewStateMigration, applyStateMigration } from "../storage/state-migration.js";
+import {
+	previewStateMigration,
+	applyStateMigration,
+	redactMachinePaths,
+} from "../storage/state-migration.js";
 export default function workspaceCommand(): Command {
 	const command = new Command("workspace").description("Manutenção do estado do workspace");
 	command
@@ -71,7 +75,9 @@ export default function workspaceCommand(): Command {
 					);
 				}
 			} catch (error) {
-				console.error(error instanceof Error ? error.message : String(error));
+				// ITEM-154 R7 (AC15): no absolute path of the machine in what is printed.
+				const message = error instanceof Error ? error.message : String(error);
+				console.error(redactMachinePaths(message, process.cwd()));
 				process.exitCode = 1;
 			}
 		});

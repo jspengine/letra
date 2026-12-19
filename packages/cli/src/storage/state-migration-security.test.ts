@@ -21,8 +21,11 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	closeSync,
+	openSync,
 	readdirSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -229,47 +232,92 @@ describe(
 	"ITEM-154 security S2: the lock is never taken from, or put over, another writer",
 	{ timeout: 60_000 },
 	() => {
-		it("a writer that takes a new lock between the check and the move keeps it", async () => {
-			const root = workspace();
-			await killAt(root, "moved:runtime/runs.json");
-			const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], {
-				stdio: "ignore",
-			});
-			const newer = JSON.stringify({ pid: sleeper.pid, createdAt: new Date().toISOString() });
-			try {
-				const create = writeGate.createWriteGate;
-				vi.spyOn(writeGate, "createWriteGate").mockImplementation((options) => {
-					const gate = create(options);
-					return {
-						...gate,
-						rename(from: string, to: string) {
-							// The interleaving: the dead lock is retired by another writer, which
-							// takes the lock, right before this migration moves the file.
-							if (
-								from.endsWith("workspace-transaction.lock") &&
-								to.includes(".stale-")
-							)
-								writeFileSync(from, newer);
-							return gate.rename(from, to);
-						},
-					};
+		/**
+		 * R7 (AC13): writer B retires the dead lock and takes its own, either before the
+		 * migration copies the file or right after, before the migration takes the lock.
+		 * B's lock never leaves its place: same inode at the end, the migration never
+		 * renames or removes the lock path, and a third writer C that tries to take the
+		 * lock at those moments always finds it taken.
+		 */
+		const interleavings: Array<["before" | "after"]> = [["before"], ["after"]];
+		it.for(interleavings)(
+			"writer B takes the lock %s the migration copies it: B keeps it, C never finds it free",
+			async ([when]) => {
+				const root = workspace();
+				await killAt(root, "moved:runtime/runs.json");
+				const dead = readFileSync(join(root, LOCK));
+				const b = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], {
+					stdio: "ignore",
 				});
-				const before = tree(root);
-				const message = refusalOf(() => applyStateMigration(root, "agent:test"));
-				expect(message).toMatch(/^WORKSPACE_BUSY: /);
-				expect(message).toContain(String(sleeper.pid));
-				expect(readFileSync(join(root, LOCK), "utf8")).toBe(newer);
-				expect(
-					readdirSync(join(root, "runtime")).filter((n) => n.includes(".stale-")),
-				).toEqual([]);
-				const after = tree(root);
-				delete before[`/${LOCK}`];
-				delete after[`/${LOCK}`];
-				expect(after).toEqual(before);
-			} finally {
-				sleeper.kill();
-			}
-		});
+				const lockOfB = JSON.stringify({ pid: b.pid, createdAt: new Date().toISOString() });
+				const lock = join(root, LOCK);
+				let inodeOfB = -1;
+				const takeAsB = () => {
+					rmSync(lock);
+					writeFileSync(lock, lockOfB, { flag: "wx" });
+					inodeOfB = statSync(lock).ino;
+				};
+				const cFindsItTaken: boolean[] = [];
+				const tryAsC = () => {
+					try {
+						closeSync(openSync(lock, "wx"));
+						cFindsItTaken.push(false);
+					} catch (error) {
+						cFindsItTaken.push((error as NodeJS.ErrnoException).code === "EEXIST");
+					}
+				};
+				const touchedLock: string[] = [];
+				try {
+					const create = writeGate.createWriteGate;
+					vi.spyOn(writeGate, "createWriteGate").mockImplementation((options) => {
+						const gate = create(options);
+						return {
+							...gate,
+							copyFile(from: string, to: string) {
+								const isLock = from === lock && to.includes(".stale-");
+								if (isLock && when === "before") takeAsB();
+								if (isLock) tryAsC();
+								const copied = gate.copyFile(from, to);
+								if (isLock && when === "after") takeAsB();
+								if (isLock) tryAsC();
+								return copied;
+							},
+							rename(from: string, to: string) {
+								if (from === lock || to === lock)
+									touchedLock.push(`rename ${from}`);
+								return gate.rename(from, to);
+							},
+							remove(path: string, opts?: { recursive?: boolean }) {
+								if (path === lock) touchedLock.push(`remove ${path}`);
+								return gate.remove(path, opts);
+							},
+						};
+					});
+					const message = refusalOf(() => applyStateMigration(root, "agent:test"));
+					tryAsC();
+					expect(message).toMatch(/^WORKSPACE_BUSY: /);
+					expect(message).toContain(String(b.pid));
+					expect(readFileSync(lock, "utf8")).toBe(lockOfB);
+					expect(statSync(lock).ino).toBe(inodeOfB);
+					expect(touchedLock).toEqual([]);
+					expect(cFindsItTaken.length).toBeGreaterThanOrEqual(3);
+					expect(cFindsItTaken.every(Boolean)).toBe(true);
+					const copies = readdirSync(join(root, "runtime")).filter((n) =>
+						n.includes(".stale-"),
+					);
+					if (when === "before") expect(copies).toEqual([]);
+					else {
+						// The copy taken before B came is the dead lock, kept byte for byte.
+						expect(copies).toHaveLength(1);
+						expect(readFileSync(join(root, "runtime", copies[0] as string))).toEqual(
+							dead,
+						);
+					}
+				} finally {
+					b.kill();
+				}
+			},
+		);
 
 		it("a refusal does not put the dead lock over a lock taken meanwhile; the copy stays", async () => {
 			const root = workspace();
@@ -328,30 +376,72 @@ describe("ITEM-154 security S3: SQLite opens no database through a link", () => 
 		},
 	);
 
-	const plantedLinks: Array<[string, RegExp]> = [
-		["outside the folder", /WRITE_OUTSIDE_WORKSPACE|EEXIST/],
-		["to an original inside the folder", /EEXIST/],
+	/**
+	 * R7 (AC14): the temporary database is in a folder this migration creates, new and
+	 * private. Anything already at that folder's name, a link included, is refused
+	 * before SQLite opens anything, and nothing is written through it.
+	 */
+	const planted: Array<["a folder holding a link outside" | "a link to a folder outside"]> = [
+		["a folder holding a link outside"],
+		["a link to a folder outside"],
 	];
-	it.for(plantedLinks)(
-		"the migration refuses a link planted at its temporary database, pointing %s, writing nothing through it",
-		([where, refusal], ctx) => {
+	it.for(planted)(
+		"%s at the temporary folder's name: refused, nothing written through it",
+		([what], ctx) => {
 			const root = workspace();
-			const target = where.startsWith("outside")
-				? join(folder("letra-state-sec-outside-"), "target")
-				: join(root, "specs/article/spec.md");
-			if (where.startsWith("outside")) writeFileSync(target, "outside bytes");
-			const bytes = readFileSync(target, "utf8");
+			const outside = folder("letra-state-sec-outside-");
+			writeFileSync(join(outside, "letra.db"), "outside bytes");
 			const message = refusalOf(() =>
 				applyStateMigration(root, "agent:test", {
 					onPhase: (phase) => {
 						if (phase !== "backup-verified") return;
 						const temporary = journalOf(root).temporary as string;
-						linkOrSkip(target, join(root, temporary), () => ctx.skip());
+						const privateFolder = join(root, dirname(temporary));
+						if (what === "a link to a folder outside") {
+							try {
+								symlinkSync(outside, privateFolder, "dir");
+							} catch (error) {
+								if ((error as NodeJS.ErrnoException).code === "EPERM") ctx.skip();
+								throw error;
+							}
+						} else {
+							mkdirSync(privateFolder);
+							linkOrSkip(join(outside, "letra.db"), join(root, temporary), () =>
+								ctx.skip(),
+							);
+						}
 					},
 				}),
 			);
-			expect(message).toMatch(refusal);
-			expect(readFileSync(target, "utf8")).toBe(bytes);
+			expect(message).toMatch(/MIGRATION_TEMPORARY_TAKEN|WRITE_OUTSIDE_WORKSPACE/);
+			expect(message).not.toContain(root);
+			expect(readFileSync(join(outside, "letra.db"), "utf8")).toBe("outside bytes");
+			expect(existsSync(join(root, "letra.db"))).toBe(false);
+		},
+	);
+
+	it.skipIf(process.platform === "win32")(
+		"the temporary folder is private to the user (0700) while SQLite writes in it",
+		(ctx) => {
+			const root = workspace();
+			// A filesystem that keeps no Unix modes (a Windows drive under WSL) cannot show it.
+			const probe = join(folder("letra-state-sec-mode-"), "probe");
+			mkdirSync(probe, { mode: 0o700 });
+			if ((statSync(probe).mode & 0o777) !== 0o700) ctx.skip();
+			const modes: number[] = [];
+			applyStateMigration(root, "agent:test", {
+				onPhase: (phase) => {
+					if (phase !== "database-verified") return;
+					const temporary = journalOf(root).temporary as string;
+					expect(temporary).toMatch(/^migration-[0-9a-f-]{36}\/letra\.db$/);
+					modes.push(statSync(join(root, dirname(temporary))).mode & 0o777);
+				},
+			});
+			expect(modes).toEqual([0o700]);
+			// Installed: the private folder is gone with the temporary database.
+			expect(
+				readdirSync(root).filter((name) => /^migration-[0-9a-f-]{36}$/.test(name)),
+			).toEqual([]);
 		},
 	);
 });
