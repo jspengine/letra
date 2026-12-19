@@ -1,0 +1,53 @@
+name: Letra aceite
+
+# ITEM-164: o PR só entra no main com a prova assinada de que o humano aprovou no
+# Letra o item do PR, para o commit atual, ou dispensou o PR com um motivo.
+#
+# Segurança:
+# - `pull_request_target` roda este arquivo e o verificador como estão no main:
+#   um PR não consegue trocar o verificador nem acrescentar uma chave para se
+#   aprovar. O código do PR nunca é baixado; só os dados do PR e os comentários,
+#   pela API.
+# - As chaves confiáveis são as de `.github/letra-aceite/chaves/` no branch padrão.
+# - O resultado é o status `letra-aceite`, marcado com o token desta Action. A
+#   proteção do main exige esse status vindo do GitHub Actions; um status marcado
+#   com outra credencial (o token de uma pessoa ou de um agente) não vale.
+#   Procedimento: docs/process/aceite-do-letra-no-github.md.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+  issue_comment:
+    types: [created, edited, deleted]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: letra-aceite-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  aceite:
+    name: letra-aceite
+    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            packages/cli/src/pr-acceptance
+            .github/letra-aceite
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      - name: Conferir a prova de aceite
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LETRA_PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          LETRA_KEYS_DIR: .github/letra-aceite/chaves
+        run: node --experimental-strip-types --no-warnings packages/cli/src/pr-acceptance/check.ts

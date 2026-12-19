@@ -1,4 +1,4 @@
-import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { join } from "node:path";
@@ -61,4 +61,26 @@ export function assertSignedOperation(root: string, actor: string, operation: st
 	const usedDirectory = join(keyDirectory(root), "used");
 	try { writeGateFor(root).writeFile(join(usedDirectory, proof.nonce), proof.issuedAt, { flag: "wx", mode: 0o600 }); }
 	catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("SIGNED_OPERATION_REPLAYED"); throw error; }
+}
+
+/**
+ * ITEM-164: the workspace's public key, for a verifier outside the machine (the
+ * GitHub check). `keyId` is the first 16 hex digits of the sha256 of the key (SPKI DER).
+ */
+export function workspacePublicKey(root: string): { keyId: string; publicKeyPem: string } {
+	const publicKey = createPublicKey(privateKeyFor(root));
+	const der = publicKey.export({ type: "spki", format: "der" });
+	return {
+		keyId: createHash("sha256").update(der).digest("hex").slice(0, 16),
+		publicKeyPem: publicKey.export({ type: "spki", format: "pem" }).toString(),
+	};
+}
+
+/**
+ * ITEM-164: signs bytes with the workspace key, for the local human only. Unlike
+ * `signLocalOperation`, the payload carries no path of the machine: it is published.
+ */
+export function signWithWorkspaceKey(root: string, actor: string, payload: Buffer): string {
+	if (resolveLocalIdentity(root).id !== actor) throw new Error("LOCAL_IDENTITY_REQUIRED");
+	return sign(null, payload, privateKeyFor(root)).toString("base64url");
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Não publicado
+
+### Novidades
+
+- ITEM-164: aceite do Letra no GitHub. `letra pr accept <PR>` publica no PR uma prova, assinada com a chave do workspace, de que o humano aprovou no Letra o item do PR para o commit atual. `letra pr waive <PR> --reason "<motivo>"` dispensa um PR sem item, com confirmação. `letra pr key` mostra a chave pública para versionar em `.github/letra-aceite/chaves/`. A Action `Letra aceite` confere a prova e marca o status `letra-aceite`; com a proteção do `main` exigindo esse status vindo do GitHub Actions, o merge espera a aprovação. Os dois comandos recusam dentro de agentes. Procedimento: `docs/process/aceite-do-letra-no-github.md`.
+
 ## 0.16.1
 
 Correções do passo a passo da 0.16.0 e da migração do estado, sem quebra de compatibilidade. Quem já migrou para o `letra.db` não precisa fazer nada além de atualizar. Quem ainda não migrou segue o passo a passo da seção 0.16.0 abaixo, que agora traz os comandos corretos. Uma migração interrompida na 0.16.0 continua recuperável pela 0.16.1.
