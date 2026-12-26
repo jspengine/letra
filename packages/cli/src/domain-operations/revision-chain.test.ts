@@ -23,6 +23,7 @@ import {
 	requestHandoffOperation,
 	requestPassageOperation,
 	requestReworkOperation,
+	runGateChecksOperation,
 	runSecurityReviewOperation,
 	runValidationOperation,
 	submitEvidenceOperation,
@@ -136,6 +137,17 @@ const steps: Step[] = [
 				...common,
 				expectedRevision,
 				reason: "chain: complete AC1",
+			}),
+	},
+	{
+		tool: "run_gate_checks",
+		run: ({ root, expectedRevision }) =>
+			runGateChecksOperation(root, {
+				itemId: FIXTURE_ITEM_ID,
+				codeRoot: root,
+				...common,
+				expectedRevision,
+				reason: "chain: gate checks",
 			}),
 	},
 	{

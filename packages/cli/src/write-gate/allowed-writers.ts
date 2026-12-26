@@ -38,6 +38,7 @@ const OPERATIONAL_STATE: Record<string, string> = {
 /** Test and benchmark support: writes only to temporary folders the test creates. Not shipped behaviour. */
 const TEST_SUPPORT: Record<string, string> = {
 	"test/adversary-workspace.ts": "test fixture in a temporary folder",
+	"test/gate-checks-workspace.ts": "test fixture in a temporary folder",
 	"test/isolate-home.ts": "test setup: a temporary home",
 	"test/queue-workspace.ts": "test fixture in a temporary folder",
 	"test/renamed-workspace.ts": "test fixture in a temporary folder",

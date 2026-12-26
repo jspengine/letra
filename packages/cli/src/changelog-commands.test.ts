@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { Command } from "commander";
 import { describe, expect, it } from "vitest";
 import folderCommand from "./commands/folder.js";
+import operationCommand from "./commands/operation.js";
 import workspaceCommand from "./commands/workspace.js";
 
 const CHANGELOG = join(import.meta.dirname, "..", "CHANGELOG.md");
@@ -21,7 +22,10 @@ const NAMES_ONLY = /^### (O que mudou|O que saiu)$/;
 const BARE = new Set(["init"]);
 
 function root(): Command {
-	return new Command("letra").addCommand(workspaceCommand()).addCommand(folderCommand());
+	return new Command("letra")
+		.addCommand(workspaceCommand())
+		.addCommand(folderCommand())
+		.addCommand(operationCommand());
 }
 
 function currentText(): string {

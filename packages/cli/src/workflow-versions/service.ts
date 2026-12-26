@@ -7,6 +7,7 @@ import { logEntry } from "../session-log.js";
 import { assertOperationLevel, OPERATION_REQUIRED_LEVELS } from "../identity/guard.js";
 import type { SignedOperationProof } from "../identity/signing.js";
 import { validateTransitionRepetition, type ConfiguredStageTransition, type RepetitionStage } from "./repetition-policy.js";
+import { gateCommandsErrors } from "../gate-checks/definition.js";
 import { validateZonesAndPolicy } from "../workflow-policy/policy.js";
 
 export type WorkflowVersionStatus = "draft" | "published" | "superseded";
@@ -169,6 +170,10 @@ export function validateWorkflowContent(
 				}
 				if (gate.type === "human" && (!gate.decisions || Object.keys(gate.decisions).length === 0)) {
 					errors.push({ code: "HUMAN_GATE_DECISIONS_REQUIRED", message: `human gate on stage ${stage.id} requires decisions`, path: `stages.${index}.gate.decisions` });
+				}
+				// ITEM-172: the commands the gate runs are part of the version, so they are checked here.
+				for (const problem of gateCommandsErrors(gate)) {
+					errors.push({ code: problem.code, message: `gate on stage ${stage.id}: ${problem.message}`, path: `stages.${index}.gate.${problem.field}` });
 				}
 			} else if (typeof stage.gate === "string") {
 				const gateId = stage.gate.replace(/^.*[\\/]/, "").replace(/\.ya?ml$/, "");

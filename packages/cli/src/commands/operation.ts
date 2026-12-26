@@ -1,7 +1,8 @@
 import { resolve } from "node:path";
 import { Command, Option } from "commander";
 import { surfacePayload } from "../domain-operations/compact-result.js";
-import { withWorkspaceOf } from "../workspace/entry.js";
+import { withoutPersonalPath } from "../gate-checks/redact.js";
+import { withWorkspace, withWorkspaceOf, workspaceContext } from "../workspace/entry.js";
 import { resolveCliActor, resolveCliOnBehalfOf } from "../identity/agent-runtime.js";
 import { resolveSessionExecutor } from "../identity/session-executor.js";
 import { presenceProofFor } from "../identity/policy-presence.js";
@@ -33,9 +34,11 @@ function collectEvidence(value: string, previous: string[]): string[] {
  * as success. "approval-required" is an accepted request waiting for a human,
  * not a refusal, and keeps 0; read-only payloads (activity) have no outcome.
  */
-export function printJson(value: unknown): void {
+export function printJson(value: unknown, options: { hidePersonalPath?: boolean } = {}): void {
 	// ITEM-92: an operation result prints its compact form; the direction stays in `letra direction`.
-	process.stdout.write(`${JSON.stringify(withWorkspaceOf(surfacePayload(value, resolveSessionExecutor()?.id)), null, 2)}\n`);
+	const payload = surfacePayload(value, resolveSessionExecutor()?.id);
+	const answer = options.hidePersonalPath ? withWorkspace(payload, withoutPersonalPath(workspaceContext())) : withWorkspaceOf(payload);
+	process.stdout.write(`${JSON.stringify(answer, null, 2)}\n`);
 	if (isRejected(value)) process.exitCode = 1;
 }
 
@@ -223,6 +226,19 @@ export default function operationCommand(): Command {
 			const root = resolve(process.cwd());
 			const { expectedRevision, reason } = options;
 			printJson(await runValidationOperation(root, { expectedRevision, reason, itemId: options.item, runId: options.run, executorId: options.executor, actor: resolveCliActor(root, options.actor) }));
+		});
+	command
+		.command("run-gate-checks <item-id>")
+		.description("Run the commands the workflow declares for the exit gate of the item's stage, in the current folder's checkout")
+		.requiredOption("--expected-revision <revision>", "Direction revision returned by Letra")
+		.requiredOption("--reason <reason>", "Reason for the operation")
+		.option("--executor <executor-id>", "Executor que detém o claim (padrão: o executor da sessão do agente)")
+		.option("--actor <actor>", "Identidade do actor (padrão: a do runtime atual)")
+		.action(async (itemId: string, options: { expectedRevision: string; reason: string; executor?: string; actor?: string }) => {
+			const { runGateChecksOperation } = await import("../domain-operations/service.js");
+			const root = resolve(process.cwd());
+			const input = { itemId, codeRoot: root, executorId: requireExecutor(options.executor), expectedRevision: options.expectedRevision, reason: options.reason, actor: resolveCliActor(root, options.actor) };
+			printJson(await runGateChecksOperation(root, input, (line) => process.stderr.write(`${line}\n`)), { hidePersonalPath: true });
 		});
 	command.command("activity [item-id]").action((itemId?: string) => printJson(activityOperation(resolve(process.cwd()), itemId)));
 	command

@@ -11,6 +11,8 @@ export interface PhaseActionResult {
 	ok: boolean;
 	actions: string[];
 	error?: string;
+	/** Why a gate refused (ITEM-172), the same code every other path answers. */
+	reasonCode?: string;
 }
 
 export class PhaseActionRunner {
@@ -107,6 +109,7 @@ export class PhaseActionRunner {
 								error: gateResult.reason
 									? `Gate "${gateId}" not approved: ${gateResult.reason}`
 									: `Gate "${gateId}" not approved`,
+								reasonCode: gateResult.reasonCode,
 								actions: results,
 							};
 						}

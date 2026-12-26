@@ -207,6 +207,8 @@ export interface Item {
 	lastHeartbeatAt?: string;
 	lastFailure?: { code: string; message: string; recovery: string; at: string };
 	validation?: ValidationEvidence;
+	/** ITEM-172: by gate id. */
+	gateChecks?: Record<string, GateCheckRecord>;
 	currentPhase?: string;
 	repetitionState?: Record<string, { count: number; firstTraversalAt: string }>;
 	handoff?: {
@@ -372,6 +374,8 @@ export interface AgentDirectionSnapshot {
 		/** ITEM-78: the item's last three reworks (oldest first). Absent when the item never went through rework. */
 		rework?: Array<{ from: string; to: string; kind?: string; reason: string; at: string }>;
 		validation?: ValidationEvidence | null;
+		/** ITEM-172: absent while no gate command ran for the item. */
+		gateChecks?: Array<{ gateId: string; outcome: "passed" | "failed"; commit: string; finishedAt: string }>;
 	} | null;
 	roleIds: string[];
 	allowedStageIds: string[];
@@ -434,9 +438,45 @@ export interface ResolvedFlowGate {
 	decisionRules?: Partial<Record<GateDecision, ResolvedGateDecisionRule>>;
 	preCheck?: ResolvedGateCheckType;
 	checkType?: ResolvedGateCheckType;
+	/** ITEM-172: only with `checkType: "commands"`; empty when the declaration is invalid. */
+	commands?: ResolvedGateCommand[];
 }
 
-export type ResolvedGateCheckType = "validation" | "security-scoped" | "spec-linked" | "acceptance-complete";
+export type ResolvedGateCheckType = "validation" | "security-scoped" | "spec-linked" | "acceptance-complete" | "commands";
+
+/** ITEM-172: a command a gate declares; the program and its arguments, never a shell line. */
+export interface ResolvedGateCommand {
+	id: string;
+	run: string[];
+	timeoutSeconds: number;
+}
+
+/** ITEM-172: how one declared command ended. */
+export interface GateCheckCommandResult {
+	id: string;
+	/** Null when it did not finish; `failure` says why. */
+	exitCode: number | null;
+	failure?: "timeout" | "unavailable" | "signal";
+	durationMs: number;
+	/** End of the output, limited, without secrets or machine paths. */
+	outputTail: string;
+}
+
+/** ITEM-172: what Letra ran for a gate, on the item. One per gate, replaced by each finished run. */
+export interface GateCheckRecord {
+	schemaVersion: "1";
+	gateId: string;
+	workflowVersionId: string;
+	commit: string;
+	/** Null on a detached HEAD. */
+	branch: string | null;
+	root: string;
+	executorId: string;
+	startedAt: string;
+	finishedAt: string;
+	outcome: "passed" | "failed";
+	commands: GateCheckCommandResult[];
+}
 
 export interface ResolvedFlowOperation {
 	requiredCapability?: string;

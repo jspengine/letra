@@ -30,7 +30,7 @@ export interface Gate {
 	check_type?: GateCheckType;
 }
 
-export type GateCheckType = "validation" | "security-scoped" | "spec-linked" | "acceptance-complete";
+export type GateCheckType = "validation" | "security-scoped" | "spec-linked" | "acceptance-complete" | "commands";
 
 export interface FlowOperationDef {
 	required_capability?: string;

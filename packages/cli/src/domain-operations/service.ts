@@ -7,6 +7,8 @@ import type {
   AgentDirectionSnapshot,
   AgentRegistry,
   AgentRuntimeBinding,
+  GateCheckCommandResult,
+  GateCheckRecord,
   PullOrder,
   ResolvedFlowStage,
   RunEntity,
@@ -68,7 +70,11 @@ import {
   type LogAction,
 } from "../session-log.js";
 import { operationalStore, StorageError } from "../storage/index.js";
-import { GateChecker } from "../harness/gate-checker.js";
+import { GateChecker, type GateResult } from "../harness/gate-checker.js";
+import { belongsToWorkspace, readCheckout } from "../gate-checks/checkout.js";
+import { failedCommandVerdict } from "../gate-checks/record.js";
+import { displayPath, outputTail } from "../gate-checks/redact.js";
+import { runGateCommand } from "../gate-checks/runner.js";
 import {
   getLetraDir,
   resolveDataDir,
@@ -227,6 +233,8 @@ export interface OperationResult {
   securityReview?: SecurityReviewReport;
   /** ITEM-88: what audit and the idempotency store keep of a security review; the report is in its file. */
   securitySummary?: SecurityReviewSummary;
+  /** ITEM-172: what `run_gate_checks` ran, with the folder shown without the person's home. */
+  gateChecks?: GateCheckRecord;
   createdItem?: Pick<Item, "id" | "description" | "stage" | "spec">;
   linkedSpec?: string;
   /** ITEM-71: what 
@@ -285,6 +293,13 @@ export interface RunValidationInput extends OperationContext {
   itemId?: string;
   runId?: string;
   executorId?: string;
+}
+
+export interface RunGateChecksInput extends Omit<OperationContext, "idempotencyKey"> {
+  itemId: string;
+  executorId: string;
+  /** Folder of the code to check: the caller's own checkout. */
+  codeRoot: string;
 }
 
 export interface RequestTransitionInput extends OperationContext {
@@ -1955,6 +1970,33 @@ function recoveryActionsFor(reasonCode: string): string[] {
     DIRECTION_STALE: [
       "Consulte novamente letra direction e repita a operação com a revisão vigente.",
     ],
+    GATE_CHECKS_MISSING: [
+      "Execute os comandos do gate com run_gate_checks, a partir da pasta de código do item, e repita a passagem.",
+    ],
+    GATE_CHECKS_STALE: [
+      "Execute os comandos do gate de novo, na pasta e no commit que serão entregues, e repita a passagem.",
+    ],
+    GATE_CHECKS_FAILED: [
+      "Corrija o que o comando apontou, faça o commit e execute os comandos do gate de novo.",
+    ],
+    GATE_CHECKS_TIMEOUT: [
+      "Veja por que o comando não terminou no tempo declarado no fluxo e execute os comandos do gate de novo.",
+    ],
+    GATE_CHECKS_COMMAND_UNAVAILABLE: [
+      "Instale o programa que falta, ou peça a correção do comando no fluxo, e execute os comandos do gate de novo.",
+    ],
+    GATE_CHECKS_ROOT_INVALID: [
+      "Execute a operação a partir da pasta de código do item: uma pasta registrada do workspace ou um worktree do mesmo repositório, com git e ao menos um commit.",
+    ],
+    GATE_CHECKS_DIRTY: [
+      "Faça o commit das mudanças, ou ignore no git os arquivos que os comandos geram, e execute os comandos do gate de novo.",
+    ],
+    GATE_CHECKS_COMMIT_CHANGED: [
+      "Execute os comandos do gate de novo, sem criar commits nem trocar de branch durante a execução.",
+    ],
+    GATE_CHECKS_DISCARDED: [
+      "Consulte a direção vigente: o item mudou durante a execução, e o resultado não foi gravado.",
+    ],
     HANDOFF_EXPIRED: [
       "Solicite um novo handoff pelo fluxo canônico; o handoff vencido permanece no histórico.",
     ],
@@ -1967,6 +2009,35 @@ function recoveryActionsFor(reasonCode: string): string[] {
       "Consulte a direção vigente e corrija a condição indicada antes de repetir a operação.",
     ]
   );
+}
+
+/** The claim's lease, the way validation reads it: a missing heartbeat does not end it. */
+function hasUnexpiredLease(item: Item): boolean {
+  const expires = item.claimExpiresAt ? Date.parse(item.claimExpiresAt) : Number.NaN;
+  return Number.isFinite(expires) && Date.now() < expires;
+}
+
+/**
+ * ITEM-172: the command that takes a refused commands gate forward, valid in the
+ * state of the refusal: run the checks when the caller's claim is live, take the
+ * claim first when it is not. The folder is the one the command is run from.
+ */
+function gateChecksGuidance(
+  root: string,
+  item: Item,
+  gate: Pick<GateResult, "reasonCode">,
+  context: OperationContext,
+): RefusalGuidance {
+  if (!gate.reasonCode?.startsWith("GATE_CHECKS_")) return {};
+  const direction = directionForOperation(root, { itemId: item.id });
+  if (item.claimedBy && item.claimExecutorId && hasUnexpiredLease(item))
+    return {
+      nextCommand: `letra operation run-gate-checks ${item.id} --actor ${item.claimedBy} --executor ${item.claimExecutorId} --expected-revision ${direction.revision} --reason ${shellArg(context.reason)}`,
+    };
+  return claimRequiredGuidance(root, direction, context, {
+    itemId: item.id,
+    operation: "run_gate_checks",
+  });
 }
 
 function checkRevision(
@@ -3220,6 +3291,195 @@ export async function runValidationOperation(
   );
 }
 
+/**
+ * ITEM-172: runs the commands the item's published version declares for the exit
+ * gate of its stage, in the caller's checkout, and records the result on the item.
+ *
+ * The commands run outside every lock. The record is one write at the end, on the
+ * item read again under the store's lock, so a run that dies leaves the previous
+ * state; the gate itself (`GateChecker`) only reads the record. There is no
+ * idempotent replay: asking again always runs again, on the checkout as it is.
+ */
+export async function runGateChecksOperation(
+  root: string,
+  input: RunGateChecksInput,
+  onProgress: (line: string) => void = () => {},
+): Promise<OperationResult> {
+  const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
+  const before = directionForOperation(workspaceRoot, { itemId: input.itemId });
+  const subject = { itemId: input.itemId, operation: "run_gate_checks" };
+  const refuse = (reasonCode: string, reason: string, guidance?: RefusalGuidance) =>
+    rejected(workspaceRoot, before, reasonCode, reason, input, subject, guidance);
+  const stale = checkRevision(workspaceRoot, before, input, subject);
+  if (stale) return stale;
+  const item = loadWorkflow(workspaceRoot)?.items.find(
+    (candidate) => candidate.id === input.itemId,
+  );
+  if (!item) return refuse("ITEM_NOT_FOUND", "Item não encontrado.");
+  const actor = resolveOperationActor(
+    workspaceRoot,
+    (input.actor ?? "").trim(),
+    item,
+    input.executorId,
+  );
+  const ownsClaim =
+    Boolean(item.claimedBy) &&
+    item.claimedBy === actor &&
+    item.claimExecutorId === input.executorId;
+  if (!ownsClaim || !hasUnexpiredLease(item))
+    return refuse(
+      ownsClaim ? "CLAIM_EXPIRED" : "CLAIM_REQUIRED",
+      "Executar os comandos do gate exige o claim vigente do item, com actor e executor.",
+    );
+
+  const declared = new GateChecker(workspaceRoot).commandsGate(item);
+  const commands = declared?.gate.commands ?? [];
+  const workflowVersionId = declared?.workflowVersionId;
+  if (!declared || !workflowVersionId || commands.length === 0)
+    return refuse(
+      "GATE_CHECK_UNCONFIGURED",
+      `O gate de saída do estágio "${item.stage}" não declara comandos válidos na versão do fluxo deste item.`,
+    );
+  const gateId = declared.gate.id;
+
+  // LESSONS L04: every check comes before the first command and the first write.
+  const dataDir = getLetraDir(workspaceRoot);
+  const start = belongsToWorkspace(input.codeRoot, dataDir)
+    ? readCheckout(input.codeRoot)
+    : null;
+  if (!start)
+    return refuse(
+      "GATE_CHECKS_ROOT_INVALID",
+      "A pasta informada não é uma pasta deste workspace nem um worktree dela, ou não usa git com ao menos um commit.",
+    );
+  const dirtyGuidance = (hidden: string[]) => ({
+    nextCommand: hidden.length > 0 ? "git ls-files -v" : "git status --short",
+  });
+  // The usual `git status` does not show these, so the refusal has to name them.
+  const hiddenNote = (hidden: string[]) =>
+    hidden.length === 0
+      ? ""
+      : ` O git está marcado para não mostrar a mudança em: ${hidden.slice(0, 3).join(", ")}${hidden.length > 3 ? ` e mais ${hidden.length - 3}` : ""}. Desfaça a marca com "git update-index --no-assume-unchanged <arquivo>" ou "git update-index --no-skip-worktree <arquivo>" e faça o commit ou desfaça a mudança.`;
+  if (start.dirty)
+    return refuse(
+      "GATE_CHECKS_DIRTY",
+      `A pasta de código tem mudanças sem commit; os comandos testariam algo diferente do que será entregue.${hiddenNote(start.hidden)}`,
+      dirtyGuidance(start.hidden),
+    );
+
+  const startedAt = new Date().toISOString();
+  const results: GateCheckCommandResult[] = [];
+  for (const [index, command] of commands.entries()) {
+    const label = `[${index + 1}/${commands.length}] ${command.id}`;
+    onProgress(`${label}: em execução (limite de ${command.timeoutSeconds} s)`);
+    const outcome = await runGateCommand(command, start.root);
+    results.push({
+      id: command.id,
+      exitCode: outcome.exitCode,
+      ...(outcome.failure ? { failure: outcome.failure } : {}),
+      durationMs: outcome.durationMs,
+      outputTail: outputTail(outcome.output, start.root, process.env, outcome.truncated),
+    });
+    onProgress(
+      `${label}: ${outcome.exitCode === null ? (outcome.failure ?? "interrompido") : `código ${outcome.exitCode}`} em ${(outcome.durationMs / 1000).toFixed(1)} s`,
+    );
+    if (outcome.exitCode !== 0) break;
+  }
+  const record: GateCheckRecord = {
+    schemaVersion: "1",
+    gateId,
+    workflowVersionId,
+    commit: start.commit,
+    branch: start.branch,
+    root: start.root,
+    executorId: input.executorId,
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    outcome: results.every((entry) => entry.exitCode === 0) ? "passed" : "failed",
+    commands: results,
+  };
+  const failure = failedCommandVerdict(record);
+  const also = failure ? ` Além disso: ${failure.reason}` : "";
+
+  const end = readCheckout(start.root);
+  if (!end || end.commit !== start.commit || end.branch !== start.branch)
+    return refuse(
+      "GATE_CHECKS_COMMIT_CHANGED",
+      `O commit ou o branch da pasta mudou durante a execução; o resultado foi descartado.${also}`,
+      gateChecksGuidance(workspaceRoot, item, { reasonCode: "GATE_CHECKS_COMMIT_CHANGED" }, input),
+    );
+  if (end.dirty)
+    return refuse(
+      "GATE_CHECKS_DIRTY",
+      `A pasta de código ficou com mudanças sem commit durante a execução; o resultado foi descartado.${hiddenNote(end.hidden)}${also}`,
+      dirtyGuidance(end.hidden),
+    );
+
+  let recorded = false;
+  await retryBusy(() =>
+    operationalStore(workspaceRoot).apply({
+      decide: (current) => {
+        const now = current.workflow?.items.find(
+          (candidate) => candidate.id === item.id,
+        );
+        recorded =
+          now !== undefined &&
+          now.stage === item.stage &&
+          now.workflowVersionId === item.workflowVersionId &&
+          now.claimedBy === item.claimedBy &&
+          now.claimedAt === item.claimedAt &&
+          now.claimExecutorId === item.claimExecutorId;
+        if (!recorded || !current.workflow) return { result: undefined };
+        // LESSONS L06: the item as it is now, with only this gate's record replaced.
+        return {
+          result: undefined,
+          workflow: {
+            ...current.workflow,
+            updatedAt: record.finishedAt,
+            items: current.workflow.items.map((candidate) =>
+              candidate.id === item.id
+                ? { ...candidate, gateChecks: { ...candidate.gateChecks, [gateId]: record } }
+                : candidate,
+            ),
+          },
+        };
+      },
+    }),
+  );
+  if (!recorded)
+    return refuse(
+      "GATE_CHECKS_DISCARDED",
+      `O item mudou de estágio, de versão do fluxo ou de claim durante a execução; o resultado foi descartado.${also}`,
+    );
+
+  const after = directionForOperation(workspaceRoot, { itemId: input.itemId });
+  const shown: GateCheckRecord = { ...record, root: displayPath(record.root) };
+  if (failure) {
+    const refusal = rejected(
+      workspaceRoot,
+      after,
+      failure.reasonCode ?? "GATE_CHECKS_FAILED",
+      failure.reason ?? "Um comando do gate falhou.",
+      input,
+      subject,
+      gateChecksGuidance(workspaceRoot, item, failure, input),
+    );
+    return { ...refusal, beforeRevision: before.revision, gateChecks: shown };
+  }
+  const entry = audit(workspaceRoot, "agent_execution_event", before, {
+    outcome: "accepted",
+    reasonCode: "GATE_CHECKS_PASSED",
+    reason: input.reason,
+    actor: input.actor,
+    itemId: item.id,
+    details: { executorId: input.executorId, gateId, commit: record.commit, branch: record.branch },
+  });
+  return {
+    ...result(before, entry.id, "accepted", "GATE_CHECKS_PASSED", input.reason, after),
+    gateChecks: shown,
+  };
+}
+
 function securityPolicyFor(root: string): {
   blockOnCritical: boolean;
   blockOnHigh: boolean;
@@ -3955,9 +4215,11 @@ export async function requestTransitionOperation(
   const blockingGate = sourceDefinition?.gate?.blocking
     ? sourceDefinition.gate
     : null;
+  let gateCheckedCommit: string | undefined;
   if (blockingGate) {
     const checker = new GateChecker(workspaceRoot);
     const gateResult = checker.check(blockingGate.id, item);
+    gateCheckedCommit = gateResult.checkedCommit;
     if (blockingGate.type === "human") {
       const gateHint = targetDefinition?.activity?.gate;
       const reviewHint = targetDefinition?.activity?.review;
@@ -4000,6 +4262,7 @@ export async function requestTransitionOperation(
           `O gate "${blockingGate.name}" deve ser satisfeito antes da transição.`,
         input,
         subject,
+        gateChecksGuidance(workspaceRoot, item, gateResult, input),
       );
     }
   }
@@ -4104,6 +4367,7 @@ export async function requestTransitionOperation(
       to: target!.id,
       afterRevision: after.revision,
       administrativeOverride: input.force === true,
+      ...(gateCheckedCommit ? { gateCheckedCommit } : {}),
       ...(closedRunIds.length > 0 ? { closedRunIds } : {}),
       ...(closeRunsError ? { closeRunsError } : {}),
       pendingAcBypassed: input.force ? (before.pendingAC?.id ?? null) : null,
@@ -4543,6 +4807,7 @@ export function requestPassageOperation(
           },
     );
   }
+  let gateCheckedCommit: string | undefined;
   if (source.gate?.blocking && !humanRecipient) {
     const gate = new GateChecker(workspaceRoot).checkHandoffAllowed(
       source.gate.id,
@@ -4556,7 +4821,9 @@ export function requestPassageOperation(
         gate.reason ?? `O gate "${source.gate.name}" bloqueia a passagem.`,
         input,
         subject,
+        gateChecksGuidance(workspaceRoot, item, gate, input),
       );
+    gateCheckedCommit = gate.checkedCommit;
   }
   const activeRuns = readExecutionRuns(workspaceRoot).runs.filter(
     (run) => run.itemId === item.id && isRunActiveForDirection(run),
@@ -4771,6 +5038,7 @@ export function requestPassageOperation(
       executorId: input.executorId,
       runId: nextRun?.id,
       transactionId,
+      ...(gateCheckedCommit ? { gateCheckedCommit } : {}),
       ...(enteredEdge?.commitment === true ? { commitment: true } : {}),
       ...delegationDetails(workspaceRoot, input, enteredEdgePolicy),
     },

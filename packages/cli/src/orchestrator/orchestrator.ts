@@ -123,7 +123,9 @@ export class Orchestrator {
 		return null;
 	}
 
-	async emitHandoff(payload: HandoffPayload): Promise<{ success: boolean; reason?: string }> {
+	async emitHandoff(
+		payload: HandoffPayload,
+	): Promise<{ success: boolean; reason?: string; reasonCode?: string }> {
 		const workflow = loadWorkflow(this.root);
 		if (!workflow) {
 			return { success: false, reason: "No workflow found" };
@@ -140,10 +142,16 @@ export class Orchestrator {
 		}
 
 		const currentStage = workflow.stages.find((s) => s.id === item.stage);
-		if (currentStage?.gate) {
-			const gateResult = this.gateChecker.checkHandoffAllowed(currentStage.gate, item);
+		// ITEM-172: the item's version may declare a gate the live workflow does not carry.
+		const exitGate = this.gateChecker.stageGateId(item) ?? currentStage?.gate;
+		if (exitGate) {
+			const gateResult = this.gateChecker.checkHandoffAllowed(exitGate, item);
 			if (!gateResult.allowed) {
-				return { success: false, reason: gateResult.reason };
+				return {
+					success: false,
+					reason: gateResult.reason,
+					reasonCode: gateResult.reasonCode,
+				};
 			}
 		}
 
