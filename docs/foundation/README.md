@@ -9,7 +9,7 @@ Esta pasta é a fonte normativa única e versionada do desenvolvimento do Letra.
 | [GOVERNANCE.md](GOVERNANCE.md) | Hierarquia, autoridade, gates, autonomia e exceções |
 | [DECISION_REGISTER.md](DECISION_REGISTER.md) | Decisões constitucionais e índice dos ADRs |
 | [exceptions/](exceptions/README.md) | Registro de exceções aprovadas |
-| [../process/](../process/SESSION_PROTOCOL.md) | Protocolo de sessão, checklist de conformidade, SDLC de referência, critérios de workflow |
+| [../process/](../process/SESSION_PROTOCOL.md) | Protocolo de sessão, checklist de conformidade, SDLC de referência, critérios de workflow, [release](../process/RELEASE.md) |
 | [../templates/](../templates/ADR_TEMPLATE.md) | Modelos de ADR, exceção e especificação |
 
 ## Hierarquia
