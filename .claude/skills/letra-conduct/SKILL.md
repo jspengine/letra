@@ -52,20 +52,33 @@ Siga `.agents/skills/letra-implement/SKILL.md`. Rode typecheck, testes e Biome v
 
 ## 3. Revisar com o Codex
 
-1. Crie um worktree só para a revisão, no commit entregue.
-2. Escreva o pedido com: item, papel `reviewer`, commit, base e a ordem de seguir `.agents/skills/letra-review/SKILL.md`. Não inclua a sua opinião sobre o código nem o que você espera que ele encontre.
-3. Chame o Codex e confira o relatório com `node .agents/skills/letra-review/scripts/check-verdict.mjs <relatório>`. Código de saída 1 significa bloco inválido. Depois leia o `verdict` do bloco JSON e confira na direção que o Letra registrou o resultado.
+A revisão segue `.agents/skills/letra-review/SKILL.md`, uma etapa por sessão do Codex. O veredito sai de um programa, não da sua leitura.
 
-Uma reprovação com um só achado não quer dizer que o resto foi conferido: em teste, o Codex parou no primeiro defeito e deixou passar outros mais graves. Só aceite uma aprovação em que todos os critérios estejam como `met`, cada um com a sua prova, ou como `accepted-pending`, com a decisão humana citada. Critério `unchecked` pede nova revisão, só dos que faltam.
+1. Crie um worktree só para a revisão, no commit entregue, e instale as dependências. A pasta da revisão é `.tmp/review-<rodada>`, dentro dele: o git a ignora e a sandbox do Codex consegue gravar ali.
+2. Rode você mesmo a etapa `quality`, na raiz desse worktree. É um programa e não emite opinião:
 
-- **`approved`:** siga para a segurança.
-- **`rejected`:** volte ao passo 2 com o relatório inteiro. Cada rodada de revisão é um processo novo, sem o histórico da anterior.
-- **`blocked`:** não deu para revisar. É uma parada e não conta como reprovação.
-- **Bloco inválido ou ausente:** repita uma vez. Se continuar, é uma parada.
+   ```bash
+   node .agents/skills/letra-review/scripts/quality.mjs --base <base> --out <pasta-da-revisão> --item ITEM-X
+   ```
+
+3. Chame o Codex para a etapa `main`, que grava `main.json`.
+4. Se `risk.applies` for `true` em `main.json`, chame uma sessão nova para cada uma destas etapas: `state`, `interruption` e `inputs`. Não diga a nenhuma o que as outras acharam.
+5. Rode `node .agents/skills/letra-review/scripts/merge.mjs <pasta-da-revisão>`. Ele grava `verdict.json` e `report.md`.
+6. Se o resultado for aprovado ou reprovado, chame o Codex uma última vez, como `reviewer`, para registrá-lo no Letra a partir de `report.md`. Confira na direção que ele foi registrado.
+
+Em cada pedido de etapa, escreva só: item, papel `reviewer`, commit, base, nome da etapa, pasta da revisão e a ordem de seguir a skill. Não inclua a sua opinião sobre o código nem o que você espera que ele encontre. As etapas não escrevem no Letra, então chame-as sem as linhas `approval_mode`: elas são só para a chamada que registra.
+
+O código de saída do `merge.mjs` decide o próximo passo:
+
+- **0, aprovado:** siga para a segurança.
+- **1, reprovado:** volte ao passo 2 com o `report.md` inteiro. No registro, o retrabalho leva um critério por `group`. A próxima rodada começa do zero, com sessões novas.
+- **2, bloqueado:** leia `blockedReason`. Se uma etapa faltou ou gravou um arquivo inválido, repita só essa etapa, uma vez. Se continuar bloqueado, é uma parada. Bloqueio não conta como reprovação.
+
+`suggestions` são defeitos que a base já tinha, e `limits` é o que não deu para conferir. Nenhum dos dois reprova. Guarde-os para mostrar no gate e não crie itens a partir deles.
 
 ## 4. Analisar a segurança com o Codex
 
-Faça como na revisão, em outro processo, com o papel `security` e `.agents/skills/letra-security/SKILL.md`. Se o parecer pedir retrabalho, volte ao passo 2.
+Crie outra sessão, com o papel `security`, no mesmo commit, e mande seguir `.agents/skills/letra-security/SKILL.md`. Confira na direção que o parecer foi registrado. Se ele pedir retrabalho, volte ao passo 2.
 
 ## 5. Parar no gate
 
@@ -73,6 +86,7 @@ Com o parecer liberado, deixe o item no estágio de segurança. Não faça passa
 
 - o que mudou, em duas ou três linhas, e o link do PR;
 - as rodadas de revisão e o que cada uma corrigiu;
+- `suggestions` e `limits` da última revisão, para a pessoa decidir se algo vira item;
 - testes que falharam, foram pulados ou não rodaram;
 - a decisão que falta e a sua recomendação.
 
