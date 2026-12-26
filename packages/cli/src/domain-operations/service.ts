@@ -4222,7 +4222,8 @@ export function requestPassageOperation(
   let sameStageHandoff = source.id === requestedTarget.id;
   let passageEdge = (source.transitions ?? []).find((edge) => edge.target === requestedTarget.id);
   let timeoutWaitHuman = false;
-  let repetitionState = (item.repetitionState && typeof item.repetitionState === "object" && !Array.isArray(item.repetitionState) ? item.repetitionState : {}) as Record<string, unknown>;
+  const initialRepetitionState = (item.repetitionState && typeof item.repetitionState === "object" && !Array.isArray(item.repetitionState) ? item.repetitionState : {}) as Record<string, unknown>;
+  let repetitionState = initialRepetitionState;
   if (!sameStageHandoff && passageEdge) {
     const repetitionVersionId = item.workflowVersionId ?? activeFlow.workflowVersionId ?? "unversioned";
     const repetition = evaluateTransitionRepetition({
@@ -4261,11 +4262,20 @@ export function requestPassageOperation(
       sameStageHandoff = false;
     }
   }
-  if (!sameStageHandoff && before.pendingAC && passageEdge?.allowPendingAcceptanceCriteria !== true)
-    return rejected(workspaceRoot, before, "PENDING_ACCEPTANCE_CRITERIA", `O item ainda possui o critério pendente ${before.pendingAC.id}; esta aresta não permite passagem com AC pendente.`, input, subject);
   const blockingHumanGate = Boolean(
     source.gate?.blocking && source.gate.type === "human",
   );
+  // Asking a person to decide is not the decision: the item waits in the gate's
+  // own stage, and only `gate-decision` moves it. Nothing was traversed, so the
+  // edge's repetition state stays as it was.
+  if (humanRecipient && blockingHumanGate && !sameStageHandoff && passageEdge) {
+    target = source;
+    targetStageId = source.id;
+    sameStageHandoff = true;
+    repetitionState = initialRepetitionState;
+  }
+  if (!sameStageHandoff && before.pendingAC && passageEdge?.allowPendingAcceptanceCriteria !== true)
+    return rejected(workspaceRoot, before, "PENDING_ACCEPTANCE_CRITERIA", `O item ainda possui o critério pendente ${before.pendingAC.id}; esta aresta não permite passagem com AC pendente.`, input, subject);
   if (
     !sameStageHandoff &&
     !(source.transitions ?? []).some((edge) => edge.target === target.id)

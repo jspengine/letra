@@ -2260,6 +2260,99 @@ it("allows a backward correction via rework operation without the destination ex
 		expect(readExecutionRuns(root).runs[0]).toMatchObject({ gateDecisions: [{ gateId: "human-review", decision: "approve", decidedBy: "human:owner" }] });
 	});
 
+	describe("passage addressed to a person at a blocking human gate", () => {
+		/** An item claimed in `code`, whose blocking human gate leads to `next` (a role's stage or the end). */
+		function humanGateFixture(next: "review" | "done", { acDone = true } = {}) {
+			const root = fixture();
+			configureHarness(root);
+			configurePassageRuntimeBindings(root);
+			const gatesDir = join(fixtureDir(root), "harness", "v0.2.0", "gates");
+			mkdirSync(gatesDir, { recursive: true });
+			writeFileSync(join(gatesDir, "human-review.yaml"), `id: human-review\nname: Human Review\ntype: human\nblocking: true\nblocksHandoff: true\ndescription: Explicit human approval\ndecisions:\n  approve: ${next}\n`);
+			const rolesDir = join(fixtureDir(root), "harness", "v0.2.0", "roles");
+			writeFileSync(join(rolesDir, "implementer.yaml"), "id: implementer\nlabel: Implementer\nallowedStages:\n  - code\ncapabilities:\n  - read_code\n  - write_code\n  - run_tests\n");
+			writeFileSync(join(rolesDir, "reviewer.yaml"), "id: reviewer\nlabel: Reviewer\nallowedStages:\n  - review\ncapabilities:\n  - read_code\n  - review_code\n  - run_tests\n");
+			const created = createWorkflowDefinition(root, {
+				name: "Human gate",
+				actor: "human:owner",
+				content: {
+					name: "Human gate",
+					initialStageId: "code",
+					stages: [
+						{ id: "code", allow: ["implementer"], gate: "human-review", transitions: [{ target: next }] },
+						...(next === "review" ? [{ id: "review", allow: ["reviewer"], transitions: [{ target: "done" }] }] : []),
+						{ id: "done", final: true },
+					],
+				},
+			});
+			const published = publishSigned(root, created.definition.id, { expectedRevision: 1, actor: "human:owner", reason: "Publish human gate workflow." });
+			const workflowPath = join(fixtureDir(root), "workflow.json");
+			const workflow = JSON.parse(readFileSync(workflowPath, "utf8"));
+			Object.assign(workflow.items[0], { workflowVersionId: published.id, workflowVersionNumber: published.number, claimedBy: "implementer", claimExecutorId: "codex", claimCapability: "write_code", claimExpiresAt: new Date(Date.now() + 60_000).toISOString() });
+			writeFileSync(workflowPath, JSON.stringify(workflow, null, 2));
+			if (acDone) {
+				const specPath = join(fixtureDir(root), "specs", "controlled-operation", "spec.md");
+				writeFileSync(specPath, readFileSync(specPath, "utf8").replace("- [ ] **AC1", "- [x] **AC1"));
+			}
+			const now = new Date().toISOString();
+			const runId = "run-human-recipient";
+			createExecutionRun(root, {
+				id: runId, workspaceId: fixtureDir(root), itemId: "ITEM-1",
+				binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" },
+				authorization: { kind: "manual", actorId: "human:owner", referenceId: "fixture", grantedAt: now, revision: "sha256:fixture" },
+				workflowVersionId: published.id, workflowStageId: "code",
+				cycle: { number: 1, startedAt: now, endedAt: null },
+				lease: { expiresAt: new Date(Date.now() + 60_000).toISOString(), heartbeatAt: null, ttlMinutes: 1 },
+				revision: 1, directionRevision: "sha256:fixture", createdAt: now, updatedAt: now,
+				result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running",
+			});
+			const ask = (over: Partial<Parameters<typeof requestPassageOperation>[1]> = {}) =>
+				requestPassageOperation(root, {
+					itemId: "ITEM-1", targetStageId: next, to: "human", actor: "implementer", executorId: "codex", runId,
+					summary: "Waiting for approval", evidence: ["tests passed"],
+					expectedRevision: resolveDirection(root, { runId, executorId: "codex" }).revision,
+					reason: "Ask a person to approve.", ...over,
+				});
+			const item = () => JSON.parse(readFileSync(workflowPath, "utf8")).items[0];
+			return { root, runId, ask, item };
+		}
+
+		it.each([
+			["review", "human"],
+			["done", "human"],
+			["done", "human:owner"],
+		] as const)("keeps the item in its stage when the target is %s and the recipient is %s", (next, to) => {
+			const { root, runId, ask, item } = humanGateFixture(next);
+			expect(ask({ to })).toMatchObject({ outcome: "accepted", reasonCode: "HUMAN_GATE_WAITING", nextDirection: { item: { stage: "code" }, run: { id: runId, status: "waiting-human" } } });
+			expect(item()).toMatchObject({ stage: "code", handoff: { from: "implementer", to } });
+			expect(item().claimedBy).toBeUndefined();
+			expect(readExecutionRuns(root).runs[0]).toMatchObject({ status: "waiting-human", workflowStageId: "code", gateDecisions: [] });
+		});
+
+		it.each(["review", "done"] as const)("moves the item to %s only with the human decision", async (next) => {
+			const { root, runId, ask, item } = humanGateFixture(next);
+			ask();
+			const current = resolveDirection(root, { runId });
+			const decision = { itemId: "ITEM-1", decision: "approve" as const, actor: "human:owner", expectedRevision: current.revision, reason: "Approved." };
+			const proof = signLocalOperation(root, decision.actor, "gate.decision", { itemId: decision.itemId, decision: decision.decision, expectedRevision: decision.expectedRevision, reason: decision.reason });
+			expect(await decideGateOperation(root, { ...decision, proof })).toMatchObject({ outcome: "accepted", reasonCode: "GATE_DECISION_RECORDED" });
+			expect(item().stage).toBe(next);
+			expect(readExecutionRuns(root).runs[0]).toMatchObject({ status: next === "done" ? "completed" : "queued", gateDecisions: [{ gateId: "human-review", decision: "approve", decidedBy: "human:owner" }] });
+		});
+
+		it("asks for approval with criteria still pending, since nothing leaves the stage", () => {
+			const { ask, item } = humanGateFixture("review", { acDone: false });
+			expect(ask()).toMatchObject({ outcome: "accepted", reasonCode: "HUMAN_GATE_WAITING" });
+			expect(item().stage).toBe("code");
+		});
+
+		it("still refuses a destination the workflow does not configure", () => {
+			const { ask, item } = humanGateFixture("review");
+			expect(ask({ targetStageId: "done" })).toMatchObject({ outcome: "rejected", reasonCode: "TRANSITION_NOT_CONFIGURED" });
+			expect(item().stage).toBe("code");
+		});
+	});
+
 	it("runs validation through the shared service and audits its result", async () => {
 		const root = fixture();
 		const before = resolveAgentDirection(root, "ITEM-1");
