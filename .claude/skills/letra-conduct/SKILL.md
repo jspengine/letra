@@ -40,6 +40,12 @@ AI_AGENT=codex codex exec -C <worktree-de-leitura> --sandbox workspace-write \
 - Sem ninguém para responder, o Codex cancela a chamada que pediria aprovação. As linhas `approval_mode` liberam só essas quatro operações do Letra, só nessa chamada. Na segurança, acrescente `security_review`. Nunca libere o servidor inteiro nem uma operação de decisão de gate.
 - Cada chamada é uma sessão nova para o Letra. No pedido, mande o Codex informar sempre o mesmo `executorId`, um por papel e item, como `codex:reviewer-ITEM-X`. Nunca use esse id para uma operação sua: o Letra confia no valor declarado, e isso apagaria a separação entre autor e revisor.
 
+O código de saída 0 do Codex não prova que ele trabalhou: confira o relatório e a direção. No Windows, se os comandos dele falharem:
+
+- **`approval request failed` em todo comando:** falta a configuração de sandbox do Windows. Passe `-c windows.sandbox="elevated"` e não use `--ignore-user-config`.
+- **`dubious ownership` no git:** aponte `GIT_CONFIG_GLOBAL`, só nessa chamada, para um arquivo temporário com `safe.directory` do worktree. Não altere a configuração global da pessoa.
+- **`npm` bloqueado no PowerShell:** use `npm.cmd`.
+
 ## 2. Implementar
 
 Siga `.agents/skills/letra-implement/SKILL.md`. Rode typecheck, testes e Biome você mesmo e corrija até passar. Faça o commit, envie a branch e abra o PR como rascunho, se ainda não existir. Depois passe o item para revisão.
