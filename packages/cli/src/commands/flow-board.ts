@@ -1,3 +1,4 @@
+import { itemsWithoutWorkflowStage } from "../flow-definition/items-without-stage.js";
 import { normalizeStageZone } from "@letra/types";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -58,7 +59,12 @@ export function flowBoard(root: string): void {
 		console.log(`    ${chalk.cyan("letra flow backlog add <desc>")}\n`);
 	}
 
-	const boardStages = resolveBoardStages(workflow, resolveActiveFlow(root).flow?.stages);
+	const withoutStage = new Set(itemsWithoutWorkflowStage(root, workflow));
+	const boardStages = resolveBoardStages({
+		...workflow, items: workflow.items.filter((item) => !withoutStage.has(item.id)),
+	}, resolveActiveFlow(root).flow?.stages);
+	const unplaced = { id: "", name: "Sem coluna", order: boardStages.length };
+	if (withoutStage.size) boardStages.push(unplaced);
 
 	// Load health alerts for badge display
 	const healthPath = join(getLetraDir(root), "health-record.json");
@@ -87,7 +93,7 @@ export function flowBoard(root: string): void {
 	}
 
 	for (const item of workflow.items) {
-		const list = itemsByStage.get(item.stage);
+		const list = itemsByStage.get(withoutStage.has(item.id) ? unplaced.id : item.stage);
 		if (list) list.push(item);
 	}
 
@@ -131,11 +137,13 @@ export function flowBoard(root: string): void {
 				specInfo = chalk.yellow("⚠sem");
 			}
 
+			const lastMigration = item.workflowMigrationHistory?.at(-1);
+			const migrationLabel = lastMigration ? ` Última migração: ${lastMigration.fromStageId} → ${lastMigration.toStageId}` : "";
 			const alertCount = itemAlerts.get(item.id) || 0;
 			const alertBadge = alertCount > 0 ? chalk.red(` ⚠${alertCount}`) : "";
 
 			console.log(
-				`    ${chalk.cyan(item.id.padEnd(7))} ${desc} ${claimIcon}${specInfo}${alertBadge} ${chalk.gray(ageLabel(item.createdAt))}`,
+				`    ${chalk.cyan(item.id.padEnd(7))} ${desc} ${claimIcon}${specInfo}${alertBadge} ${chalk.gray(ageLabel(item.createdAt))}${migrationLabel}`,
 			);
 		}
 

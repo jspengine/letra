@@ -8,7 +8,7 @@ import { AGENT_PROFILE_TOOLS, HUMAN_BOUND_TOOLS, createLetraMcpServer } from "./
 import { loadSessionLog } from "../session-log.js";
 import { resolveAgentDirection } from "../agent-direction/service.js";
 import { resolveLocalIdentity } from "../identity/service.js";
-import { listWorkflowVersions } from "../workflow-versions/service.js";
+import { createWorkflowDefinition, listWorkflowVersions } from "../workflow-versions/service.js";
 import { publishSigned } from "../test/publish-signed.js";
 import { fixtureDir, useWorkspaceFixture } from "../test/workspace-fixture.js";
 
@@ -203,6 +203,40 @@ describe("Letra MCP read-only server", () => {
 		}
 	});
 
+	it("ITEM-126: fornece a prévia ao agente e reserva a aplicação ao humano", async () => {
+		const root = fixture();
+		const actor = resolveLocalIdentity(root).id;
+		const { definition } = createWorkflowDefinition(root, {
+			name: "Migração", actor,
+			content: { name: "Migração", initialStageId: "build", stages: [
+				{ id: "build", transitions: [{ target: "review" }] },
+				{ id: "review", transitions: [{ target: "done" }] },
+				{ id: "done", final: true },
+			] },
+		});
+		const version = publishSigned(root, definition.id, { expectedRevision: 1, actor, reason: "v1" });
+		const server = createLetraMcpServer(root, { profile: "agent" });
+		const client = new Client({ name: "agente-migração", version: "1.0.0" });
+		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+		await server.connect(serverTransport);
+		await client.connect(clientTransport);
+		try {
+			const args = { fromStage: "build", map: ["build=review"], reason: "Reorganizar fluxo" };
+			const preview = toolJson(await client.callTool({ name: "migrate_items", arguments: args }));
+			expect(preview).toMatchObject({ outcome: "preview", items: [{ toWorkflowVersionId: version.id }] });
+			const refused = toolJson(await client.callTool({ name: "migrate_items", arguments: {
+				...args, apply: true, expectedRevision: preview.revision,
+			} }));
+			expect(refused).toMatchObject({
+				outcome: "rejected", humanRequired: true,
+				recoveryActions: [expect.stringContaining(`--expected-revision "${preview.revision}" --apply`)],
+			});
+		} finally {
+			await client.close();
+			await server.close();
+		}
+	});
+
 	it("exposes direction, active spec and health through tools and resources", async () => {
 		const root = fixture();
 		const server = createLetraMcpServer(root);
@@ -227,6 +261,7 @@ describe("Letra MCP read-only server", () => {
 						"get_spec_catalog",
 						"load_reference",
 						"next_work",
+						"migrate_items",
 						"claim",
 						"create_item",
 						"update_item",
@@ -251,14 +286,14 @@ describe("Letra MCP read-only server", () => {
 					]);
 					expect(
 						tools.tools.filter((tool) => tool.annotations?.readOnlyHint === true).length,
-				).toBe(15);
+				).toBe(16);
 			expect(
 						tools.tools.filter((tool) => tool.annotations?.readOnlyHint === false).length,
 				).toBe(18);
 			expect(
 						tools.tools.filter((tool) => tool.inputSchema?.additionalProperties === false)
 						.length,
-				).toBe(26);
+				).toBe(27);
 
 			const direction = toolJson(
 				await client.callTool({ name: "get_direction", arguments: { itemId: "ITEM-1" } }),

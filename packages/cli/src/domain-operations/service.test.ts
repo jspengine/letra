@@ -1,3 +1,5 @@
+import { flowBoard } from "../commands/flow-board.js";
+import { prepareInitialWorkflowVersion } from "../workflow-versions/bootstrap.js";
 import { resolveLocalIdentity } from "../identity/service.js";
 import { publishSigned } from "../test/publish-signed.js";
 import { existsSync, mkdtempSync, mkdirSync, cpSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
@@ -6,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveAgentDirection, resolveDirection } from "../agent-direction/service.js";
 import { clearWorkspaceCache, getLetraDir } from "../workspace/resolver.js";
+import { operationalStore } from "../storage/index.js";
 import { loadSessionLog } from "../session-log.js";
 import {
 	completeAcOperation,
@@ -23,6 +26,8 @@ import {
 	recordExecutionEvent,
 	runSecurityReviewOperation,
 	decideGateOperation,
+	migrateItemsOperation,
+	migrationItemsSignedDetails,
 	migrateRunWorkflowOperation,
 } from "./service.js";
 import operationCommand from "../commands/operation.js";
@@ -932,6 +937,249 @@ describe("domain operations", () => {
 		const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 		expect(() => commitWorkspaceTransaction(root, { transactionId: randomUUID(), writes: [{ path: workflowPath, expectedHash: sha(workflowBefore), contents: JSON.stringify(workflow, null, 2) }, { path: runsPath, expectedHash: sha(staleRuns), contents: staleRuns }], validate: () => undefined })).toThrow("WORKSPACE_TRANSACTION_CAS_CONFLICT");
 		expect(readFileSync(workflowPath, "utf8")).toBe(workflowBefore);
+	});
+
+	it("ITEM-126 AC1: prevê a migração sem gravar estado ou auditoria", () => {
+		const root = fixture();
+		const actor = "human:owner";
+		const definition = createWorkflowDefinition(root, {
+			name: "Migração",
+			actor,
+			content: { name: "Migração", initialStageId: "code", stages: [
+				{ id: "code", transitions: [{ target: "review" }] },
+				{ id: "review", transitions: [{ target: "done" }] },
+				{ id: "done", final: true },
+			] },
+		});
+		const v1 = publishSigned(root, definition.definition.id, { expectedRevision: 1, actor, reason: "v1" });
+		const store = operationalStore(root);
+		store.apply({ transactionId: "pin-item", decide: (current) => {
+			const workflow = current.workflow!;
+			return { workflow: { ...workflow, items: workflow.items.map((item) => ({
+				...item, workflowVersionId: v1.id, workflowVersionNumber: 1,
+			})) }, result: undefined };
+		} });
+		const before = store.read();
+		const preview = migrateItemsOperation(root, {
+			fromStage: "code",
+			map: ["code=review"],
+			reason: "Reabrir a triagem",
+		});
+		expect(preview).toMatchObject({
+			outcome: "preview",
+			items: [{ itemId: "ITEM-1", fromStageId: "code", toStageId: "review", releasedClaim: null, closedRuns: [] }],
+		});
+		expect(operationalStore(root).read()).toEqual(before);
+		expect(migrateItemsOperation(root, {
+			fromStage: "code",
+			map: ["code=review"],
+			reason: "Reabrir a triagem",
+		})).toEqual(preview);
+	});
+
+	it.each([["code", "review"], ["draft", "editing"]])(
+		"ITEM-126 AC2: aplica e audita o lote de %s para %s em uma transação",
+		(fromStage, toStage) => {
+			const root = fixture();
+			const actor = "human:owner";
+			const definition = createWorkflowDefinition(root, {
+				name: "Migração",
+				actor,
+				content: { name: "Migração", initialStageId: fromStage, stages: [
+						{ id: fromStage, transitions: [{ target: toStage }] },
+						{ id: toStage, transitions: [{ target: "done" }] },
+						{ id: "done", final: true },
+				] },
+			});
+			const v1 = publishSigned(root, definition.definition.id, { expectedRevision: 1, actor, reason: "v1" });
+			const store = operationalStore(root);
+			store.apply({ transactionId: "pin-item", decide: (current) => {
+				const workflow = current.workflow!;
+				return { workflow: { ...workflow, items: [...workflow.items, { ...workflow.items[0], id: "ITEM-2" }].map((item) => ({
+						...item, stage: fromStage, workflowVersionId: v1.id, workflowVersionNumber: 1, claimedBy: "implementer",
+					handoff: { from: "planner", to: "implementer", summary: "Revisar", evidence: [], timestamp: item.createdAt, expiresAt: item.createdAt },
+				})) }, result: undefined };
+			} });
+			createWorkflowDraft(root, definition.definition.id, actor, 1);
+			const v2 = publishSigned(root, definition.definition.id, { expectedRevision: 1, actor, reason: "v2" });
+			const now = new Date().toISOString();
+			createExecutionRun(root, {
+				id: "run-item-migration", workspaceId: fixtureDir(root), itemId: "ITEM-1",
+				binding: { actorId: "implementer", identityId: "implementer", roleId: "implementer", executorId: "codex" },
+				authorization: { kind: "manual", actorId: actor, referenceId: "grant", grantedAt: now, revision: "sha256:grant" },
+				workflowVersionId: v1.id, workflowStageId: fromStage, cycle: { number: 1, startedAt: now, endedAt: null },
+				lease: null, revision: 1, directionRevision: "sha256:direction", createdAt: now, updatedAt: now,
+				result: null, handoffs: [], gateDecisions: [], evidence: [], status: "running",
+			});
+			const input = { fromStage, map: [`${fromStage}=${toStage}`], toVersion: v2.id, reason: "Reorganizar o fluxo" };
+			const preview = migrateItemsOperation(root, input);
+			expect(preview.outcome).toBe("preview");
+			if (preview.outcome !== "preview") throw new Error("Prévia recusada");
+			const apply = { ...input, apply: true, actor, expectedRevision: preview.revision };
+			const proof = signLocalOperation(root, actor, "items.migrate", migrationItemsSignedDetails(apply));
+			const before = store.read();
+			const beforeAudit = loadSessionLog(root);
+			setWorkspaceTransactionFailureInjectorForTests(() => { throw new Error("Falha antes do commit"); });
+			try {
+				expect(migrateItemsOperation(root, { ...apply, proof })).toMatchObject({ outcome: "rejected" });
+			} finally {
+				setWorkspaceTransactionFailureInjectorForTests(undefined);
+			}
+			expect(store.read()).toEqual(before);
+			expect(loadSessionLog(root)).toEqual(beforeAudit);
+			const retryProof = signLocalOperation(root, actor, "items.migrate", migrationItemsSignedDetails(apply));
+			const output = migrateItemsOperation(root, { ...apply, proof: retryProof });
+			expect(output).toMatchObject({ outcome: "accepted", reasonCode: "ITEMS_MIGRATED" });
+			const state = store.read();
+			expect(state.workflow?.items[0]).toMatchObject({
+				stage: toStage, workflowVersionId: v2.id, workflowVersionNumber: 2, spec: "controlled-operation",
+				workflowMigrationHistory: [{ fromStageId: fromStage, toStageId: toStage, actorId: actor, reason: input.reason }],
+			});
+			expect(state.workflow?.items[0].claimedBy).toBeUndefined();
+			expect(state.workflow?.items[0].handoff).toBeUndefined();
+			expect(state.runs[0]).toMatchObject({
+				status: "completed", workflowVersionId: v1.id, workflowStageId: fromStage, result: { summary: input.reason },
+			});
+			const audit = loadSessionLog(root).entries.filter((entry) => entry.details?.reasonCode === "ITEMS_MIGRATED");
+			expect(state.workflow?.items.map((item) => item.stage)).toEqual([toStage, toStage]);
+			expect(audit).toHaveLength(2);
+			expect(new Set(audit.map((entry) => entry.details?.batchId))).toEqual(
+				new Set([state.workflow?.items[0].workflowMigrationHistory?.[0].batchId]),
+			);
+		},
+	);
+
+	it("ITEM-126 AC3: lista todos os itens inválidos e recusa uma prévia desatualizada", () => {
+		const root = fixture();
+		const actor = "human:owner";
+		const definition = createWorkflowDefinition(root, {
+			name: "Migração", actor,
+			content: { name: "Migração", initialStageId: "code", stages: [
+				{ id: "code", transitions: [{ target: "review" }] },
+				{ id: "review", transitions: [{ target: "done" }] },
+				{ id: "done", final: true },
+			] },
+		});
+		const v1 = publishSigned(root, definition.definition.id, { expectedRevision: 1, actor, reason: "v1" });
+		const store = operationalStore(root);
+		store.apply({ decide: ({ workflow }) => ({ result: undefined, workflow: {
+			...workflow!, items: [1, 2, 3].map((number) => ({
+				...workflow!.items[0], id: `ITEM-${number}`, stage: number === 3 ? "removed" : "code",
+				workflowVersionId: v1.id, workflowVersionNumber: 1,
+			})),
+		} }) });
+		const before = store.read();
+		const input = { itemId: ["ITEM-1", "ITEM-2", "ITEM-3"], map: ["code=done"], reason: "Corrigir estágios" };
+		expect(migrateItemsOperation(root, input)).toMatchObject({
+			outcome: "rejected", issues: [{ itemId: "ITEM-1" }, { itemId: "ITEM-2" }, { itemId: "ITEM-3" }],
+		});
+		expect(store.read()).toEqual(before);
+		const valid = { ...input, map: ["code=review", "removed=review"] };
+		const preview = migrateItemsOperation(root, valid);
+		if (preview.outcome !== "preview") throw new Error("Prévia recusada");
+		const apply = { ...valid, apply: true, actor, expectedRevision: preview.revision };
+		const proof = signLocalOperation(root, actor, "items.migrate", migrationItemsSignedDetails(apply));
+		store.apply({ decide: ({ workflow }) => ({ result: undefined, workflow: {
+			...workflow!, items: workflow!.items.map((item) => ({ ...item, claimedBy: "implementer" })),
+		} }) });
+		const changed = store.read();
+		expect(migrateItemsOperation(root, { ...apply, proof })).toMatchObject({
+			outcome: "rejected", reasonCode: "DIRECTION_STALE",
+			issues: [{ itemId: "ITEM-1" }, { itemId: "ITEM-2" }, { itemId: "ITEM-3" }],
+		});
+		expect(store.read()).toEqual(changed);
+	});
+
+	it("ITEM-126 AC4: o agente recebe o comando de aplicação para o humano", () => {
+		const root = fixture();
+		const result = migrateItemsOperation(root, {
+			fromStage: "code", map: ["code=review"], reason: "Reorganizar",
+			apply: true, expectedRevision: "sha256:previa", actor: "mcp:codex",
+		});
+		expect(result).toMatchObject({
+			outcome: "rejected", humanRequired: true, reasonCode: "SIGNED_OPERATION_REQUIRED",
+			recoveryActions: [expect.stringContaining("letra operation migrate-items")],
+		});
+	});
+
+	it("ITEM-126 AC5: volta de code para backlog no flow-main v2 sem informar versão", async () => {
+		const root = fixture();
+		const actor = "human:owner";
+		const store = operationalStore(root);
+		store.apply({ decide: ({ workflow }) => ({ result: undefined, workflow: {
+			...workflow!, template: "flow-main", harnessVersion: "v0.2.0",
+		} }) });
+		const template = prepareInitialWorkflowVersion(root);
+		if (template.status !== "ready") throw new Error("Template flow-main indisponível");
+		const definition = createWorkflowDefinition(root, { name: "flow-main", actor, content: template.content });
+		publishSigned(root, definition.definition.id, { expectedRevision: 1, actor, reason: "v1" });
+		createWorkflowDraft(root, definition.definition.id, actor, 1);
+		const v2 = publishSigned(root, definition.definition.id, { expectedRevision: 1, actor, reason: "v2" });
+		expect(v2.content.stages.find((stage) => stage.id === "code")?.transitions?.map((edge) => edge.target)).not.toContain("backlog");
+		store.apply({ decide: ({ workflow }) => ({ result: undefined, workflow: {
+			...workflow!, items: workflow!.items.map((item) => ({
+				...item, workflowVersionId: v2.id, workflowVersionNumber: 2,
+			})),
+		} }) });
+		const args = ["migrate-items", "--from-stage", "code", "--map", "code=backlog", "--reason", "Reabrir triagem"];
+		const cwd = process.cwd();
+		let output = "";
+		const stdout = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+			output += String(chunk);
+			return true;
+		});
+		const originalExitCode = process.exitCode;
+		setHumanPresenceConfirmerForTests(async () => null);
+		try {
+			process.chdir(root);
+			await operationCommand().parseAsync(args, { from: "user" });
+			const preview = JSON.parse(output);
+			expect(preview).toMatchObject({ outcome: "preview", items: [{ toWorkflowVersionId: v2.id }] });
+			output = "";
+			await operationCommand().parseAsync([...args, "--apply", "--expected-revision", preview.revision], { from: "user" });
+			expect(JSON.parse(output)).toMatchObject({ outcome: "accepted" });
+		} finally {
+			process.chdir(cwd);
+			process.exitCode = originalExitCode;
+			stdout.mockRestore();
+		}
+		expect(store.read().workflow?.items[0]).toMatchObject({ stage: "backlog", workflowVersionId: v2.id, workflowVersionNumber: 2 });
+	});
+
+	it("ITEM-126 AC6: direção e board exibem migração e estágio ausente da versão fixada", () => {
+		const root = fixture();
+		const actor = "human:owner";
+		const { definition } = createWorkflowDefinition(root, {
+			name: "Migração", actor, content: { name: "Migração", initialStageId: "code", stages: [
+				{ id: "code", transitions: [{ target: "done" }] }, { id: "done", final: true },
+			] },
+		});
+		const version = publishSigned(root, definition.id, { expectedRevision: 1, actor, reason: "v1" });
+		const migration = {
+			batchId: "lote", fromStageId: "code", toStageId: "review", fromWorkflowVersionId: version.id,
+			toWorkflowVersionId: version.id, actorId: actor, reason: "Reorganizar", migratedAt: "2026-12-16T12:00:00Z",
+		};
+		operationalStore(root).apply({ decide: ({ workflow }) => ({ result: undefined, workflow: {
+			...workflow!, items: workflow!.items.map((item) => ({
+				...item, stage: "review", workflowVersionId: version.id, workflowVersionNumber: 1,
+				workflowMigrationHistory: [migration],
+			})),
+		} }) });
+		expect(resolveDirection(root, { itemId: "ITEM-1" })).toMatchObject({
+			item: { lastMigration: migration },
+			warnings: expect.arrayContaining([expect.objectContaining({
+				code: "ITEM_STAGE_NOT_IN_VERSION",
+				message: expect.stringContaining("letra operation migrate-items"),
+			})]),
+		});
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		try {
+			flowBoard(root);
+			expect(log).toHaveBeenCalledWith(expect.stringContaining("Sem coluna"));
+			expect(log).toHaveBeenCalledWith(expect.stringContaining("code → review"));
+		} finally {
+			log.mockRestore();
+		}
 	});
 
 	it("migrates only the authorized Run to a validated published workflow version and audits it", () => {
