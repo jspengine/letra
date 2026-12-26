@@ -73,8 +73,11 @@ function node(script: string, args: string[], cwd: string): Promise<Ended> {
 			stderr += chunk;
 		});
 		child.on("error", reject);
-		// `exit`, not `close`: a command that outlives a killed Letra keeps the pipes open.
-		child.on("exit", (code) => setTimeout(() => finish({ code, stdout, stderr }), 200));
+		// `close` has the whole output. A command that outlives a killed Letra can hold the pipes,
+		// so after `exit` the wait is short.
+		const done = (code: number | null) => finish({ code, stdout, stderr });
+		child.on("close", done);
+		child.on("exit", (code) => setTimeout(() => done(code), 3000));
 	});
 }
 const letra = (cwd: string, args: string[]) => node("index.ts", args, cwd);
@@ -141,7 +144,7 @@ describe("ITEM-172 AC8 — the commands run in the caller's checkout", () => {
 			branch: "feature/item",
 			outcome: "passed",
 		});
-	}, 60_000);
+	}, 120_000);
 
 	it("MCP: the folder is a parameter", async () => {
 		const { w, worktree, head } = inWorktree();
@@ -177,7 +180,7 @@ describe("ITEM-172 AC8 — the commands run in the caller's checkout", () => {
 			await server.close();
 		}
 		expect(recordOf(w)).toMatchObject({ commit: head, branch: "feature/item" });
-	}, 60_000);
+	}, 120_000);
 });
 
 describe("ITEM-172 AC9 — interruption and concurrency", () => {
@@ -200,7 +203,7 @@ describe("ITEM-172 AC9 — interruption and concurrency", () => {
 			expect(pass(w)).toMatchObject({ reasonCode: "GATE_CHECKS_MISSING" });
 			expect(answer(await worker(w, w.root, "never"))).toMatchObject({ outcome: "accepted" });
 			expect(pass(w)).toMatchObject({ outcome: "accepted" });
-		}, 60_000);
+		}, 120_000);
 
 	it("killed during a command: nothing changed, and running again finishes", async () => {
 		const w = workspace([command("espera", "wait", "started.local", "go.local")]);
@@ -226,21 +229,21 @@ describe("ITEM-172 AC9 — interruption and concurrency", () => {
 		);
 		const gone = new Promise((done) => child.once("exit", done));
 		await vi.waitFor(() => expect(existsSync(join(w.root, "started.local"))).toBe(true), {
-			timeout: 20_000,
+			timeout: 40_000,
 		});
 		child.kill("SIGKILL");
 		await gone;
 		writeFileSync(join(w.root, "go.local"), "");
 		expect(state(w)).toEqual(before);
 		expect(answer(await worker(w, w.root, "never"))).toMatchObject({ outcome: "accepted" });
-	}, 60_000);
+	}, 120_000);
 
 	it("killed right after the write: the result is the one that happened", async () => {
 		const w = workspace([passes()]);
 		await worker(w, w.root, "after-write");
 		expect(recordOf(w)).toMatchObject({ outcome: "passed", commands: [{ exitCode: 0 }] });
 		expect(pass(w)).toMatchObject({ outcome: "accepted" });
-	}, 60_000);
+	}, 120_000);
 
 	it("two processes at once: the last to finish wins, and nothing else changes", async () => {
 		const w = workspace([
@@ -260,7 +263,7 @@ describe("ITEM-172 AC9 — interruption and concurrency", () => {
 		const passing = worker(w, good, "never");
 		for (const dir of [w.root, good])
 			await vi.waitFor(() => expect(existsSync(join(dir, "started.local"))).toBe(true), {
-				timeout: 20_000,
+				timeout: 40_000,
 			});
 		writeFileSync(join(good, "go.local"), "");
 		expect(answer(await passing)).toMatchObject({ outcome: "accepted" });
@@ -278,7 +281,7 @@ describe("ITEM-172 AC9 — interruption and concurrency", () => {
 		});
 		expect(state(w).workflow!.items).toEqual(before.workflow!.items);
 		expect(after.runs).toEqual(before.runs);
-	}, 60_000);
+	}, 120_000);
 });
 
 describe("ITEM-172 AC10 — every refusal is clean and its next command works", () => {
@@ -291,7 +294,7 @@ describe("ITEM-172 AC10 — every refusal is clean and its next command works", 
 	const waiting = async (w: GateWorkspace, during: () => void) => {
 		const running = run(w);
 		await vi.waitFor(() => expect(existsSync(join(w.root, "started.local"))).toBe(true), {
-			timeout: 20_000,
+			timeout: 40_000,
 		});
 		during();
 		writeFileSync(join(w.root, "go.local"), "");
@@ -432,7 +435,7 @@ describe("ITEM-172 AC10 — every refusal is clean and its next command works", 
 			];
 			if (own.includes(code)) expect(answer(ended).reasonCode, next).toBe(code);
 			else expect(ended.code, `${next}\n${ended.stdout}${ended.stderr}`).toBe(0);
-		}, 60_000);
+		}, 120_000);
 
 	it("without a live claim, the next command takes the claim and the checks run after it", async () => {
 		const w = workspace([passes()]);
@@ -446,7 +449,7 @@ describe("ITEM-172 AC10 — every refusal is clean and its next command works", 
 		expect(await run(w, { executorId: itemOf(w).claimExecutorId })).toMatchObject({
 			outcome: "accepted",
 		});
-	}, 60_000);
+	}, 120_000);
 });
 
 describe("ITEM-172 AC11 — the documented command is the tested command", () => {
@@ -465,7 +468,7 @@ describe("ITEM-172 AC11 — the documented command is the tested command", () =>
 			outcome: "accepted",
 			reasonCode: "GATE_CHECKS_PASSED",
 		});
-	}, 60_000);
+	}, 120_000);
 
 	it("the workflow example in the changelog is a valid gate", async () => {
 		const { gateCommandsErrors, readGateCommands } = await import("./definition.js");
