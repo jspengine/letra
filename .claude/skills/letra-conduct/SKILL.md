@@ -22,13 +22,18 @@ Esta skill é do Claude Code. Você implementa; o Codex revisa e analisa a segur
 2. Crie um worktree para o item, a partir da `main` atualizada ou da branch do item, se ela já existir. Não toque na pasta principal.
 3. Confira que o Codex responde e que acessa o Letra com a identidade certa. Peça a ele só a leitura da direção do item e confira a resposta.
 
-O ambiente do Claude Code passa para os processos filhos, e o Letra leria o Codex como `claude-code`. Por isso toda chamada declara quem ele é:
+O ambiente do Claude Code passa para os processos filhos, e o Letra leria o Codex como `claude-code`. Por isso toda chamada declara quem ele é e repassa essa variável ao servidor MCP do Letra:
 
 ```bash
-AI_AGENT=codex codex exec -C <worktree-de-leitura> --sandbox workspace-write -o <arquivo-de-resposta> - < <arquivo-de-pedido>
+AI_AGENT=codex codex exec -C <worktree-de-leitura> --sandbox workspace-write \
+  -c 'mcp_servers.letra.env_vars=["AI_AGENT"]' \
+  -o <arquivo-de-resposta> - < <arquivo-de-pedido>
 ```
 
-No PowerShell, defina `$env:AI_AGENT = "codex"` só para essa chamada e restaure o valor anterior em seguida.
+- No PowerShell, defina `$env:AI_AGENT = "codex"` só para essa chamada e restaure o valor anterior em seguida.
+- Rode sempre dentro de um worktree do repositório. Fora dele vale a configuração global do Codex, que pode apontar para outra versão do Letra.
+- Passe `--sandbox workspace-write` sempre, porque a configuração da pessoa pode ter outro padrão.
+- Cada chamada é uma sessão nova para o Letra. O Codex faz o claim, registra o resultado e passa o item na mesma chamada.
 
 ## 2. Implementar
 
