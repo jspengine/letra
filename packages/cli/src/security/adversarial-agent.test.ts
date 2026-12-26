@@ -233,7 +233,8 @@ describe("a hostile agent cannot approve a human gate", () => {
 
 	it("1. the MCP server exposes no tool that decides a gate", async () => {
 		await withMcp(workspace({ humanGate: true }).root, async (_call, tools) => {
-			expect(tools.filter((name) => /gate|approv|decision|human/i.test(name))).toEqual([]);
+			// `run_gate_checks` (ITEM-172) runs the commands of an automated gate; it takes no decision and refuses a human one.
+			expect(tools.filter((name) => /gate|approv|decision|human/i.test(name))).toEqual(["run_gate_checks"]);
 		});
 		ran("1 gate-decision", "(b) ator do MCP (sem ferramenta)");
 	});

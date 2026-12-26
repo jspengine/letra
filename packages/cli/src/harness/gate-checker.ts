@@ -142,8 +142,8 @@ export class GateChecker {
 		try {
 			return this.commandsGate(item)?.gate.id ?? null;
 		} catch {
-			// Unreadable version: any id makes the check below answer it, and refuse.
-			return item.stage;
+			// Unreadable pinned version: any id makes the check below answer it, and refuse.
+			return item.workflowVersionId ? item.stage : null;
 		}
 	}
 
@@ -153,7 +153,9 @@ export class GateChecker {
 		try {
 			declared = this.commandsGate(item, gateId);
 		} catch (error) {
-			// The version the item is pinned to cannot be read: it may declare commands, so the gate stays closed.
+			// Only a published version declares commands: an item pinned to none has the harness rule alone.
+			if (!item.workflowVersionId) return null;
+			// The pinned version cannot be read. It may declare commands, so the gate stays closed.
 			return {
 				allowed: false,
 				reasonCode: "WORKFLOW_VERSION_NOT_FOUND",

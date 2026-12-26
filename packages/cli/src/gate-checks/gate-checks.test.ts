@@ -7,6 +7,7 @@ import {
 	runValidationOperation,
 	submitEvidenceOperation,
 } from "../domain-operations/service.js";
+import { GateChecker } from "../harness/gate-checker.js";
 import { Orchestrator } from "../orchestrator/orchestrator.js";
 import { PhaseActionRunner } from "../phases/runner.js";
 import { closeSessionLogHandles, queryLog } from "../session-log.js";
@@ -360,6 +361,22 @@ describe("ITEM-172 AC4 — one answer on every path", () => {
 		const w = keep(gateWorkspace([passes()], { names }));
 		rmSync(join(w.dir, "harness", "v0.2.0", "gates", "so-na-versao.yaml"));
 		expect(await everyPath(w)).toEqual(everywhere([false, "GATE_CHECKS_MISSING"]));
+	});
+});
+
+describe("ITEM-172 AC7 — a version that cannot be read keeps the gate closed", () => {
+	it("refuses in the check and in the handoff, as a missing version", () => {
+		const w = keep(gateWorkspace([passes()]));
+		edit(w, (item) => {
+			item.workflowVersionId = "version-gone";
+		});
+		const checker = new GateChecker(w.root);
+		const closed = { allowed: false, reasonCode: "WORKFLOW_VERSION_NOT_FOUND" };
+		expect(checker.check(w.names.gate, itemOf(w))).toMatchObject(closed);
+		// The orchestrator asks by the stage: no gate in the live workflow must not mean "open".
+		expect(
+			checker.checkHandoffAllowed(checker.stageGateId(itemOf(w))!, itemOf(w)),
+		).toMatchObject(closed);
 	});
 });
 

@@ -295,7 +295,7 @@ export interface RunValidationInput extends OperationContext {
   executorId?: string;
 }
 
-export interface RunGateChecksInput extends OperationContext {
+export interface RunGateChecksInput extends Omit<OperationContext, "idempotencyKey"> {
   itemId: string;
   executorId: string;
   /** Folder of the code to check: the caller's own checkout. */
@@ -3297,7 +3297,8 @@ export async function runValidationOperation(
  *
  * The commands run outside every lock. The record is one write at the end, on the
  * item read again under the store's lock, so a run that dies leaves the previous
- * state; the gate itself (`GateChecker`) only reads the record.
+ * state; the gate itself (`GateChecker`) only reads the record. There is no
+ * idempotent replay: asking again always runs again, on the checkout as it is.
  */
 export async function runGateChecksOperation(
   root: string,
@@ -3305,8 +3306,6 @@ export async function runGateChecksOperation(
   onProgress: (line: string) => void = () => {},
 ): Promise<OperationResult> {
   const workspaceRoot = createWorkspaceBoundary(resolve(root)).root;
-  const replay = replayIdempotent(workspaceRoot, input);
-  if (replay) return replay;
   const before = directionForOperation(workspaceRoot, { itemId: input.itemId });
   const subject = { itemId: input.itemId, operation: "run_gate_checks" };
   const refuse = (reasonCode: string, reason: string, guidance?: RefusalGuidance) =>
@@ -3468,10 +3467,10 @@ export async function runGateChecksOperation(
     itemId: item.id,
     details: { executorId: input.executorId, gateId, commit: record.commit, branch: record.branch },
   });
-  return rememberIdempotent(workspaceRoot, input, {
+  return {
     ...result(before, entry.id, "accepted", "GATE_CHECKS_PASSED", input.reason, after),
     gateChecks: shown,
-  });
+  };
 }
 
 function securityPolicyFor(root: string): {
