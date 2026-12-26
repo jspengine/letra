@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 /**
  * ITEM-172 AC4: a gate is evaluated in one place. Every path that asks whether a
@@ -8,6 +8,9 @@ import { describe, expect, it } from "vitest";
  * proved. A new caller of the evaluation, or a second reader of the record,
  * fails here (LESSONS L09).
  */
+// Reads every source file; a mounted disk takes seconds.
+vi.setConfig({ testTimeout: 60_000 });
+
 const SRC = join(import.meta.dirname, "..");
 const files = (dir: string): string[] =>
 	readdirSync(dir).flatMap((name) => {

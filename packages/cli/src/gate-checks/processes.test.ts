@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { compactOperationResult } from "../domain-operations/compact-result.js";
 import { createLetraMcpServer } from "../mcp/server.js";
 import { closeSessionLogHandles } from "../session-log.js";
 import {
@@ -80,6 +81,11 @@ function node(script: string, args: string[], cwd: string): Promise<Ended> {
 		child.on("exit", (code) => setTimeout(() => done(code), 3000));
 	});
 }
+/** The person's folder, however it is spelled: `C:\\Users\\x`, `C:/Users/x` or escaped in JSON. */
+const expectNoHome = (text: string) => {
+	const plain = (value: string) => value.replace(/\\+/g, "/").toLowerCase();
+	expect(plain(text)).not.toContain(plain(homedir()));
+};
 const letra = (cwd: string, args: string[]) => node("index.ts", args, cwd);
 const answer = (ended: Ended) => {
 	expect(ended.stdout, ended.stderr).toContain("{");
@@ -136,9 +142,7 @@ describe("ITEM-172 AC8 — the commands run in the caller's checkout", () => {
 		});
 		// `workspace` is the envelope every operation prints (ITEM-96); the rest is this operation's answer.
 		const { workspace: _envelope, ...own } = shown;
-		expect(JSON.stringify(own) + ended.stderr).not.toContain(
-			JSON.stringify(homedir()).slice(1, -1),
-		);
+		expectNoHome(JSON.stringify(own) + ended.stderr);
 		expect(recordOf(w)).toMatchObject({
 			commit: head,
 			branch: "feature/item",
@@ -419,7 +423,7 @@ describe("ITEM-172 AC10 — every refusal is clean and its next command works", 
 			// In DISCARDED the test itself changed the claim; the operation must not add to that.
 			if (!scenario.changes) expect(rest(w)).toEqual(before);
 			else expect(recordOf(w)).toBeUndefined();
-			expect(JSON.stringify(refusal)).not.toContain(JSON.stringify(homedir()).slice(1, -1));
+			expectNoHome(JSON.stringify(compactOperationResult(refusal as never)));
 
 			const next = refusal.nextCommand!;
 			if (next.startsWith("git ")) {
