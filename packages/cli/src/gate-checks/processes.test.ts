@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -135,14 +135,17 @@ describe("ITEM-172 AC8 — the commands run in the caller's checkout", () => {
 		const ended = await letra(worktree, args(revision(w)));
 		expect(ended.code, ended.stderr).toBe(0);
 		expect(ended.stderr).toContain("[1/1] pasta");
+		expectNoHome(inMain.stdout + inMain.stderr);
+		expectNoHome(ended.stdout + ended.stderr);
 		const shown = answer(ended);
+		expect(shown.workspace).toMatchObject({
+			id: expect.any(String),
+			path: expect.stringContaining(basename(w.dir)),
+		});
 		expect(shown).toMatchObject({
 			outcome: "accepted",
 			gateChecks: { commit: head, branch: "feature/item" },
 		});
-		// `workspace` is the envelope every operation prints (ITEM-96); the rest is this operation's answer.
-		const { workspace: _envelope, ...own } = shown;
-		expectNoHome(JSON.stringify(own) + ended.stderr);
 		expect(recordOf(w)).toMatchObject({
 			commit: head,
 			branch: "feature/item",
@@ -168,7 +171,9 @@ describe("ITEM-172 AC8 — the commands run in the caller's checkout", () => {
 					...(root ? { root } : {}),
 				},
 			});
-			return sent as { isError?: boolean; content: Array<{ text: string }> };
+			const answered = sent as { isError?: boolean; content: Array<{ text: string }> };
+			expectNoHome(JSON.stringify(answered));
+			return answered;
 		};
 		try {
 			expect((await call()).isError).toBe(true);

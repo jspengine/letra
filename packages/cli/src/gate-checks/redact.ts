@@ -33,6 +33,14 @@ export function displayPath(path: string): string {
 	return redactHome(path);
 }
 
+/**
+ * The `workspace` of an answer (ITEM-96) with the person's folder shown as `~`. The
+ * id still says which workspace it is.
+ */
+export function withoutPersonalPath<T extends { path: string | null }>(context: T): T {
+	return context.path === null ? context : { ...context, path: displayPath(context.path) };
+}
+
 function redactHome(text: string): string {
 	let redacted = text;
 	for (const [path, name] of [
