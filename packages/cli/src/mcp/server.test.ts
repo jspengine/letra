@@ -236,6 +236,8 @@ describe("Letra MCP read-only server", () => {
 						"link_item_spec",
 						"execution_event",
 						"submit_evidence",
+						// ITEM-172: runs the commands the published gate declares.
+						"run_gate_checks",
 						"security_review",
 						"request_handoff",
 						"request_passage",

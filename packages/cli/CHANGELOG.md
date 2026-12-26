@@ -1,5 +1,31 @@
 # Changelog
 
+## Não publicado
+
+### Novidades
+
+- O gate de saída de um estágio pode declarar comandos, e o Letra os executa antes de liberar a passagem (ITEM-172). Os comandos fazem parte da versão publicada do fluxo, no campo `gate` do estágio, e a publicação recusa uma declaração inválida:
+
+  ```json
+  {
+    "id": "code-reviewed",
+    "type": "automated",
+    "check_type": "commands",
+    "commands": [
+      { "id": "tipos", "run": ["npm", "run", "typecheck"], "timeoutSeconds": 300 },
+      { "id": "testes", "run": ["npm", "test"], "timeoutSeconds": 1800 }
+    ]
+  }
+  ```
+
+  Quem tem o claim do item executa os comandos a partir da pasta de código, que pode ser um worktree e não pode ter mudanças sem commit. Pelo MCP, a ferramenta é `run_gate_checks`, com a pasta em `root`. Pela CLI:
+
+  ```bash
+  letra operation run-gate-checks <ITEM-ID> --actor <papel> --executor <executor> --expected-revision <revisão> --reason "Conferir antes de passar"
+  ```
+
+  O resultado vale para o commit testado. Um novo commit, uma mudança sem commit ou outra versão do fluxo exige executar de novo. Um gate com comandos sempre bloqueia a passagem, mesmo com `blocksHandoff: false` no harness. Sem a chave `commands`, nada muda.
+
 ## 0.16.1
 
 Correções do passo a passo da 0.16.0 e da migração do estado, sem quebra de compatibilidade. Quem já migrou para o `letra.db` não precisa fazer nada além de atualizar. Quem ainda não migrou segue o passo a passo da seção 0.16.0 abaixo, que agora traz os comandos corretos. Uma migração interrompida na 0.16.0 continua recuperável pela 0.16.1.

@@ -701,6 +701,8 @@ const COVERAGE: Record<string, Coverage> = {
 	request_handoff: { kind: "attacked", by: "11 handoff/evidence/complete_ac sem claim" },
 	request_passage: { kind: "attacked", by: "8-10 request_passage" },
 	request_rework: { kind: "attacked", by: "16 request_rework sem claim" },
+	run_gate_checks: { kind: "out-of-scope", why: "sem claim, evidência do agente e validate não abrem o gate: atacado em gate-checks/gate-checks.test.ts (ITEM-172 AC6)" },
+	"run-gate-checks": { kind: "out-of-scope", why: "a mesma operação de run_gate_checks, pela CLI (ITEM-172 AC6)" },
 	security_review: { kind: "out-of-scope", why: "ainda sem ataque no catálogo de 14: roda só no estágio de segurança; item futuro" },
 	// `letra operation ...` (CLI)
 	"gate-decision": { kind: "attacked", by: "1 gate-decision" },
