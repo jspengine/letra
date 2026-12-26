@@ -270,10 +270,25 @@ describe("ITEM-172 AC9 — interruption and concurrency", () => {
 
 		const failing = worker(w, w.root, "never");
 		const passing = worker(w, good, "never");
-		for (const dir of [w.root, good])
-			await vi.waitFor(() => expect(existsSync(join(dir, "started.local"))).toBe(true), {
-				timeout: 40_000,
+		// A process that ends before its command starts says why here, instead of a bare timeout.
+		for (const [dir, ending] of [
+			[w.root, failing],
+			[good, passing],
+		] as const) {
+			let ended: Ended | undefined;
+			void ending.then((result) => {
+				ended = result;
 			});
+			await vi.waitFor(
+				() => {
+					if (!existsSync(join(dir, "started.local")))
+						throw new Error(
+							`${dir === good ? "worktree" : "root"}: ${ended ? `ended ${JSON.stringify(ended)}` : "still running, no command started"}`,
+						);
+				},
+				{ timeout: 40_000 },
+			);
+		}
 		writeFileSync(join(good, "go.local"), "");
 		expect(answer(await passing)).toMatchObject({ outcome: "accepted" });
 		expect(recordOf(w)).toMatchObject({ outcome: "passed", commit: head });

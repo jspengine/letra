@@ -3352,12 +3352,19 @@ export async function runGateChecksOperation(
       "GATE_CHECKS_ROOT_INVALID",
       "A pasta informada não é uma pasta deste workspace nem um worktree dela, ou não usa git com ao menos um commit.",
     );
-  const dirtyGuidance = { nextCommand: "git status --short" };
+  const dirtyGuidance = (hidden: string[]) => ({
+    nextCommand: hidden.length > 0 ? "git ls-files -v" : "git status --short",
+  });
+  // The usual `git status` does not show these, so the refusal has to name them.
+  const hiddenNote = (hidden: string[]) =>
+    hidden.length === 0
+      ? ""
+      : ` O git está marcado para não mostrar a mudança em: ${hidden.slice(0, 3).join(", ")}${hidden.length > 3 ? ` e mais ${hidden.length - 3}` : ""}. Desfaça a marca com "git update-index --no-assume-unchanged <arquivo>" ou "git update-index --no-skip-worktree <arquivo>" e faça o commit ou desfaça a mudança.`;
   if (start.dirty)
     return refuse(
       "GATE_CHECKS_DIRTY",
-      "A pasta de código tem mudanças sem commit; os comandos testariam algo diferente do que será entregue.",
-      dirtyGuidance,
+      `A pasta de código tem mudanças sem commit; os comandos testariam algo diferente do que será entregue.${hiddenNote(start.hidden)}`,
+      dirtyGuidance(start.hidden),
     );
 
   const startedAt = new Date().toISOString();
@@ -3371,7 +3378,7 @@ export async function runGateChecksOperation(
       exitCode: outcome.exitCode,
       ...(outcome.failure ? { failure: outcome.failure } : {}),
       durationMs: outcome.durationMs,
-      outputTail: outputTail(outcome.output, start.root),
+      outputTail: outputTail(outcome.output, start.root, process.env, outcome.truncated),
     });
     onProgress(
       `${label}: ${outcome.exitCode === null ? (outcome.failure ?? "interrompido") : `código ${outcome.exitCode}`} em ${(outcome.durationMs / 1000).toFixed(1)} s`,
@@ -3404,8 +3411,8 @@ export async function runGateChecksOperation(
   if (end.dirty)
     return refuse(
       "GATE_CHECKS_DIRTY",
-      `A pasta de código ficou com mudanças sem commit durante a execução; o resultado foi descartado.${also}`,
-      dirtyGuidance,
+      `A pasta de código ficou com mudanças sem commit durante a execução; o resultado foi descartado.${hiddenNote(end.hidden)}${also}`,
+      dirtyGuidance(end.hidden),
     );
 
   let recorded = false;
@@ -4208,9 +4215,11 @@ export async function requestTransitionOperation(
   const blockingGate = sourceDefinition?.gate?.blocking
     ? sourceDefinition.gate
     : null;
+  let gateCheckedCommit: string | undefined;
   if (blockingGate) {
     const checker = new GateChecker(workspaceRoot);
     const gateResult = checker.check(blockingGate.id, item);
+    gateCheckedCommit = gateResult.checkedCommit;
     if (blockingGate.type === "human") {
       const gateHint = targetDefinition?.activity?.gate;
       const reviewHint = targetDefinition?.activity?.review;
@@ -4358,6 +4367,7 @@ export async function requestTransitionOperation(
       to: target!.id,
       afterRevision: after.revision,
       administrativeOverride: input.force === true,
+      ...(gateCheckedCommit ? { gateCheckedCommit } : {}),
       ...(closedRunIds.length > 0 ? { closedRunIds } : {}),
       ...(closeRunsError ? { closeRunsError } : {}),
       pendingAcBypassed: input.force ? (before.pendingAC?.id ?? null) : null,

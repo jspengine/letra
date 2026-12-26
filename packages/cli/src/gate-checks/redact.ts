@@ -4,8 +4,9 @@ import { redactMachinePaths } from "../storage/state-migration.js";
 
 export const OUTPUT_TAIL_LIMIT = 2000;
 const SECRET_NAME = /TOKEN|SECRET|PASSWORD|KEY/i;
-/** Shorter values ("1", "on") are switches, and hiding them would hide the output. */
-const MIN_SECRET_LENGTH = 4;
+/** Values shorter than this are hidden last, so that they never break a path into pieces. */
+const SHORT_SECRET = 4;
+const HIDDEN = "<oculto>";
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escape sequences start with ESC
 const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007/g;
 
@@ -58,25 +59,71 @@ function redactHome(text: string): string {
 	return redacted;
 }
 
+/** Hides every occurrence, overlapping ones included. */
+function hide(text: string, secrets: string[]): string {
+	const spans: Array<[number, number]> = [];
+	for (const secret of secrets)
+		for (let at = text.indexOf(secret); at !== -1; at = text.indexOf(secret, at + 1))
+			spans.push([at, at + secret.length]);
+	spans.sort((a, b) => a[0] - b[0]);
+	let shown = "";
+	let end = 0;
+	for (const [from, to] of spans) {
+		if (from >= end) shown += text.slice(end, from) + HIDDEN;
+		end = Math.max(end, to);
+	}
+	return shown + text.slice(end);
+}
+
+/** How much of the start of a cut text is the end of one of `values`. */
+function cutPiece(text: string, values: string[]): number {
+	const fold = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
+	const start = fold(text.slice(0, Math.max(0, ...values.map((value) => value.length))));
+	let longest = 0;
+	for (const value of values.map(fold))
+		for (let from = 1; from < value.length && value.length - from > longest; from++)
+			if (start.startsWith(value.slice(from))) longest = value.length - from;
+	return longest;
+}
+
+/** `cut` says the text starts in the middle of the output, maybe inside a secret or a path. */
 export function redactOutput(
 	text: string,
 	root: string,
 	env: NodeJS.ProcessEnv = process.env,
+	cut = false,
 ): string {
+	const secrets = [
+		...new Set(
+			Object.entries(env)
+				.filter(([name]) => SECRET_NAME.test(name))
+				.map(([, value]) => value?.trim() ?? "")
+				.filter((value) => value !== ""),
+		),
+	];
 	let redacted = text.replace(ANSI, "");
-	const secrets = Object.entries(env)
-		.filter(
-			([name, value]) =>
-				SECRET_NAME.test(name) && value && value.trim().length >= MIN_SECRET_LENGTH,
-		)
-		.map(([, value]) => value!.trim())
-		.sort((a, b) => b.length - a.length);
-	for (const secret of new Set(secrets)) redacted = redacted.split(secret).join("<oculto>");
-	redacted = redactMachinePaths(redacted, root);
-	return redactHome(redacted);
+	if (cut) {
+		const paths = [tmpdir(), homedir(), root].flatMap(spellings);
+		const piece = cutPiece(redacted, [...secrets, ...paths]);
+		if (piece > 0) redacted = HIDDEN + redacted.slice(piece);
+	}
+	const long = secrets.filter((secret) => secret.length >= SHORT_SECRET);
+	const short = secrets.filter((secret) => secret.length < SHORT_SECRET);
+	redacted = redactHome(redactMachinePaths(hide(redacted, long), root));
+	if (short.length === 0) return redacted;
+	// What was already put in place of something is not output.
+	return redacted
+		.split(/(<oculto>|<tmp>)/)
+		.map((part, index) => (index % 2 === 0 ? hide(part, short) : part))
+		.join("");
 }
 
-export function outputTail(text: string, root: string, env?: NodeJS.ProcessEnv): string {
-	const clean = redactOutput(text, root, env).trimEnd();
+export function outputTail(
+	text: string,
+	root: string,
+	env?: NodeJS.ProcessEnv,
+	cut = false,
+): string {
+	const clean = redactOutput(text, root, env, cut).trimEnd();
 	return clean.length > OUTPUT_TAIL_LIMIT ? clean.slice(-OUTPUT_TAIL_LIMIT) : clean;
 }

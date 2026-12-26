@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +16,7 @@ import {
 	submitEvidenceOperation,
 } from "../domain-operations/service.js";
 import { GateChecker } from "../harness/gate-checker.js";
+import { setHumanPresenceConfirmerForTests } from "../identity/presence.js";
 import { Orchestrator } from "../orchestrator/orchestrator.js";
 import { PhaseActionRunner } from "../phases/runner.js";
 import { closeSessionLogHandles, queryLog } from "../session-log.js";
@@ -428,6 +437,97 @@ describe("ITEM-172 AC5 — an old result is worth nothing", () => {
 			});
 			expect(itemOf(at.w).stage).toBe("code");
 		});
+});
+
+describe("ITEM-172 AC5/AC7 — a change git was told not to show is still a change", () => {
+	const hide: Array<[string, (root: string, file: string, content: string) => void]> = [
+		...["--assume-unchanged", "--skip-worktree"].map(
+			(flag): [string, (root: string, file: string, content: string) => void] => [
+				flag,
+				(root, file, content) => {
+					git(root, "update-index", flag, file);
+					writeFileSync(join(root, file), content);
+				},
+			],
+		),
+		[
+			"same size and same dates",
+			(root, file, content) => {
+				const path = join(root, file);
+				const old = new Date(Date.now() - 86_400_000);
+				utimesSync(path, old, old);
+				git(root, "update-index", "--refresh");
+				const { atime, mtime } = statSync(path);
+				writeFileSync(path, content);
+				utimesSync(path, atime, mtime);
+			},
+		],
+	];
+	for (const [name, change] of hide) {
+		it(`${name}: the commands do not run`, async () => {
+			const w = keep(gateWorkspace([command("texto", "contains", "a.md", "pronto")]));
+			commit(w.root, "a.md", "falta!");
+			change(w.root, "a.md", "pronto");
+			const refused = await run(w);
+			expect(refused).toMatchObject({
+				outcome: "rejected",
+				reasonCode: "GATE_CHECKS_DIRTY",
+				humanRequired: false,
+			});
+			expect(refused.reason).toContain("a.md");
+			expect(recordOf(w)).toBeUndefined();
+		});
+
+		it(`${name}: a result from before does not hold`, async () => {
+			const w = keep(gateWorkspace([command("texto", "contains", "a.md", "pronto")]));
+			commit(w.root, "a.md", "pronto");
+			expect(await run(w)).toMatchObject({ outcome: "accepted" });
+			change(w.root, "a.md", "falta!");
+			expect(pass(w)).toMatchObject({ reasonCode: "GATE_CHECKS_STALE" });
+		});
+	}
+
+	it("line endings git converts are not a change", async () => {
+		const w = keep(gateWorkspace([passes()]));
+		commit(w.root, ".gitattributes", "*.md text eol=crlf\n");
+		commit(w.root, "a.md", "um\r\ndois\r\n");
+		git(w.root, "update-index", "--assume-unchanged", "a.md");
+		expect(await run(w)).toMatchObject({ outcome: "accepted" });
+	});
+
+	it("the next command shows the file and undoes the mark", async () => {
+		const w = keep(gateWorkspace([passes()]));
+		commit(w.root, "a.md", "um");
+		git(w.root, "update-index", "--skip-worktree", "a.md");
+		writeFileSync(join(w.root, "a.md"), "dois");
+		const refused = await run(w);
+		expect(refused.nextCommand).toBe("git ls-files -v");
+		expect(git(w.root, "ls-files", "-v")).toContain("S a.md");
+		git(w.root, "update-index", "--no-skip-worktree", "a.md");
+		expect(git(w.root, "status", "--short")).toContain("a.md");
+	});
+});
+
+describe("ITEM-172 — an administrative transition says which commit the gate accepted", () => {
+	it("keeps the tested commit in the audit", async () => {
+		const w = keep(gateWorkspace([passes()]));
+		const tested = git(w.root, "rev-parse", "HEAD");
+		await run(w);
+		setHumanPresenceConfirmerForTests(async () => null);
+		const moved = await requestTransitionOperation(w.root, {
+			itemId: ITEM,
+			targetStageId: w.names.next,
+			actor: "human:owner",
+			expectedRevision: revision(w),
+			reason: "x",
+			force: true,
+		}).finally(() => setHumanPresenceConfirmerForTests(null));
+		expect(moved).toMatchObject({ outcome: "accepted" });
+		const entry = queryLog(w.root, { itemId: ITEM }).find(
+			(candidate) => candidate.id === moved.auditId,
+		);
+		expect(entry?.details?.gateCheckedCommit).toBe(tested);
+	});
 });
 
 describe("ITEM-172 AC6 — only Letra's own run opens the gate", () => {

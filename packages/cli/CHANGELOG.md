@@ -26,6 +26,12 @@
 
   O resultado vale para o commit testado. Um novo commit, uma mudança sem commit ou outra versão do fluxo exige executar de novo. Um gate com comandos sempre bloqueia a passagem, mesmo com `blocksHandoff: false` no harness. Sem a chave `commands`, nada muda.
 
+  A pasta é comparada com o conteúdo do commit, e não só com o que o `git status` mostra: uma mudança escondida com `git update-index --assume-unchanged` ou `--skip-worktree` também recusa, e por isso um checkout parcial (sparse) não serve para executar o gate. Um arquivo novo que o git ignora não conta como mudança.
+
+  No tempo esgotado, o Letra encerra tudo o que o comando iniciou, mesmo um processo que abriu outra sessão. No Windows ele usa o Windows PowerShell para isso; no Linux, o Perl (`/usr/bin/perl`), e sem ele o comando não é iniciado. No macOS o encerramento alcança só o grupo de processos do comando. Ficam de fora os processos que o comando pede a outro serviço para iniciar (Agendador de Tarefas, systemd, Docker) e os que rodam como outro usuário.
+
+  Na saída guardada, o valor de toda variável de ambiente cujo nome contém `TOKEN`, `SECRET`, `PASSWORD` ou `KEY` aparece como `<oculto>`, por mais curto que seja. Um valor transformado pelo comando, por exemplo em base64, não é reconhecido.
+
 ## 0.16.1
 
 Correções do passo a passo da 0.16.0 e da migração do estado, sem quebra de compatibilidade. Quem já migrou para o `letra.db` não precisa fazer nada além de atualizar. Quem ainda não migrou segue o passo a passo da seção 0.16.0 abaixo, que agora traz os comandos corretos. Uma migração interrompida na 0.16.0 continua recuperável pela 0.16.1.

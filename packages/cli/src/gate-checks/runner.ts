@@ -4,11 +4,13 @@
  * exception is a Windows `.cmd`/`.bat` (npm is one), which Node only starts
  * through cmd.exe; arguments cmd.exe would interpret are refused there.
  */
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { extname, isAbsolute, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { ResolvedGateCommand } from "@letra/types";
+import { killTree, posixLaunch, type WindowsCommand, windowsLaunch } from "./containment.js";
 
 export type GateCommandFailure = "timeout" | "unavailable" | "signal";
 
@@ -19,19 +21,17 @@ export interface CommandOutcome {
 	durationMs: number;
 	/** Raw end of the output, before redaction. */
 	output: string;
+	/** True when `output` starts in the middle of what the command printed. */
+	truncated: boolean;
 }
 
 const KEPT_OUTPUT = 64 * 1024;
 /** How long the pipes may stay open after the process ended (a background child can hold them). */
 const DRAIN_MS = 1000;
 const KILL_WAIT_MS = 5000;
+/** For the containment to be ready. The time limit of the command starts after it. */
+const START_MS = 60_000;
 const CMD_INTERPRETED = /[&|<>^%!"\r\n]/;
-
-interface Invocation {
-	file: string;
-	args: string[];
-	verbatim?: boolean;
-}
 
 function isFile(path: string): boolean {
 	try {
@@ -73,7 +73,7 @@ function windowsInvocation(
 	command: string[],
 	cwd: string,
 	env: NodeJS.ProcessEnv,
-): Invocation | string {
+): WindowsCommand | string {
 	const [program, ...args] = command as [string, ...string[]];
 	const file = findWindowsProgram(program, cwd, env);
 	if (!file) return `O programa "${program}" não foi encontrado no PATH.`;
@@ -88,26 +88,6 @@ function windowsInvocation(
 	};
 }
 
-/** Ends the process this module started and everything below it; nothing else. */
-function killTree(child: ChildProcess): void {
-	if (!child.pid) return;
-	if (process.platform === "win32") {
-		if (child.exitCode !== null || child.signalCode !== null) return;
-		spawnSync(
-			join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
-			["/PID", String(child.pid), "/T", "/F"],
-			{ stdio: "ignore", windowsHide: true },
-		);
-		return;
-	}
-	try {
-		// The child leads its own process group (`detached`), so the group is only its tree.
-		process.kill(-child.pid, "SIGKILL");
-	} catch {
-		// The group already ended.
-	}
-}
-
 export function runGateCommand(
 	command: ResolvedGateCommand,
 	cwd: string,
@@ -119,27 +99,31 @@ export function runGateCommand(
 		failure: "unavailable",
 		durationMs: Date.now() - startedAt,
 		output,
+		truncated: false,
 	});
-	const [program, ...rest] = command.run as [string, ...string[]];
-	const invocation =
+	const ready = randomUUID();
+	const found =
 		process.platform === "win32"
 			? windowsInvocation(command.run, cwd, env)
-			: { file: program, args: rest };
-	if (typeof invocation === "string") return Promise.resolve(unavailable(invocation));
+			: posixLaunch(command.run, cwd, env, ready);
+	if (typeof found === "string") return Promise.resolve(unavailable(found));
+	const launch = "options" in found ? found : windowsLaunch(found, env, ready);
 
 	return new Promise((finish) => {
 		let output = "";
+		let truncated = false;
+		/** What came before the command started; null once it has. */
+		let preamble: string | null = launch.ready ? "" : null;
+		let timer: NodeJS.Timeout | undefined;
 		let timedOut = false;
 		let settled = false;
 		let drain: NodeJS.Timeout | undefined;
 		let child: ChildProcess;
 		try {
-			child = spawn(invocation.file, invocation.args, {
+			child = spawn(launch.file, launch.args, {
 				cwd,
 				env,
-				detached: process.platform !== "win32",
-				windowsHide: true,
-				windowsVerbatimArguments: "verbatim" in invocation && invocation.verbatim === true,
+				...launch.options,
 				stdio: ["ignore", "pipe", "pipe"],
 			});
 		} catch (error) {
@@ -162,7 +146,7 @@ export function runGateCommand(
 		for (const signal of signals) process.once(signal, onSignal);
 		process.once("exit", onExit);
 
-		const settle = (outcome: Omit<CommandOutcome, "durationMs" | "output">) => {
+		const settle = (outcome: Pick<CommandOutcome, "exitCode" | "failure">) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
@@ -170,30 +154,55 @@ export function runGateCommand(
 			release();
 			child.stdout?.destroy();
 			child.stderr?.destroy();
-			finish({ ...outcome, durationMs: Date.now() - startedAt, output });
+			finish({ ...outcome, durationMs: Date.now() - startedAt, output, truncated });
 		};
 		const ended = () => {
-			if (timedOut) settle({ exitCode: null, failure: "timeout" });
+			if (preamble !== null) {
+				output = preamble.split(ready).join("").trim() || output;
+				settle({ exitCode: null, failure: "unavailable" });
+			}
+			// It may have ended by itself just before the time limit.
+			else if (timedOut && child.exitCode === null)
+				settle({ exitCode: null, failure: "timeout" });
 			else if (child.exitCode === null) settle({ exitCode: null, failure: "signal" });
 			else settle({ exitCode: child.exitCode });
+		};
+		const limit = (ms: number) => {
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				timedOut = true;
+				killTree(child);
+				drain = setTimeout(ended, KILL_WAIT_MS);
+			}, ms);
+		};
+		limit(preamble === null ? command.timeoutSeconds * 1000 : START_MS);
+		const keep = (text: string) => {
+			truncated ||= output.length + text.length > KEPT_OUTPUT;
+			output = (output + text).slice(-KEPT_OUTPUT);
 		};
 		for (const stream of [child.stdout, child.stderr]) {
 			const decoder = new StringDecoder("utf8");
 			stream?.on("data", (chunk: Buffer) => {
-				output = (output + decoder.write(chunk)).slice(-KEPT_OUTPUT);
+				const text = decoder.write(chunk);
+				if (preamble === null || stream !== child.stdout) return keep(text);
+				preamble += text;
+				const line = `${ready}\n`;
+				if (!preamble.startsWith(line)) return;
+				const rest = preamble.slice(line.length);
+				preamble = null;
+				limit(command.timeoutSeconds * 1000);
+				keep(rest);
 			});
 		}
-		const timer = setTimeout(() => {
-			timedOut = true;
-			killTree(child);
-			drain = setTimeout(ended, KILL_WAIT_MS);
-		}, command.timeoutSeconds * 1000);
 		child.once("error", (error) => {
 			if (child.pid) return;
+			preamble = null;
 			output = error.message;
 			settle({ exitCode: null, failure: "unavailable" });
 		});
 		child.once("exit", () => {
+			// From here on there is nothing of the command's to end by time.
+			clearTimeout(timer);
 			if (drain) clearTimeout(drain);
 			drain = setTimeout(ended, DRAIN_MS);
 		});
