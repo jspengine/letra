@@ -123,7 +123,9 @@ export class Orchestrator {
 		return null;
 	}
 
-	async emitHandoff(payload: HandoffPayload): Promise<{ success: boolean; reason?: string; reasonCode?: string }> {
+	async emitHandoff(
+		payload: HandoffPayload,
+	): Promise<{ success: boolean; reason?: string; reasonCode?: string }> {
 		const workflow = loadWorkflow(this.root);
 		if (!workflow) {
 			return { success: false, reason: "No workflow found" };
@@ -145,7 +147,11 @@ export class Orchestrator {
 		if (exitGate) {
 			const gateResult = this.gateChecker.checkHandoffAllowed(exitGate, item);
 			if (!gateResult.allowed) {
-				return { success: false, reason: gateResult.reason, reasonCode: gateResult.reasonCode };
+				return {
+					success: false,
+					reason: gateResult.reason,
+					reasonCode: gateResult.reasonCode,
+				};
 			}
 		}
 
