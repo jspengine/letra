@@ -38,11 +38,12 @@ Siga `.agents/skills/letra-implement/SKILL.md`. Rode typecheck, testes e Biome v
 
 1. Crie um worktree só para a revisão, no commit entregue.
 2. Escreva o pedido com: item, papel `reviewer`, commit, base e a ordem de seguir `.agents/skills/letra-review/SKILL.md`. Não inclua a sua opinião sobre o código nem o que você espera que ele encontre.
-3. Chame o Codex e leia o veredito. Confira na direção que o Letra registrou o resultado.
+3. Chame o Codex e confira o relatório com `node .agents/skills/letra-review/scripts/check-verdict.mjs <relatório>`. Código de saída 1 significa bloco inválido. Depois leia o `verdict` do bloco JSON e confira na direção que o Letra registrou o resultado.
 
-- **Aprovado:** siga para a segurança.
-- **Reprovado:** volte ao passo 2 com o relatório inteiro. Cada rodada de revisão é um processo novo, sem o histórico da anterior.
-- **Sem veredito claro:** repita uma vez. Se continuar, é uma parada.
+- **`approved`:** siga para a segurança.
+- **`rejected`:** volte ao passo 2 com o relatório inteiro. Cada rodada de revisão é um processo novo, sem o histórico da anterior.
+- **`blocked`:** não deu para revisar. É uma parada e não conta como reprovação.
+- **Bloco inválido ou ausente:** repita uma vez. Se continuar, é uma parada.
 
 ## 4. Analisar a segurança com o Codex
 
