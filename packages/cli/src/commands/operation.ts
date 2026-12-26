@@ -224,6 +224,20 @@ export default function operationCommand(): Command {
 			const { expectedRevision, reason } = options;
 			printJson(await runValidationOperation(root, { expectedRevision, reason, itemId: options.item, runId: options.run, executorId: options.executor, actor: resolveCliActor(root, options.actor) }));
 		});
+	command
+		.command("run-gate-checks <item-id>")
+		.description("Run the commands the workflow declares for the exit gate of the item's stage, in the current folder's checkout")
+		.requiredOption("--expected-revision <revision>", "Direction revision returned by Letra")
+		.requiredOption("--reason <reason>", "Reason for the operation")
+		.option("--executor <executor-id>", "Executor que detém o claim (padrão: o executor da sessão do agente)")
+		.option("--actor <actor>", "Identidade do actor (padrão: a do runtime atual)")
+		.option("--idempotency-key <key>", "Chave idempotente da operação")
+		.action(async (itemId: string, options: { expectedRevision: string; reason: string; executor?: string; actor?: string; idempotencyKey?: string }) => {
+			const { runGateChecksOperation } = await import("../domain-operations/service.js");
+			const root = resolve(process.cwd());
+			const input = { itemId, codeRoot: root, executorId: requireExecutor(options.executor), expectedRevision: options.expectedRevision, reason: options.reason, actor: resolveCliActor(root, options.actor), idempotencyKey: options.idempotencyKey };
+			printJson(await runGateChecksOperation(root, input, (line) => process.stderr.write(`${line}\n`)));
+		});
 	command.command("activity [item-id]").action((itemId?: string) => printJson(activityOperation(resolve(process.cwd()), itemId)));
 	command
 		.command("gate-decision <item-id>")

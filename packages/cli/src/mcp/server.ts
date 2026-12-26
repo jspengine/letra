@@ -29,6 +29,7 @@ import {
 	requestHandoffOperation,
 	requestPassageOperation,
 	requestReworkOperation,
+	runGateChecksOperation,
 	runSecurityReviewOperation,
 	migrateRunWorkflowOperation,
 	createItemOperation,
@@ -189,6 +190,7 @@ export const AGENT_PROFILE_TOOLS: ReadonlySet<string> = new Set([
 	// 3. Provar o trabalho.
 	"submit_evidence",
 	"validate",
+	"run_gate_checks",
 	"complete_ac",
 	"security_review",
 	// 4. Sair do estágio: avançar (passage), repassar (handoff) ou devolver (rework).
@@ -594,6 +596,7 @@ export function createLetraMcpServer(root: string, options: LetraMcpServerOption
 	server.registerTool("link_item_spec", { description: "Vincula uma spec existente e seus ACs ao item pela operação canônica revision-aware.", inputSchema: { itemId: z.string(), specId: z.string().trim().min(1), runId: z.string(), executorId: z.string(), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await linkItemSpecOperation(operationRoot, { ...input, actor: mcpActor() })));
 	server.registerTool("execution_event", { description: "Registra started, heartbeat, succeeded ou failed.", inputSchema: { itemId: z.string(), status: z.enum(["started", "heartbeat", "succeeded", "failed"]), executorId: z.string(), expectedRevision, reason, message: z.string().optional(), recovery: z.enum(["retry", "release", "handoff", "human"]).optional(), errorCode: z.string().optional(), usage: z.object({ inputTokens: z.number().min(0), outputTokens: z.number().min(0), cacheReadTokens: z.number().min(0).optional(), cacheCreationTokens: z.number().min(0).optional(), model: z.string().optional() }).optional(), idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await recordExecutionEvent(operationRoot, { ...input, actor: mcpActor() })));
 	server.registerTool("submit_evidence", { description: "Registra evidência estruturada confinada.", inputSchema: { itemId: z.string(), executorId: z.string(), expectedRevision, reason, evidence: z.array(z.object({ kind: z.enum(["diff", "file", "command", "test", "artifact"]), value: z.string(), source: z.string(), observedAt: z.string().optional(), sha256: z.string().optional(), exitCode: z.number().optional() })), idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await submitEvidenceOperation(operationRoot, { ...input, actor: mcpActor() })));
+	server.registerTool("run_gate_checks", { description: "Executa os comandos que o fluxo declara no gate de saída do estágio, na pasta de código informada, e grava o resultado do commit testado.", inputSchema: { itemId: z.string(), executorId: z.string(), root: z.string().trim().min(1), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: verificationAnnotations }, async ({ root: codeRoot, ...input }) => reply(await runGateChecksOperation(operationRoot, { ...input, codeRoot, actor: mcpActor() })));
 	server.registerTool("security_review", { description: "Executa a revisão de Security escopada ao item, usando baseline e política do harness.", inputSchema: { itemId: z.string(), executorId: z.string(), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await runSecurityReviewOperation(operationRoot, { ...input, actor: mcpActor() })));
 	server.registerTool("request_handoff", { description: "Solicita handoff atômico.", inputSchema: { itemId: z.string(), to: z.string(), executorId: z.string(), summary: z.string(), evidence: z.array(z.string()), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await requestHandoffOperation(operationRoot, { ...input, actor: mcpActor() })));
 	server.registerTool("request_passage", { description: "Valida e comita transição, handoff e Run pela operação canônica.", inputSchema: { itemId: z.string(), targetStageId: z.string(), to: z.string(), executorId: z.string(), runId: z.string().trim().min(1).optional(), summary: z.string(), evidence: z.array(z.string()), expectedRevision, reason, idempotencyKey: z.string().trim().min(1).max(200).optional() }, annotations: mutationAnnotations }, async (input) => reply(await requestPassageOperation(operationRoot, { ...input, actor: mcpActor() })));

@@ -79,6 +79,7 @@ export function compactOperationResult(result: OperationResult, executorId?: str
 	if (result.linkedSpec !== undefined) compact.linkedSpec = result.linkedSpec;
 	if (result.work !== undefined) compact.work = result.work;
 	if (result.blocked !== undefined) compact.blocked = result.blocked;
+	if (result.gateChecks !== undefined) compact.gateChecks = result.gateChecks;
 	const summary = result.securitySummary;
 	if (summary) {
 		compact.securityReview = {

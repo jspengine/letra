@@ -1,7 +1,11 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { queryLog } from "../session-log.js";
+import type { ResolvedFlowGate } from "@letra/types";
 import type { Item } from "../commands/flow-init.js";
+import { resolveActiveFlow } from "../flow-definition/resolve.js";
+import { COMMANDS_CHECK_TYPE } from "../gate-checks/definition.js";
+import { evaluateGateChecks } from "../gate-checks/record.js";
 import { resolveDataDir } from "./../workspace/resolver.js";
 import type { Gate, HarnessManifest } from "./types.js";
 import type { GateCheckType } from "./types.js";
@@ -15,6 +19,8 @@ export interface GateResult {
 	reason?: string;
 	reasonCode?: string;
 	blocksHandoff?: boolean;
+	/** ITEM-172: the commit the gate's commands passed on, when that is what allowed it. */
+	checkedCommit?: string;
 }
 
 /**
@@ -113,8 +119,61 @@ export class GateChecker {
 		return loadGateStatusFromDisk(this.root, gateId);
 	}
 
+	/**
+	 * ITEM-172: the gate with commands that the item's published version declares.
+	 * Every path that asks about a gate goes through here first, so none of them
+	 * can answer from the harness file for a gate the version made stricter.
+	 * Only the exit gate of the stage the item is in counts: it is the one
+	 * `run_gate_checks` can run.
+	 */
+	commandsGate(item: Item, gateId?: string): { gate: ResolvedFlowGate; workflowVersionId: string | null } | null {
+		const flow = resolveActiveFlow(
+			this.root,
+			item.workflowVersionId ? { workflowVersionId: item.workflowVersionId } : { itemId: item.id },
+		).flow;
+		const wanted = gateId?.replace(/^.*[\\/]/, "").replace(/\.ya?ml$/, "");
+		const gate = flow?.stages.find((stage) => stage.id === item.stage)?.gate;
+		if (gate?.checkType !== COMMANDS_CHECK_TYPE || (wanted !== undefined && gate.id !== wanted)) return null;
+		return { gate, workflowVersionId: flow?.workflowVersionId ?? null };
+	}
+
+	/** Id of the stage's exit gate when the item's version declares commands for it. */
+	stageGateId(item: Item): string | null {
+		try {
+			return this.commandsGate(item)?.gate.id ?? null;
+		} catch {
+			// Unreadable version: any id makes the check below answer it, and refuse.
+			return item.stage;
+		}
+	}
+
+	/** The answer of a commands gate, or null when the version declares none and the harness rules. */
+	private checkCommands(gateId: string, item: Item): GateResult | null {
+		let declared: ReturnType<GateChecker["commandsGate"]>;
+		try {
+			declared = this.commandsGate(item, gateId);
+		} catch (error) {
+			// The version the item is pinned to cannot be read: it may declare commands, so the gate stays closed.
+			return {
+				allowed: false,
+				reasonCode: "WORKFLOW_VERSION_NOT_FOUND",
+				reason: `Não foi possível ler a versão do fluxo do item: ${(error as Error).message}`,
+			};
+		}
+		if (!declared) return null;
+		const { commit, ...verdict } = evaluateGateChecks({
+			gateId: declared.gate.id,
+			workflowVersionId: declared.workflowVersionId,
+			commands: declared.gate.commands ?? [],
+			record: item.gateChecks?.[declared.gate.id],
+		});
+		return { ...verdict, ...(commit ? { checkedCommit: commit } : {}) };
+	}
+
 	checkBlocksHandoff(gateId: string): boolean {
 		const gate = this.getGate(gateId);
+		// Commands are only declared in the published version; a harness file that asks for them never passes by itself.
+		if (gate?.check_type === COMMANDS_CHECK_TYPE) return true;
 		if (gate) return gate.blocksHandoff === true;
 		const status = this.getRuntimeStatus(gateId);
 		if (status) return status.blocksHandoff;
@@ -123,6 +182,8 @@ export class GateChecker {
 
 	checkHandoffAllowed(gateId: string, item: Item): GateResult {
 		if (!gateId) return { allowed: true };
+		const commands = this.checkCommands(gateId, item);
+		if (commands) return commands.allowed ? commands : { ...commands, blocksHandoff: true };
 		if (!this.getGate(gateId) && !this.getRuntimeStatus(gateId)) {
 			return { allowed: false, reasonCode: "GATE_NOT_FOUND", reason: `Gate "${gateId}" não encontrado`, blocksHandoff: true };
 		}
@@ -141,6 +202,8 @@ export class GateChecker {
 	}
 
 	check(gateId: string, item: Item): GateResult {
+		const commands = this.checkCommands(gateId, item);
+		if (commands) return commands;
 		const gate = this.getGate(gateId);
 
 		if (!gate) {

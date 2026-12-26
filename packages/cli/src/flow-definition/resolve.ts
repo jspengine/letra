@@ -2,6 +2,7 @@ import { loadWorkflow } from "../commands/flow-init.js";
 import type { Stage, Workflow } from "../commands/flow-init.js";
 import { normalizeStageZone, type StageActors } from "@letra/types";
 import { readGateDecisions, readPolicy, readPull, readStageActions, readWip, resolveStageZone } from "../workflow-policy/policy.js";
+import { COMMANDS_CHECK_TYPE, declaresGateCommands, readGateCommands } from "../gate-checks/definition.js";
 import { DEFAULT_HARNESS_VERSION, loadHarness, resolveHarnessRoot } from "../harness/loader.js";
 import type {
 	ActivityHintConfig,
@@ -97,6 +98,30 @@ function resolveGate(
 		decisions: gate.decisions ? { ...gate.decisions } : undefined,
 		preCheck: gate.pre_check,
 		checkType: gate.check_type,
+	};
+}
+
+/**
+ * ITEM-172: a gate whose published version declares commands. The version is the
+ * whole rule: the gate blocks whatever the harness file says, also when the
+ * harness has no gate with this id, and an invalid declaration resolves to no
+ * commands, which the gate refuses.
+ */
+function resolveCommandsGate(
+	harness: HarnessManifest | null,
+	declared: Record<string, unknown>,
+): ResolvedFlowGate {
+	const id = gateIdFromRef(String(declared.id ?? ""));
+	const base = harness?.gates[id];
+	return {
+		id,
+		name: typeof declared.name === "string" ? declared.name : (base?.name ?? id),
+		type: "automated",
+		blocking: true,
+		policyRef: base?.policyRef,
+		description: typeof declared.description === "string" ? declared.description : (base?.description ?? ""),
+		checkType: COMMANDS_CHECK_TYPE,
+		commands: readGateCommands(declared),
 	};
 }
 
@@ -493,7 +518,9 @@ export function resolveFromWorkflowVersion(
 					? (stageDef.roleIds as string[])
 					: [];
 			const artifactRef = `version stage "${stageDef.id}"`;
-			const harnessGate = stageDef.gate
+			const harnessGate = declaresGateCommands(stageDef.gate)
+				? resolveCommandsGate(harness, stageDef.gate)
+				: stageDef.gate
 				? resolveGate(
 						harness,
 						typeof stageDef.gate === "string" ? stageDef.gate : stageDef.gate.id,

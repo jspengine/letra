@@ -75,6 +75,7 @@ export const STAGE_WORK_OPERATIONS: ReadonlySet<string> = new Set([
 	"submit_evidence",
 	"link_item_spec",
 	"request_passage",
+	"run_gate_checks",
 	// execution_event: the operation name of an event is its status.
 	"started",
 	"heartbeat",

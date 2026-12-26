@@ -394,6 +394,16 @@ export function createAgentDirectionSnapshot(
 					lastHeartbeatAt: item.lastHeartbeatAt ?? null,
 					lastFailure: item.lastFailure ?? null,
 					validation: item.validation ?? null,
+					...(item.gateChecks
+						? {
+								gateChecks: Object.values(item.gateChecks).map(({ gateId, outcome, commit, finishedAt }) => ({
+									gateId,
+									outcome,
+									commit,
+									finishedAt,
+								})),
+							}
+						: {}),
 					...(outcome ? { outcome } : {}),
 					...(links ? { links } : {}),
 ...(rework ? { rework } : {}),
