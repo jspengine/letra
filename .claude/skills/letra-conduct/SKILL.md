@@ -27,13 +27,18 @@ O ambiente do Claude Code passa para os processos filhos, e o Letra leria o Code
 ```bash
 AI_AGENT=codex codex exec -C <worktree-de-leitura> --sandbox workspace-write \
   -c 'mcp_servers.letra.env_vars=["AI_AGENT"]' \
+  -c 'mcp_servers.letra.tools.claim.approval_mode="approve"' \
+  -c 'mcp_servers.letra.tools.submit_evidence.approval_mode="approve"' \
+  -c 'mcp_servers.letra.tools.request_rework.approval_mode="approve"' \
+  -c 'mcp_servers.letra.tools.request_passage.approval_mode="approve"' \
   -o <arquivo-de-resposta> - < <arquivo-de-pedido>
 ```
 
 - No PowerShell, defina `$env:AI_AGENT = "codex"` só para essa chamada e restaure o valor anterior em seguida.
 - Rode sempre dentro de um worktree do repositório. Fora dele vale a configuração global do Codex, que pode apontar para outra versão do Letra.
 - Passe `--sandbox workspace-write` sempre, porque a configuração da pessoa pode ter outro padrão.
-- Cada chamada é uma sessão nova para o Letra. O Codex faz o claim, registra o resultado e passa o item na mesma chamada.
+- Sem ninguém para responder, o Codex cancela a chamada que pediria aprovação. As linhas `approval_mode` liberam só essas quatro operações do Letra, só nessa chamada. Na segurança, acrescente `security_review`. Nunca libere o servidor inteiro nem uma operação de decisão de gate.
+- Cada chamada é uma sessão nova para o Letra. No pedido, mande o Codex informar sempre o mesmo `executorId`, um por papel e item, como `codex:reviewer-ITEM-X`. Nunca use esse id para uma operação sua: o Letra confia no valor declarado, e isso apagaria a separação entre autor e revisor.
 
 ## 2. Implementar
 
